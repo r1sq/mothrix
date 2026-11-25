@@ -397,6 +397,9 @@ pub struct Accounts {
     /// Whether one is under way there (asked, emoji shown, not yet done
     /// or failed): the one dialog is its.
     verifying: bool,
+    /// Since [`Accounts::pause`] (until [`Accounts::resume`]): the
+    /// accounts (their ids) whose sync has stopped.
+    paused: Option<std::collections::HashSet<u64>>,
 }
 
 /// Start a backend per account. Returns what the UI needs to know about
@@ -412,6 +415,7 @@ pub fn spawn(clients: Vec<(String, Client)>) -> (Accounts, Vec<Account>) {
         open: None,
         verify: 0,
         verifying: false,
+        paused: None,
     };
     let list = clients
         .into_iter()
@@ -766,6 +770,11 @@ impl Accounts {
                 }
             }
             Update::Sync(status) => app.state_mut().accounts[account].sync = status,
+            Update::Paused => {
+                if let Some(paused) = &mut self.paused {
+                    paused.insert(self.slots[account].id);
+                }
+            }
             Update::OwnName(name) => app.state_mut().accounts[account].own_name = Some(name),
             Update::Verified(verified) => {
                 app.state_mut().accounts[account].verified = Some(verified)
@@ -833,6 +842,32 @@ impl Accounts {
                 let _ = slot.commands.send(Command::SetSections { write, sections });
             }
         }
+    }
+
+    /// The app goes to the background (iOS): every account stops
+    /// syncing ([`Command::Pause`]), so that none holds its store when
+    /// the app is suspended. [`Accounts::paused`] says when all have.
+    pub fn pause(&mut self) {
+        for slot in &self.slots {
+            let _ = slot.commands.send(Command::Pause);
+        }
+        self.paused.get_or_insert_default();
+    }
+
+    /// Back in the front: the accounts sync again, if they were paused.
+    pub fn resume(&mut self) {
+        if self.paused.take().is_some() {
+            for slot in &self.slots {
+                let _ = slot.commands.send(Command::Resume);
+            }
+        }
+    }
+
+    /// Paused, and every account there is said its sync has stopped.
+    pub fn paused(&self) -> bool {
+        self.paused
+            .as_ref()
+            .is_some_and(|paused| self.slots.iter().all(|slot| paused.contains(&slot.id)))
     }
 
     /// Send a command of the UI to the account it is meant for.

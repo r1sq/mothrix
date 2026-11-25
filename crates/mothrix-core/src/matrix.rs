@@ -208,6 +208,7 @@ async fn watch_sections(
     client: Client,
     waiting: tokio::sync::watch::Sender<SectionsToKeep>,
     tx: mpsc::UnboundedSender<Update>,
+    paused: tokio::sync::watch::Receiver<bool>,
 ) {
     use matrix_sdk::ruma::events::GlobalAccountDataEventType;
     let kind = GlobalAccountDataEventType::from(crate::sections::EVENT_TYPE);
@@ -260,6 +261,10 @@ async fn watch_sections(
         tick.tick().await;
         if tx.is_closed() {
             break;
+        }
+        // Not into the store while the app is paused ([`Command::Pause`]).
+        if *paused.borrow() {
+            continue;
         }
         if let Some(told) = watch.look(in_store().await) {
             tell(told);
@@ -1093,6 +1098,9 @@ pub enum Update {
         preview: Preview,
     },
     Sync(SyncStatus),
+    /// The sync stopped after [`Command::Pause`]: this account holds
+    /// nothing of its store any more.
+    Paused,
     /// Results for the search that asked for `query`.
     SearchResults {
         query: String,
@@ -1170,6 +1178,8 @@ impl Command {
             // About the open room, an account as a whole, or the desktop.
             // (Forward: to the open room's account; its room stays a key.)
             Self::Close
+            | Self::Pause
+            | Self::Resume
             | Self::Forward { .. }
             | Self::Typing(_)
             | Self::OpenThread { .. }
@@ -1227,6 +1237,7 @@ impl Update {
             | Self::RecoveryKey(_)
             | Self::Preview { .. }
             | Self::Sync(_)
+            | Self::Paused
             | Self::Reveal(_)
             | Self::MediaFile { .. }
             | Self::MediaKept { .. }
@@ -1245,6 +1256,13 @@ pub enum Command {
     Open(String),
     /// Stop following the open room (another account's room is shown).
     Close,
+    /// The app went to the background (iOS): stop syncing, so that
+    /// nothing holds the store when iOS suspends the app (it ends an app
+    /// that holds a lock on a shared file then, `0xdead10cc`), and say so
+    /// with [`Update::Paused`].
+    Pause,
+    /// Back in the front after [`Command::Pause`]: syncing again.
+    Resume,
     /// Tell the open room that we are writing, or stopped.
     Typing(bool),
     /// Show the thread that starts at this message of the open room.
@@ -1589,10 +1607,14 @@ async fn run(
     // whoever forwards them waits for the last sender to go, so a
     // signed-out account would else keep both tasks for good.)
     let (sections, sections_to_keep) = tokio::sync::watch::channel(None);
+    // Whether the app is paused ([`Command::Pause`]): then what looks
+    // into the store from time to time does not.
+    let (paused, paused_rx) = tokio::sync::watch::channel(false);
     let _watching = EndsWith(tokio::spawn(watch_sections(
         client.clone(),
         sections.clone(),
         tx.clone(),
+        paused_rx,
     )));
 
     let sync = SyncService::builder(client.clone())
@@ -1711,6 +1733,7 @@ async fn run(
         account,
         beside,
         sections,
+        paused,
     };
 
     let mut gate = EmptyListGate::default();
@@ -1726,6 +1749,10 @@ async fn run(
                 }
             }
             _ = refresh.tick() => {
+                // Paused: nothing new to show, and the store stays alone.
+                if *session.paused.borrow() {
+                    continue;
+                }
                 if gate.show(rooms.is_empty(), Instant::now()) {
                     publish_rooms(&rooms, &notifications, &tx).await;
                 }
@@ -2195,6 +2222,9 @@ struct Session {
     beside: mpsc::UnboundedSender<Beside>,
     /// The sections to keep in the account, for [`keep_sections`].
     sections: tokio::sync::watch::Sender<SectionsToKeep>,
+    /// Paused by the app ([`Command::Pause`]): the sync is stopped, and
+    /// the timers that look into the store wait.
+    paused: tokio::sync::watch::Sender<bool>,
 }
 
 impl Session {
@@ -2231,6 +2261,7 @@ impl Session {
             account,
             beside,
             sections: sections_to_keep,
+            paused,
         } = self;
         let (client, sync, tx) = (&*client, &*sync, &*tx);
         let own_user_id = own_user_id.as_deref();
@@ -2239,6 +2270,17 @@ impl Session {
                 if let Some(previous) = open.take() {
                     previous.task.abort();
                 }
+            }
+            // In the loop: what came before is done, what comes after
+            // waits for the sync to be stopped (or started) whole.
+            Command::Pause => {
+                paused.send_replace(true);
+                sync.stop().await;
+                let _ = tx.send(Update::Paused);
+            }
+            Command::Resume => {
+                paused.send_replace(false);
+                sync.start().await;
             }
             Command::Open(room_id) => {
                 if open

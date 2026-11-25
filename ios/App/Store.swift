@@ -466,6 +466,30 @@ final class Store: ObservableObject {
     }
 
     func focus(_ focused: Bool) { mothrix?.focus(focused: focused) }
+
+    /// The app went to the background: Rust stops every account's sync and
+    /// what else looks into the store, so that nothing holds the store it
+    /// shares with the notification extension when iOS suspends the app
+    /// (iOS ends an app that holds a lock on a file there, 0xdead10cc).
+    /// iOS is asked for the time that takes. Back in the front,
+    /// `focus(true)` starts the sync again.
+    func pause() {
+        guard let mothrix else { return }
+        let app = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            if task != .invalid {
+                app.endBackgroundTask(task)
+                task = .invalid
+            }
+        }
+        task = app.beginBackgroundTask(withName: "pause", expirationHandler: end)
+        // Rust waits for the accounts (a few seconds at most): not here.
+        DispatchQueue.global(qos: .userInitiated).async {
+            mothrix.pause()
+            DispatchQueue.main.async(execute: end)
+        }
+    }
     func openFromNotification(_ room: String) { mothrix?.openFromNotification(room: room) }
 
     /// iOS gave the app its push token: every account's homeserver gets

@@ -111,6 +111,41 @@ async fn rooms_of_each_account_arrive_under_their_keys() {
 }
 
 #[tokio::test]
+async fn paused_once_every_account_stopped_syncing_and_resumed_only_after() {
+    let (mut accounts, mut app, mut home, mut work) = two_accounts();
+    assert!(!accounts.paused());
+    // Not paused: coming to the front starts nothing.
+    accounts.resume();
+    assert!(home.sent().is_empty());
+
+    accounts.pause();
+    assert_eq!(home.sent(), ["Pause"]);
+    assert_eq!(work.sent(), ["Pause"]);
+    home.updates.send(Update::Paused).unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert!(!accounts.paused(), "work still syncs");
+    work.updates.send(Update::Paused).unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert!(accounts.paused());
+
+    accounts.resume();
+    assert!(!accounts.paused());
+    assert_eq!(home.sent(), ["Resume"]);
+    assert_eq!(work.sent(), ["Resume"]);
+    // A late word of an earlier pause makes no new one.
+    home.updates.send(Update::Paused).unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert!(!accounts.paused());
+
+    // An account signed out while pausing is not waited for.
+    accounts.pause();
+    home.updates.send(Update::Paused).unwrap();
+    pump(&mut accounts, &mut app).await;
+    accounts.sign_out(&mut app, 1);
+    assert!(accounts.paused());
+}
+
+#[tokio::test]
 async fn commands_go_to_the_account_of_their_room() {
     let (mut accounts, app, mut home, mut work) = two_accounts();
     accounts.send(&app, Command::Open("!a".into()));

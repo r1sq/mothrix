@@ -22,6 +22,13 @@ fi
 # Rust and the C inside (sqlite, aws-lc) for the same iOS as the app
 # (project.yml); else the linker misses symbols like ___chkstk_darwin.
 export IPHONEOS_DEPLOYMENT_TARGET=26.0
+# A release keeps its symbols and line numbers for the dSYM Xcode makes of
+# the app (the profile strips them): a crash report then names the Rust
+# function and line, not only an address. Xcode strips the app itself.
+if [ "$profile" = release ]; then
+    export CARGO_PROFILE_RELEASE_STRIP=false
+    export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+fi
 # Only the static library: iOS links nothing else of it.
 for target in "${targets[@]}"; do
     cargo rustc -p mothrix-ffi --lib --crate-type staticlib --profile "$profile" --target "$target"

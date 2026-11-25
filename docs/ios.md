@@ -44,6 +44,13 @@ It is not in the App Store; testers get it through TestFlight.
   running accounts do it, and only when none run (iOS woke the app just
   for this) a short-lived client does. The accounts start only after
   such a client is done.
+- In the background the app holds nothing of that store: iOS ends an app
+  it suspends while it holds a lock on a file there (`0xdead10cc`, seen
+  in TestFlight build 10). Going to the background, the app asks iOS for
+  some seconds and calls `pause` (`mothrix-ffi`), which stops every
+  account's sync and the timers that look into the store
+  (`Command::Pause`) and returns once all have stopped; back in the
+  front, `focus(true)` starts them again.
 
 ## What is kept on the phone, and how
 
@@ -178,6 +185,16 @@ entitlements, so the app group and the share extension work. Real push
 needs a signed build on a phone; `xcrun simctl push` shows a notification
 (put `mothrix_room` and `aps.category: message` into the payload, since
 the notification extension does not run for it), and its actions work.
+
+Every build logs, to `mothrix-app.log` (and `mothrix-nse.log`, …), the
+SDK's warnings, when the app comes to the front, goes to the background
+and is paused, and any panic with where it happened; `[send log]` in the
+menu hands the last part of each over. The Rust code keeps its names
+and line numbers in the dSYM Xcode makes of the app (`build-rust.sh`),
+so a crash report from TestFlight or the phone's Analytics Data names
+them: Xcode's Organizer does that with the dSYM uploaded to App Store
+Connect, or by hand on the Mac with `xcrun atos` and the archive's
+dSYM, whose UUID is the report's `slice_uuid`.
 
 Debug builds show a line with the item count in conversations and say
 when an event or a message could not be read. They log each action's

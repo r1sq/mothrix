@@ -1482,7 +1482,7 @@ impl Frontend for View {
             // Not for the app: what the terminal pastes.
             Update::PastedImage(_) | Update::PastedText(_) => {}
             // `Accounts::deliver` takes these into the accounts.
-            Update::OwnName(_) | Update::Sync(_) | Update::Verified(_) => {}
+            Update::OwnName(_) | Update::Sync(_) | Update::Verified(_) | Update::Paused => {}
         }
     }
 

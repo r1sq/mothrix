@@ -82,6 +82,10 @@ static ONE_CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// notification's extension and an action about half a minute anyway.)
 const TURN: std::time::Duration = std::time::Duration::from_secs(25);
 
+/// How long [`Mothrix::pause`] waits for the accounts: iOS gives an app
+/// going to the background some seconds, not more.
+const PAUSING: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The share extension's turn: a file takes its time to go up, but not
 /// for ever either. Its process is its own, so no app waits for it.
 const SHARING: std::time::Duration = std::time::Duration::from_secs(300);
@@ -198,9 +202,25 @@ impl Mothrix {
         self.requests.ask(Request::Snapshot);
     }
 
-    /// The app came to the front (true) or went to the background.
+    /// The app came to the front (true) or went to the background. Back
+    /// in the front, paused accounts ([`Mothrix::pause`]) sync again.
     pub fn focus(&self, focused: bool) {
         self.requests.ask(Request::Focus(focused));
+    }
+
+    /// The app goes to the background: every account stops syncing and
+    /// lets go of the store it shares with the notification extension.
+    /// iOS ends an app it suspends while it holds a lock on a file there
+    /// (`0xdead10cc`), so the app asks for time to run in the background
+    /// and calls this before it gives that time back. Waits until all
+    /// accounts have stopped, or at most `PAUSING`; call it off the main
+    /// thread.
+    pub fn pause(&self) {
+        let (done, paused) = std::sync::mpsc::channel();
+        self.requests.ask(Request::Pause(done));
+        if paused.recv_timeout(PAUSING).is_err() {
+            tracing::warn!("the accounts did not stop syncing in time");
+        }
     }
 
     /// A notification about this room (its key) was tapped.
@@ -419,20 +439,44 @@ fn start(folder: &Path, holder: &str) -> anyhow::Result<tokio::runtime::Runtime>
         .build()?)
 }
 
-/// Diagnostics to `mothrix-<holder>.log` in the folder; warnings only.
+/// Diagnostics to `mothrix-<holder>.log` in the folder: warnings, and of
+/// mothrix-ffi itself what the app goes through (front, background,
+/// pausing), so that the log shows what came before an end. A panic is
+/// written there too, with where it happened, before it goes on.
 fn init_logging(folder: &Path, holder: &str) {
+    use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
     let _ = std::fs::create_dir_all(folder);
     if let Ok(file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(folder.join(format!("mothrix-{holder}.log")))
     {
-        let _ = tracing_subscriber::fmt()
-            .with_writer(std::sync::Mutex::new(file))
-            .with_ansi(false)
-            .with_max_level(tracing::Level::WARN)
+        let only = tracing_subscriber::filter::Targets::new()
+            .with_default(tracing::Level::WARN)
+            .with_target("mothrix_ffi", tracing::Level::INFO);
+        let _ = tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(std::sync::Mutex::new(file))
+                    .with_ansi(false)
+                    .with_filter(only),
+            )
             .try_init();
+        tracing::info!(version = env!("MOTHRIX_VERSION"), "started");
     }
+    // Once a process: an extension starts a client for every push.
+    static HOOKED: std::sync::Once = std::sync::Once::new();
+    HOOKED.call_once(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic| {
+            let thread = std::thread::current();
+            tracing::error!(
+                thread = thread.name().unwrap_or("unnamed"),
+                "panic: {panic}"
+            );
+            before(panic);
+        }));
+    });
 }
 
 /// A room (its key) and the thread shown in it, if one is.
@@ -449,6 +493,9 @@ enum Request {
     Act(Action, Option<Conversation>),
     /// The app came to the front or went to the background.
     Focus(bool),
+    /// The app goes to the background: the accounts stop syncing, and
+    /// `done` hears once they all have.
+    Pause(std::sync::mpsc::Sender<()>),
     /// A notification about this room was tapped.
     Clicked(String),
     /// News from a sign-in under way.
@@ -541,7 +588,15 @@ async fn run(
     let (mut accounts, list) = accounts::spawn(clients);
     let mut view = View::new(list, problems, &config);
     view.set_emoji_usage(mothrix_core::emoji::Usage::load());
+    // Who waits for the accounts to stop syncing ([`Request::Pause`]).
+    let mut pausing: Vec<std::sync::mpsc::Sender<()>> = Vec::new();
     loop {
+        if !pausing.is_empty() && accounts.paused() {
+            tracing::info!("paused: no account syncs");
+            for done in pausing.drain(..) {
+                let _ = done.send(());
+            }
+        }
         // Effects can lead to more (signing out saves the config).
         loop {
             let effects = view.take_effects();
@@ -579,7 +634,17 @@ async fn run(
                         None => view.act(action),
                     },
                     Request::Focus(focused) => {
+                        tracing::info!(focused, "the app is in the front, or not");
+                        if focused {
+                            accounts.resume();
+                        }
                         view.focus(focused);
+                        Vec::new()
+                    }
+                    Request::Pause(done) => {
+                        tracing::info!("the app goes to the background: pausing");
+                        accounts.pause();
+                        pausing.push(done);
                         Vec::new()
                     }
                     Request::Clicked(room) => view.notification_clicked(room),

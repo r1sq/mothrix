@@ -201,6 +201,12 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   second mothrix leaves that account out and says why. The iOS app and its
   notification extension do share a store: `matrix::share_stores` turns
   that lock off and the SDK's cross-process locks on.
+  So the app must hold nothing of it while iOS suspends it (iOS kills it,
+  `0xdead10cc`): in the background the app calls `Mothrix::pause`, which
+  stops every account's sync and the backend's timers that read the store
+  (`Command::Pause`, `Accounts::pause`, the `paused` watch in
+  `matrix.rs`). Anything new that touches the store by itself (a timer,
+  a task) has to wait while paused too.
 - **Other people's text on the screen.** Names, messages and topics go
   into ratatui as they are; `ui::scrub` takes control characters and
   bidi overrides out of the finished screen, so no drawing code has to.

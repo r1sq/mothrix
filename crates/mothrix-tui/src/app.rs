@@ -1365,6 +1365,8 @@ impl App {
             // these are about the only one.
             Update::Verified(verified) => self.state.accounts[0].verified = Some(verified),
             Update::Sync(status) => self.state.accounts[0].sync = status,
+            // The terminal never pauses (`Command::Pause` is the iPhone's).
+            Update::Paused => {}
             Update::Notice(text) => self.notice = Some(text),
             Update::OwnName(name) => self.state.accounts[0].own_name = Some(name),
             Update::PastedText(text) => {

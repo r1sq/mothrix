@@ -1289,7 +1289,7 @@ struct MenuView: View {
                         .buttonStyle(.plain)
                         .listRowBackground(store.theme.bg)
                     }
-                    Text("What mothrix noted while running (warnings and errors, no messages), for when something goes wrong.")
+                    Text("What mothrix noted while running (warnings, errors, the app going to the background and back; no messages), for when something goes wrong.")
                         .font(.mono(.caption)).foregroundStyle(store.theme.faint)
                         .listRowBackground(store.theme.bg)
                     if let source = URL(string: mothrixRepository()) {

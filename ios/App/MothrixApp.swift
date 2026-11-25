@@ -27,6 +27,9 @@ struct MothrixApp: App {
                 }
                 .onChange(of: phase) { _, phase in
                     store.focus(phase == .active)
+                    if phase == .background {
+                        store.pause()
+                    }
                 }
         }
     }

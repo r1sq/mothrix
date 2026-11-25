@@ -6,3 +6,7 @@
 
 # Where this machine finds the Mac for the iOS builds (dev/local.env.example).
 /dev/local.env
+
+# What is fetched from a phone to look into (crash reports, logs): they
+# name devices and accounts.
+/debug/
