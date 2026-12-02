@@ -25,9 +25,10 @@ function time(ms: number): string {
   return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-/** A message's key in the list. */
+/** A message's key in the list: its event id, which stays; the SDK's
+ * item key (`key`) only while it is being sent (no id yet). */
 function keyOf(m: Message): string {
-  return m.key || m.event_id;
+  return m.event_id || `local:${m.key}`;
 }
 
 /** Whether the message at `index` (oldest first) follows one of the same
