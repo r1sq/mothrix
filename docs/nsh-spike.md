@@ -23,8 +23,13 @@ longbridge/nsh: TSX screens drawn with UIKit, Android views, AppKit, GTK
   workflow runs it with `release`.
 - In the app: Settings → "Classic screens" goes back to the SwiftUI ones,
   whose menu has "[new look (nsh)]".
-- The core got one thing for it: each room's newest message
-  (`RoomEntry.latest`, from the SDK's latest events).
+- The core got two things for it: each room's newest message
+  (`RoomEntry.latest`, from the SDK's latest events), and its picture
+  (`RoomEntry.avatar`: the room's, in a direct chat the other person's),
+  fetched when the app asks (`Command::RoomAvatar`, the server's
+  thumbnail cut square, three at a time, not while paused). The app asks
+  only while Settings → "Beside each chat" says Pictures (the `avatars`
+  preference: pictures, initials or nothing).
 
 ## Trying it
 
@@ -33,6 +38,7 @@ dev/server.sh                 # with MOTHRIX_DEV_BIND=<address> for the Mac
 dev/sim.sh                    # build and start the app in the simulator
 dev/nsh-sync.sh start         # nsh dev on the Mac, the app against it
 dev/nsh-sync.sh               # after each change of ui/: it reloads in a second
+python3 -I dev/seed-avatars.py target/dev/seed.json   # pictures for some rooms, amy and ben
 ```
 
 The simulator does not reach a dev server on this machine (only the
@@ -41,9 +47,10 @@ there. `nsh check` in `ui/` type checks (no Node needed).
 
 ## What works (seen in the simulator, against the test server)
 
-Room list (sections, avatars, newest message and time, badges, long
-press: pin, read, low priority; search, new chat or room, joining, the
-unread filter), conversations (bubbles grouped by sender, Rust's styled
+Room list (sections with their subsections indented, pictures or
+initials or nothing beside each room, newest message and time, badges,
+long press: pin, read, low priority; a bar at the bottom, in reach of the
+thumb: settings, the unread filter, search, new chat or room, joining), conversations (bubbles grouped by sender, Rust's styled
 text, code blocks, replies, reactions, polls with vote bars and ending,
 pictures, files, threads, the pinned messages, editing, deleting,
 sending photos and files), room info (notifications, rename, topic,
@@ -68,6 +75,10 @@ Verification is still the SwiftUI sheet, over the nsh screens.
 - **Menus** cannot show the small horizontal row of emoji iOS uses for
   reactions: they are a vertical list.
 - A page's `headerStyle` took away the large title of the room list.
+- **SF Symbols** exist only for buttons in the system header. The room
+  list's bottom bar draws its icons with a `Canvas` and SVG paths.
+- **`Switch`** (like most of `nsh/base`) has no look of its own: without
+  `trackClass` and `thumbClass` it is invisible but still takes taps.
 
 ## Open
 

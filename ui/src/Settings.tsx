@@ -234,7 +234,14 @@ export function SettingsPage() {
           {() =>
             switches.map(([key, label], index) => (
               <Row label={label} last={index === switches.length - 1}>
-                <Switch checked={!!prefs()?.[key]} onChange={() => toggle(key)} />
+                <Switch
+                  checked={!!prefs()?.[key]}
+                  onChange={() => toggle(key)}
+                  accessibilityLabel={label}
+                  hitSlop={8}
+                  trackClass="w-[51px] h-[31px] rounded-full p-[2px] bg-muted checked:bg-primary transition-colors duration-200"
+                  thumbClass="w-[27px] h-[27px] rounded-full bg-white shadow-sm checked:translate-x-5 transition-transform duration-200"
+                />
               </Row>
             ))
           }
