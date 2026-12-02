@@ -11,20 +11,22 @@ import {
   effect,
   host,
   Image,
-  List,
   openUrl,
+  Scroll,
   signal,
   Text,
   View,
   windowSize,
   type InputRef,
-  type ListRef,
+  type ScrollEvent,
+  type ScrollRef,
 } from "nsh";
 import { AlertDialog, ContextMenu, Input, NavPage } from "nsh/base";
 import {
   act,
   favourites,
   items,
+  opened,
   pictures,
   reveal,
   room as roomOf,
@@ -41,28 +43,6 @@ import { colorOf, header } from "./theme";
  * item key (`key`) only while it is being sent (no id yet). */
 function keyOf(m: Message): string {
   return m.event_id || `local:${m.key}`;
-}
-
-/** The key of a message's row: its key and what changes its look. nsh
- * 0.8 keeps a row's content while its key stays (a reaction did not show),
- * so a changed message comes as a new row, measured anew. */
-function rowKey(m: Message): string {
-  const reactions = m.reactions.map((r) => `${r.key}${r.count}${r.mine ? "+" : ""}`).join(",");
-  const poll =
-    typeof m.kind === "object" ? JSON.stringify(m.kind.Poll.answers.map((a) => a.voters.length)) : "";
-  return [
-    keyOf(m),
-    m.body.length,
-    m.body.slice(0, 16),
-    m.edited,
-    m.pending,
-    m.failed,
-    m.pinned,
-    m.thread?.[0] ?? 0,
-    reactions,
-    poll,
-    !!m.picture,
-  ].join("|");
 }
 
 /** Whether the message at `index` (oldest first) follows one of the same
@@ -502,31 +482,40 @@ export function Conversation(props: { room: string; thread?: string | null; onIn
     const names = typing();
     return names.length ? `${names.join(", ")} ${names.length === 1 ? "is" : "are"} writing…` : "";
   };
-  // Newest first, with the pictures that came. nsh 0.8 redraws a row
-  // only for a new item object: a message whose picture came is a copy
-  // with it.
-  const newestFirst = computed(() => {
-    const shown = pictures();
-    return items()
-      .slice()
-      .reverse()
-      .map((m) => (m.image && shown[m.event_id] ? { ...m, picture: shown[m.event_id] } : m));
+  // In reading order, with the pictures that came. nsh 0.8 redraws a
+  // row only for a new item object: a message whose picture came is a
+  // copy with it.
+  const shown = computed(() => {
+    const got = pictures();
+    return items().map((m) => (m.image && got[m.event_id] ? { ...m, picture: got[m.event_id] } : m));
   });
   // The messages that start a group (their sender's name above them).
   const firsts = computed(() => {
     const list = items();
     return new Set(list.filter((_, index) => !continues(list, index)).map(keyOf));
   });
-  // A message asked for (a search hit, a reply's original) is scrolled to.
-  let list: ListRef | undefined;
+  // At the end, the view stays at the end as messages come.
+  let scroller: ScrollRef | undefined;
+  let atEnd = true;
   effect(() => {
-    const wanted = reveal();
-    if (!wanted) return;
-    const index = newestFirst().findIndex((m) => m.event_id === wanted);
-    if (index >= 0) {
-      list?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
-      reveal.set(null);
+    shown();
+    if (atEnd) setTimeout(() => scroller?.scrollToEnd({ animated: true }), 30);
+  });
+  // A conversation Rust opened anew (back from a thread) starts at its
+  // newest message, once its messages are there.
+  let shownFor = -1;
+  effect(() => {
+    const count = opened();
+    if (count !== shownFor && items().length) {
+      shownFor = count;
+      atEnd = true;
+      setTimeout(() => scroller?.scrollToEnd({ animated: false }), 50);
     }
+  });
+  // A message asked for (a search hit, a reply's original): marked for a
+  // moment; the scroll view keeps no positions of rows to jump to yet.
+  effect(() => {
+    if (reveal()) setTimeout(() => reveal.set(null), 2000);
   });
   return (
     <NavPage
@@ -543,39 +532,34 @@ export function Conversation(props: { room: string; thread?: string | null; onIn
       }
     >
       <View class="flex-1 bg-background pb-[env(keyboard-inset-height)]">
-        {/* Newest first, laid out from the bottom: the end stays in view
-            as messages come, and older ones load at the top. */}
-        <List
-          ref={(ref: ListRef) => (list = ref)}
-          each={newestFirst()}
+        {/* All messages in a plain scroll view, in reading order: nsh 0.8's
+            recycling List showed reused cells with old messages (wrong order,
+            missing ones) once older messages came in. A conversation holds a
+            few hundred at most. Pulling down at the top loads older ones. */}
+        <Scroll
+          ref={(ref: ScrollRef) => (scroller = ref)}
           class="flex-1"
-          inverted
-          estimatedItemSize={56}
+          contentClass="pb-2"
           keyboardDismissMode="interactive"
-          keyExtractor={(m, index) => rowKey(m) || `${index}`}
-          onLoadMore={() => act("load_older")}
-          contentClass="pt-2"
-          empty={
-            <View class="flex-1 items-center justify-center p-10">
-              <Text class="text-muted-foreground">{pinnedView ? "Nothing pinned." : ""}</Text>
-            </View>
-          }
+          scrollEventThrottle={100}
+          refreshing={false}
+          onRefresh={() => act("load_older")}
+          onScroll={(e: ScrollEvent) => {
+            atEnd = e.offset.y + e.size.height >= e.contentSize.height - 120;
+          }}
         >
-          {(item) => (
-            // One fixed view per cell, its content following the item the
-            // cell shows now (nsh's documented row form).
-            <View>
-              {() => (
-                <Row
-                  message={item()}
-                  first={firsts().has(keyOf(item()))}
-                  picture={item().picture}
-                  onMode={(next) => mode.set(next)}
-                />
-              )}
-            </View>
-          )}
-        </List>
+          {() =>
+            shown().length === 0 ? (
+              <View class="items-center p-10">
+                <Text class="text-muted-foreground">{pinnedView ? "Nothing pinned." : ""}</Text>
+              </View>
+            ) : (
+              shown().map((m) => (
+                <Row message={m} first={firsts().has(keyOf(m))} picture={m.picture} onMode={(next) => mode.set(next)} />
+              ))
+            )
+          }
+        </Scroll>
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
         {pinnedView ? null : <Composer mode={mode} done={() => mode.set(null)} />}
       </View>

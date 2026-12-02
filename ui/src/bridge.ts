@@ -192,6 +192,9 @@ export interface SignIn {
 // -- What the screens show ---------------------------------------------------
 
 export const started = signal(false);
+/** Counts what Rust opened (a room, a thread, back to the room): a new
+ * conversation starts at its newest message. */
+export const opened = signal(0);
 export const accounts = signal<Account[]>([]);
 export const rooms = signal<Room[]>([]);
 export const lines = signal<Line[]>([]);
@@ -253,6 +256,7 @@ function handle(event: Event) {
         openRoom.set(event.room);
         openThread.set(event.thread);
         typing.set([]);
+        opened.update((count) => count + 1);
       });
       break;
     case "timeline":
