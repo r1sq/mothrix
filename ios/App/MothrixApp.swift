@@ -57,8 +57,11 @@ struct Root: View {
                 }
             } else if store.accounts.isEmpty {
                 SignInView()
-            } else {
+            } else if UserDefaults.standard.bool(forKey: "classicUI") {
                 RoomList()
+            } else {
+                // The screens made with nsh (ui/).
+                NshScreen().ignoresSafeArea()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

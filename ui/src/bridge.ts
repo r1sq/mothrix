@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: MPL-2.0
+//
+// The screens' side of mothrix: Rust's events come in through the Swift
+// host as JSON strings (`host.on("event")`), what the user does goes out as
+// actions (`host.post("act")`). All decisions are Rust's (mothrix-ffi's
+// `view.rs`); this only keeps what the events say, as signals.
+
+import { batch, host, signal } from "nsh";
+
+// -- What Rust sends ---------------------------------------------------------
+
+export interface Account {
+  label: string;
+  profile: string;
+  user_id: string;
+  own_name: string | null;
+  sync: string | { Error: string };
+  verified: boolean | null;
+}
+
+export interface Room {
+  id: string;
+  account: number;
+  name: string;
+  topic: string;
+  is_dm: boolean;
+  is_space: boolean;
+  is_invite: boolean;
+  favourite: boolean;
+  low_priority: boolean;
+  unread: number;
+  mentions: number;
+  marked_unread: boolean;
+  notify: string;
+  space: string;
+}
+
+export type Row =
+  | { type: "account"; index: number }
+  | { type: "header"; title: string }
+  | { type: "folded"; title: string; rooms: number; unread: number; mentions: number }
+  | { type: "room"; index: number };
+
+export interface Line {
+  row: Row;
+  label: string;
+  indent: boolean;
+  unread: number;
+  mentions: number;
+  folded: boolean;
+  target: { type: "fold"; key: string } | { type: "room"; key: string };
+}
+
+export interface Run {
+  text: string;
+  styles: string[];
+  link: string | null;
+}
+
+export type Block =
+  | { type: "text"; runs: Run[] }
+  | { type: "code"; content: string; language: string };
+
+export interface Reaction {
+  key: string;
+  count: number;
+  mine: boolean;
+  senders: string[];
+}
+
+export interface PollAnswer {
+  id: string;
+  text: string;
+  votes: number;
+  mine: boolean;
+}
+
+export type Kind =
+  | "Text"
+  | "Emote"
+  | "Notice"
+  | "Media"
+  | "State"
+  | "Redacted"
+  | "Undecryptable"
+  | "DateDivider"
+  | "ReadMarker"
+  | { Poll: { question: string; answers: PollAnswer[]; ended: boolean; [key: string]: unknown } };
+
+export interface Message {
+  key: string;
+  event_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_color: string;
+  ts_ms: number;
+  kind: Kind;
+  body: string;
+  blocks: Block[];
+  caption: string;
+  image: boolean;
+  is_own: boolean;
+  edited: boolean;
+  pending: boolean;
+  failed: boolean;
+  pinned: boolean;
+  reactions: Reaction[];
+  reply: [string, string] | null;
+  reply_to: string;
+  read_by: string[];
+  thread: [number, [string, string] | null] | null;
+  can: Record<string, boolean>;
+}
+
+export interface Palette {
+  name: string;
+  background: string;
+  fg: string;
+  dim: string;
+  accent: string;
+  border: string;
+  error: string;
+  success: string;
+  mention: string;
+  unread: string;
+  selection_bg: string;
+  selection_fg: string;
+  senders: string[];
+}
+
+export interface Settings {
+  prefs: Record<string, unknown> & { unread_pinned: boolean; unread_sections: string[] };
+  sections: string[];
+  account_filter: number | null;
+  unread_only: boolean;
+  theme: Palette;
+  themes: string[];
+}
+
+export interface SignIn {
+  busy: boolean;
+  error: string | null;
+  lines: string[];
+}
+
+// -- What the screens show ---------------------------------------------------
+
+export const started = signal(false);
+export const accounts = signal<Account[]>([]);
+export const rooms = signal<Room[]>([]);
+export const lines = signal<Line[]>([]);
+export const openRoom = signal<string | null>(null);
+export const openThread = signal<string | null>(null);
+export const items = signal<Message[]>([]);
+/** Pictures by event id, as `data:` URLs. */
+export const pictures = signal<Record<string, string>>({});
+export const typing = signal<string[]>([]);
+export const settings = signal<Settings | null>(null);
+export const signIn = signal<SignIn>({ busy: false, error: null, lines: [] });
+export const favourites = signal<string[]>([]);
+export const notice = signal<string | null>(null);
+/** A message that came back unsent: its text, for the composer. */
+export const unsent = signal<{ room: string; text: string } | null>(null);
+
+export function room(key: string | null): Room | undefined {
+  return key ? rooms().find((room) => room.id === key) : undefined;
+}
+
+type Event = { type: string; [field: string]: any };
+
+function handle(event: Event) {
+  switch (event.type) {
+    case "snapshot": {
+      const s = event.snapshot;
+      batch(() => {
+        started.set(true);
+        accounts.set(s.accounts);
+        rooms.set(s.rooms);
+        lines.set(s.lines);
+        openRoom.set(s.open_room);
+        openThread.set(s.thread);
+        items.set(s.items);
+        pictures.set(s.pictures ?? {});
+        settings.set(s.settings);
+        signIn.set(s.sign_in);
+        favourites.set(s.favourites);
+      });
+      break;
+    }
+    case "accounts":
+      accounts.set(event.accounts);
+      break;
+    case "rooms":
+      rooms.set(event.rooms);
+      break;
+    case "sidebar":
+      lines.set(event.lines);
+      break;
+    case "opened":
+      batch(() => {
+        openRoom.set(event.room);
+        openThread.set(event.thread);
+        typing.set([]);
+      });
+      break;
+    case "timeline":
+      if (event.room === openRoom() && (event.thread ?? null) === openThread()) {
+        items.set(event.items);
+      }
+      break;
+    case "picture":
+      pictures.update((all) => ({ ...all, [event.event_id]: event.url }));
+      break;
+    case "typing":
+      if (event.room === openRoom()) typing.set(event.names);
+      break;
+    case "settings": {
+      const { type: _, ...rest } = event;
+      settings.set(rest as Settings);
+      break;
+    }
+    case "sign_in": {
+      const { type: _, ...rest } = event;
+      signIn.set(rest as SignIn);
+      break;
+    }
+    case "favourites":
+      favourites.set(event.emoji);
+      break;
+    case "notice":
+      notice.set(event.text);
+      break;
+    case "not_sent":
+      unsent.set({ room: event.room, text: event.text });
+      break;
+    default:
+      // Not shown on these screens yet.
+      break;
+  }
+}
+
+// -- What the user does -----------------------------------------------------
+
+/** What goes into "the open room": Rust is told which room and thread
+ * that was here, and does not send into another it opened meanwhile. */
+const intoTheOpenRoom = new Set(["send", "reply", "upload", "send_voice", "create_poll", "preview_link"]);
+
+export function act(type: string, fields: Record<string, unknown> = {}) {
+  const action: Record<string, unknown> = { ...fields, type };
+  const room = openRoom();
+  if (intoTheOpenRoom.has(type) && room) {
+    action.in_room = room;
+    const thread = openThread();
+    if (thread) action.in_thread = thread;
+  }
+  host.post("act", JSON.stringify(action));
+}
+
+export function start() {
+  host.on<string>("event", (json) => {
+    try {
+      handle(JSON.parse(json));
+    } catch (error) {
+      notice.set(`could not read an event: ${error}`);
+    }
+  });
+  // The host answers with a fresh snapshot.
+  host.post("ready");
+}

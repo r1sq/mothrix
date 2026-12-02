@@ -65,6 +65,8 @@ final class EventSink: Listener, @unchecked Sendable {
             picture = (eventId, image.preparingForDisplay() ?? image)
         }
         DispatchQueue.main.async { [weak self] in
+            // The nsh screens read the JSON themselves.
+            NshBridge.shared.forward(json)
             guard let store = self?.store else { return }
             switch decoded {
             case .success(let event):
@@ -466,6 +468,19 @@ final class Store: ObservableObject {
     }
 
     func focus(_ focused: Bool) { mothrix?.focus(focused: focused) }
+
+    /// Everything there is to show, as a `snapshot` event.
+    func refresh() { mothrix?.refresh() }
+
+    /// An action the nsh screens made, as JSON: they name the room and
+    /// thread themselves.
+    func act(json: String) {
+        do {
+            try mothrix?.act(json: json)
+        } catch {
+            notice = "\(error)"
+        }
+    }
 
     /// The app went to the background: Rust stops every account's sync and
     /// what else looks into the store, so that nothing holds the store it

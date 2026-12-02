@@ -28,8 +28,15 @@ targets:
       - App
       - Shared
       - Generated
+      # The nsh screens (ui/, built by fetch-nsh.sh): loaded from nsh/.
+      - path: build/nsh
+        type: folder
+        buildPhase: resources
     dependencies:
       - framework: build/MothrixFFI.xcframework
+        embed: false
+      # nsh's runtime (fetch-nsh.sh), a static framework.
+      - framework: build/NativeShell.xcframework
         embed: false
       - target: MothrixNSE
       - target: MothrixShare
@@ -43,6 +50,8 @@ targets:
           UIImageName: LaunchLogo
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
+        # nsh draws at 120 Hz where the phone can.
+        CADisableMinimumFrameDurationOnPhone: true
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: Pictures you choose are sent to the chat.
