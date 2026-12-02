@@ -31,6 +31,15 @@ function keyOf(m: Message): string {
   return m.event_id || `local:${m.key}`;
 }
 
+/** The key of a message's row: its key and what changes its look. nsh
+ * 0.8 keeps a row's content while its key stays (a reaction did not show),
+ * so a changed message comes as a new row, measured anew. */
+function rowKey(m: Message): string {
+  const reactions = m.reactions.map((r) => `${r.key}${r.count}${r.mine ? "+" : ""}`).join(",");
+  const poll = typeof m.kind === "object" ? JSON.stringify(m.kind.Poll.answers.map((a) => a.voters.length)) : "";
+  return [keyOf(m), m.body.length, m.edited, m.pending, m.failed, m.thread?.[0] ?? 0, reactions, poll, !!m.image].join("|");
+}
+
 /** Whether the message at `index` (oldest first) follows one of the same
  * sender closely: one group, the name shown once. */
 function continues(list: Message[], index: number): boolean {
@@ -380,7 +389,7 @@ export function Conversation(props: { room: string }) {
           inverted
           estimatedItemSize={56}
           keyboardDismissMode="interactive"
-          keyExtractor={(m, index) => keyOf(m) || `${index}`}
+          keyExtractor={(m, index) => rowKey(m) || `${index}`}
           onLoadMore={() => act("load_older")}
           contentClass="pt-2"
         >

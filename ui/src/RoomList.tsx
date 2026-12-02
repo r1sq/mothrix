@@ -158,9 +158,15 @@ export function RoomList(props: { onSettings: () => void }) {
         each={shown()}
         class="flex-1 bg-background"
         estimatedItemSize={64}
-        keyExtractor={(line, index) =>
-          line.target.type === "room" ? line.target.key : `${line.target.key}#${index}`
-        }
+        keyExtractor={(line, index) => {
+          // With what changes the row's look: nsh 0.8 keeps a row's content
+          // while its key stays (see Conversation's rowKey).
+          const row = line.row;
+          const room = row.type === "room" ? rooms()[row.index] : undefined;
+          const look = [line.label, line.unread, line.mentions, line.folded, line.indent,
+            room?.latest?.ts_ms ?? 0, room?.latest?.text ?? "", room?.favourite, room?.is_invite].join("|");
+          return line.target.type === "room" ? `${line.target.key}|${look}` : `${line.target.key}#${index}|${look}`;
+        }}
         empty={
           <View class="flex-1 items-center justify-center p-10">
             <Text class="text-muted-foreground text-center">
