@@ -17,6 +17,8 @@ import {
   Text,
   View,
   windowSize,
+  keyboardFrame,
+  untracked,
   type InputRef,
   type ScrollEvent,
   type ScrollRef,
@@ -352,13 +354,15 @@ function Row(props: { message: Message; first: boolean; picture?: string; onMode
   }
 }
 
-function Composer(props: { mode: () => Mode; done: () => void }) {
+function Composer(props: { mode: () => Mode; done: () => void; sent: () => void }) {
   // The box keeps its own text (a round trip per key would lose keys);
   // this follows it, and the ref empties or fills it.
   const text = signal("");
   let box: InputRef | undefined;
+  // Read untracked: an effect that fills the box must not run again at
+  // every key typed into it.
   const replaceText = (value: string) => {
-    box?.setSelection(0, text().length);
+    box?.setSelection(0, untracked(text).length);
     box?.insertText(value);
   };
   const height = signal(36);
@@ -378,15 +382,18 @@ function Composer(props: { mode: () => Mode; done: () => void }) {
       unsent.set(null);
     }
   });
-  // Editing starts with the message's words in the box.
+  // Editing starts with the message's words in the box (once, as the
+  // mode changes).
   effect(() => {
     const mode = props.mode();
+    untracked(() => {
     if (mode && "edit" in mode) {
       replaceText(mode.edit.body);
       box?.focus();
     } else if (mode && "reply" in mode) {
       box?.focus();
     }
+    });
   });
   const send = () => {
     const body = text().trim();
@@ -398,6 +405,7 @@ function Composer(props: { mode: () => Mode; done: () => void }) {
     replaceText("");
     text.set("");
     props.done();
+    props.sent();
     tellWriting(false);
   };
   const attach = async () => {
@@ -497,9 +505,15 @@ export function Conversation(props: { room: string; thread?: string | null; onIn
   // At the end, the view stays at the end as messages come.
   let scroller: ScrollRef | undefined;
   let atEnd = true;
+  const toEnd = (animated: boolean) => setTimeout(() => scroller?.scrollToEnd({ animated }), 60);
   effect(() => {
     shown();
-    if (atEnd) setTimeout(() => scroller?.scrollToEnd({ animated: true }), 30);
+    if (atEnd) toEnd(true);
+  });
+  // The keyboard coming or going changes what fits: the end stays in view.
+  effect(() => {
+    keyboardFrame();
+    if (atEnd) toEnd(false);
   });
   // A conversation Rust opened anew (back from a thread) starts at its
   // newest message, once its messages are there.
@@ -561,7 +575,16 @@ export function Conversation(props: { room: string; thread?: string | null; onIn
           }
         </Scroll>
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
-        {pinnedView ? null : <Composer mode={mode} done={() => mode.set(null)} />}
+        {pinnedView ? null : (
+          <Composer
+            mode={mode}
+            done={() => mode.set(null)}
+            sent={() => {
+              atEnd = true;
+              toEnd(true);
+            }}
+          />
+        )}
       </View>
     </NavPage>
   );
