@@ -8,8 +8,10 @@
 // is unchanged.
 
 import NativeShell
+import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Where the nsh view stands, for Rust's events to reach it.
 @MainActor
@@ -29,6 +31,26 @@ final class NshBridge {
             }
             reply.resolve()
         }
+        // What the screens cannot do themselves: the system's pickers and
+        // share sheet. What is picked goes to the conversation it was
+        // asked for in (the store's, as when it was asked).
+        view.handle("pickPhoto") { [weak self, weak store] _, reply in
+            guard let store else { return reply.resolve() }
+            self?.pickPhoto(for: store, in: store.conversation)
+            reply.resolve()
+        }
+        view.handle("pickFile") { [weak self, weak store] _, reply in
+            guard let store else { return reply.resolve() }
+            self?.pickFile(for: store, in: store.conversation)
+            reply.resolve()
+        }
+        view.handle("share") { [weak self] data, reply in
+            if let path = data as? String {
+                self?.present(UIActivityViewController(
+                    activityItems: [URL(fileURLWithPath: path)], applicationActivities: nil))
+            }
+            reply.resolve()
+        }
         view.handle("classic") { _, reply in
             UserDefaults.standard.set(true, forKey: "classicUI")
             reply.resolve()
@@ -39,6 +61,37 @@ final class NshBridge {
             store?.refresh()
             reply.resolve()
         }
+    }
+
+    private var pickerDelegate: PickerDelegate?
+
+    private func present(_ controller: UIViewController) {
+        var top = view?.window?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        top?.present(controller, animated: true)
+    }
+
+    private func pickPhoto(for store: Store, in place: Conversation) {
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.filter = .any(of: [.images, .videos])
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        let delegate = PickerDelegate { [weak store] data, name in
+            store?.sendFile(data, name: name, in: place)
+        }
+        pickerDelegate = delegate
+        picker.delegate = delegate
+        present(picker)
+    }
+
+    private func pickFile(for store: Store, in place: Conversation) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        let delegate = PickerDelegate { [weak store] data, name in
+            store?.sendFile(data, name: name, in: place)
+        }
+        pickerDelegate = delegate
+        picker.delegate = delegate
+        present(picker)
     }
 
     /// One event of Rust, as JSON.
@@ -89,5 +142,33 @@ struct NshScreen: UIViewRepresentable {
 
     static func dismantleUIView(_ view: NshAppView, coordinator: ()) {
         NshBridge.shared.store?.nshShown = false
+    }
+}
+
+/// Hands what a picker chose (its bytes and name) to `send`, on the main
+/// thread.
+final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+    private let send: @MainActor (Data, String) -> Void
+
+    init(send: @escaping @MainActor (Data, String) -> Void) {
+        self.send = send
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider else { return }
+        let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) })
+            ?? .image
+        provider.loadFileRepresentation(for: type) { url, _, _ in
+            guard let url, let data = try? Data(contentsOf: url) else { return }
+            let name = url.lastPathComponent
+            Task { @MainActor in self.send(data, name) }
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first, let data = try? Data(contentsOf: url) else { return }
+        let name = url.lastPathComponent
+        Task { @MainActor in self.send(data, name) }
     }
 }

@@ -3,6 +3,7 @@
 // The app: starts mothrix, asks for push notifications, and shows the sign-in
 // or the room list.
 
+import QuickLook
 import SwiftUI
 import UserNotifications
 
@@ -57,13 +58,15 @@ struct Root: View {
                         ProgressView().tint(store.theme.accentColor)
                     }
                 }
+            } else if !classic {
+                // The screens made with nsh (ui/), signing in included;
+                // attachments open over them.
+                NshScreen().ignoresSafeArea()
+                    .quickLookPreview($store.mediaFile)
             } else if store.accounts.isEmpty {
                 SignInView()
-            } else if classic {
-                RoomList()
             } else {
-                // The screens made with nsh (ui/).
-                NshScreen().ignoresSafeArea()
+                RoomList()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
