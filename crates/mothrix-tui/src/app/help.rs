@@ -36,7 +36,10 @@ const ROOM_LIST: &[(&str, &str)] = &[
     ("a", "go through the accounts"),
     ("m", "rooms and people in one list, or two"),
     ("g", "put the room into one of your sections"),
-    ("G", "rename, reorder or remove your sections"),
+    (
+        "G",
+        "rename, reorder or remove your sections, or keep one in the unread view",
+    ),
     ("z", "fold the section the cursor is in"),
     ("Z", "unfold all"),
     ("right-click", "the room's menu"),

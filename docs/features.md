@@ -36,7 +36,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
   level below
 - Unread view: `U`, `F4` or the `unread` button shows only chats with
   something new, from all accounts and sections in one list, mentions
-  first
+  first. It can list pinned rooms (settings, "Unread view") and own
+  sections you mark (`u` in the sections dialog, `G`) too, read or not,
+  each under its header above the rest; this is kept per device. In the
+  iPhone app: "pinned rooms in the unread view" and the `[x]` before a
+  section in the menu
 - Notifications per room: all messages, mentions only, or muted (`M`);
   muted rooms are dimmed
 

@@ -18,6 +18,7 @@ pub enum Setting {
     SpellCheck,
     RoomEvents,
     MixedList,
+    UnreadView,
     LongMessages,
     LanguageToolServer,
     LanguageToolLanguages,
@@ -38,7 +39,7 @@ const IMAGE_MODES: [&str; 5] = ["auto", "kitty", "sixel", "blocks", "off"];
 
 impl Setting {
     /// The rows in display order.
-    pub const ALL: [Setting; 19] = [
+    pub const ALL: [Setting; 20] = [
         Self::Theme,
         Self::RoomOrder,
         Self::Pictures,
@@ -46,6 +47,7 @@ impl Setting {
         Self::SpellCheck,
         Self::RoomEvents,
         Self::MixedList,
+        Self::UnreadView,
         Self::LongMessages,
         Self::LanguageToolServer,
         Self::LanguageToolLanguages,
@@ -82,6 +84,7 @@ impl Setting {
             Self::SpellCheck => "Spell check",
             Self::RoomEvents => "Join and leave messages",
             Self::MixedList => "Rooms and people",
+            Self::UnreadView => "Unread view",
             Self::LongMessages => "Long messages",
             Self::LanguageToolServer => "LanguageTool server",
             Self::LanguageToolLanguages => "LanguageTool languages",
@@ -122,6 +125,9 @@ impl Setting {
             Self::Updates => {
                 Some(" GitHub sees where you ask from. /update installs a new release.")
             }
+            Self::UnreadView => Some(
+                " Enter: pinned rooms in it or not. Own sections: u in the sections dialog (G).",
+            ),
             Self::Theme
             | Self::RoomOrder
             | Self::Pictures
@@ -139,6 +145,32 @@ impl Setting {
 
 fn on_off(value: bool) -> String {
     if value { "on" } else { "off" }.to_owned()
+}
+
+impl App {
+    /// What the unread view lists besides what is unread.
+    fn unread_view_setting(&self) -> String {
+        let prefs = &self.state.prefs;
+        let mut kept: Vec<&str> = Vec::new();
+        if prefs.unread_pinned {
+            kept.push("pinned");
+        }
+        // Own sections show in the mixed list only, and only those there.
+        if prefs.mixed_list {
+            kept.extend(
+                self.state
+                    .sections
+                    .iter()
+                    .map(|section| section.name.as_str())
+                    .filter(|name| prefs.unread_sections.iter().any(|kept| kept == name)),
+            );
+        }
+        if kept.is_empty() {
+            "only unread chats".to_owned()
+        } else {
+            format!("also {}", kept.join(", "))
+        }
+    }
 }
 
 /// The next of `choices` after `current` (before it, going back), round.
@@ -176,6 +208,7 @@ impl App {
             Setting::MixedList => {
                 shown(self.state.prefs.mixed_list, "one list", "separate sections")
             }
+            Setting::UnreadView => self.unread_view_setting(),
             Setting::LongMessages if self.state.prefs.long_messages == 0 => {
                 "shown in full".to_owned()
             }
@@ -267,6 +300,10 @@ impl App {
             }
             Setting::RoomEvents => self.state.prefs.room_events = !self.state.prefs.room_events,
             Setting::MixedList => self.toggle_mixed_list(),
+            Setting::UnreadView => {
+                self.state.prefs.unread_pinned = !self.state.prefs.unread_pinned;
+                self.keep_cursor_listed();
+            }
             Setting::LongMessages => {
                 self.state.prefs.long_messages = step(
                     &LONG_MESSAGE_LIMITS,

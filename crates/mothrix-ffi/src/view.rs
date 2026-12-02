@@ -79,7 +79,8 @@ pub enum Event {
     Notice {
         text: String,
     },
-    Settings(Settings),
+    /// Boxed: much larger than the other events (JSON as without).
+    Settings(Box<Settings>),
     /// A verification going on; `None` closes its dialog.
     Verify {
         state: Option<VerifyState>,
@@ -677,7 +678,7 @@ impl View {
         let settings = self.settings();
         if self.told.settings.as_ref() != Some(&settings) {
             self.told.settings = Some(settings.clone());
-            self.events.push(Event::Settings(settings));
+            self.events.push(Event::Settings(Box::new(settings)));
         }
         std::mem::take(&mut self.events)
     }
@@ -1051,22 +1052,11 @@ impl View {
             }
             Action::MoveToSection { room, section } => self.move_to_section(room, section),
             Action::RenameSection { from, to } => {
-                match self.state.sections.rename(
-                    &from,
-                    &to,
-                    &mut self.state.folded,
-                    &self.state.accounts,
-                ) {
-                    Ok(_) => self.state.config_dirty = true,
-                    Err(reason) => self.notice(reason),
+                if let Err(reason) = self.state.rename_section(&from, &to) {
+                    self.notice(reason);
                 }
             }
-            Action::RemoveSection { name } => {
-                self.state
-                    .sections
-                    .remove(&name, &mut self.state.folded, &self.state.accounts);
-                self.state.config_dirty = true;
-            }
+            Action::RemoveSection { name } => self.state.remove_section(&name),
             Action::MoveSection { name, down } => {
                 if self.state.sections.move_section(&name, down) {
                     self.state.config_dirty = true;
@@ -1985,7 +1975,7 @@ mod tests {
             Event::Notice {
                 text: "Open a room first.".into(),
             },
-            Event::Settings(view.settings()),
+            Event::Settings(Box::new(view.settings())),
             verify(Some(VerifyState::Incoming {
                 device: "Amy's phone".into(),
             })),
@@ -2562,6 +2552,61 @@ mod tests {
     }
 
     #[test]
+    fn the_app_picks_what_the_unread_view_lists_besides_the_unread() {
+        let mut view = view();
+        view.on_update(Update::Rooms(vec![
+            RoomEntry {
+                favourite: true,
+                ..room("!pinned", 0)
+            },
+            room("!family", 0),
+            RoomEntry {
+                unread: 1,
+                ..room("!news", 0)
+            },
+        ]));
+        view.act(Action::MoveToSection {
+            room: "!family".into(),
+            section: Some("Family".into()),
+        });
+        act(
+            &mut view,
+            serde_json::json!({"type": "unread_only", "value": true}),
+        );
+        let labels = |view: &View| -> Vec<String> {
+            view.lines()
+                .into_iter()
+                .map(|line| line.label.split(" · ").next().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(labels(&view), ["UNREAD", "!news"]);
+
+        // The app sends the preferences back whole, in Rust's spelling.
+        let mut prefs = serde_json::to_value(view.settings().prefs).unwrap();
+        prefs["unread_pinned"] = true.into();
+        prefs["unread_sections"] = serde_json::json!(["Family"]);
+        act(
+            &mut view,
+            serde_json::json!({"type": "prefs", "prefs": prefs}),
+        );
+        assert_eq!(
+            labels(&view),
+            ["PINNED", "!pinned", "Family", "!family", "UNREAD", "!news"]
+        );
+
+        // Renamed, the section stays picked; removed, it is forgotten.
+        view.act(Action::RenameSection {
+            from: "Family".into(),
+            to: "Home".into(),
+        });
+        assert_eq!(view.settings().prefs.unread_sections, ["Home"]);
+        view.act(Action::RemoveSection {
+            name: "Home".into(),
+        });
+        assert!(view.settings().prefs.unread_sections.is_empty());
+    }
+
+    #[test]
     fn every_kind_of_line_reaches_the_app() {
         let mut view = view();
         view.act(Action::Fold {
@@ -2576,7 +2621,7 @@ mod tests {
             .collect();
         assert_eq!(rows, ["account", "header", "room", "account", "folded"]);
         assert_eq!(json["lines"][1]["row"]["title"], "ROOMS");
-        let json = serde_json::to_value(Event::Settings(view.settings())).unwrap();
+        let json = serde_json::to_value(Event::Settings(Box::new(view.settings()))).unwrap();
         assert_eq!(json["type"], "settings");
         assert_eq!(json["prefs"]["sort"], "recent");
     }
@@ -2895,7 +2940,7 @@ mod tests {
         });
         assert_eq!(view.theme_name(), "nord");
         assert!(view.take_effects().contains(&Effect::SaveConfig));
-        let json = serde_json::to_value(Event::Settings(view.settings())).unwrap();
+        let json = serde_json::to_value(Event::Settings(Box::new(view.settings()))).unwrap();
         assert_eq!(json["theme"]["background"], "#2e3440");
         view.act(Action::Theme {
             name: "no such".into(),

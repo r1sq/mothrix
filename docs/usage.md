@@ -28,8 +28,9 @@ unpins, `l` toggles low priority, `i` shows the room's info, `M` changes
 its notifications, `s` changes the sort order, `U` lists only unread
 chats (or all again), `a` goes through the
 accounts, `m` mixes rooms and people into one list, `g` chooses its
-section, `G` manages the sections, `z` folds the current section, `Z`
-unfolds all.
+section, `G` manages the sections (`u` there: the unread view lists the
+section too, read or not), `z` folds the current section, `Z` unfolds
+all.
 
 **In the conversation:** `↑` from the message box selects the newest
 message, `↑` `↓` move the selection, then `r` reply, `a` react (then

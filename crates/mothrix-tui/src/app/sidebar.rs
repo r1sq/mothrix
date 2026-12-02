@@ -433,6 +433,112 @@ mod tests {
         );
     }
 
+    /// The labels of the room list, each with whether it is indented.
+    fn labels(app: &App) -> Vec<(String, bool)> {
+        app.sidebar_lines()
+            .into_iter()
+            .map(|line| (line.label, line.indent))
+            .collect()
+    }
+
+    fn owned(lines: &[(&str, bool)]) -> Vec<(String, bool)> {
+        lines
+            .iter()
+            .map(|(label, indent)| ((*label).to_owned(), *indent))
+            .collect()
+    }
+
+    #[test]
+    fn the_unread_view_keeps_pinned_rooms_and_picked_sections_above_the_unread() {
+        let mut app = app();
+        let mut rooms = app.state.rooms.clone();
+        let mut family = room("!f", "Family", 0);
+        family.favourite = true;
+        let mut news = room("!n", "News", 0);
+        news.unread = 1;
+        rooms.extend([family, news]);
+        app.on_update(Update::Rooms(rooms));
+        app.toggle_unread_only();
+
+        // Nothing kept: what is unread, as before.
+        assert_eq!(
+            labels(&app),
+            owned(&[
+                ("UNREAD", false),
+                ("Pager · Work", false),
+                ("Standup · Work", false),
+                ("News · default", false),
+            ])
+        );
+
+        // Pinned rooms, read or not, and an own section with its
+        // subsection, each under its header; then the rest of the unread.
+        app.state.prefs.unread_pinned = true;
+        app.state.prefs.keep_section_unread("Team", true);
+        assert_eq!(
+            labels(&app),
+            owned(&[
+                ("PINNED", false),
+                ("Family · default", false),
+                ("Team", false),
+                ("Standup · Work", false),
+                ("Ops", true),
+                ("Pager · Work", true),
+                ("UNREAD", false),
+                ("News · default", false),
+            ])
+        );
+
+        // A subsection alone comes under its parent's header.
+        app.state.prefs.unread_pinned = false;
+        app.state.prefs.keep_section_unread("Team", false);
+        app.state.prefs.keep_section_unread("Team/Ops", true);
+        assert_eq!(
+            labels(&app),
+            owned(&[
+                ("Team", false),
+                ("Ops", true),
+                ("Pager · Work", true),
+                ("UNREAD", false),
+                ("Standup · Work", false),
+                ("News · default", false),
+            ])
+        );
+
+        // Folded in the list, still whole here.
+        app.toggle_unread_only();
+        let team = line(&app.sidebar_lines(), "Team").action.clone();
+        app.on_hit(team, &mut Vec::new());
+        app.toggle_unread_only();
+        assert!(labels(&app).contains(&("Pager · Work".to_owned(), true)));
+
+        // Own sections are part of the mixed list only.
+        app.state.prefs.mixed_list = false;
+        assert_eq!(labels(&app)[0].0, "UNREAD");
+    }
+
+    #[test]
+    fn a_section_picked_for_the_unread_view_stays_picked_when_renamed() {
+        let mut app = app();
+        app.open_section_manager(0);
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('u'),
+            KeyModifiers::NONE,
+        )));
+        assert_eq!(app.state.prefs.unread_sections, ["Team"]);
+        assert!(app.state.config_dirty);
+        assert_eq!(
+            app.setting_value(crate::app::Setting::UnreadView),
+            "also Team"
+        );
+
+        app.state.rename_section("Team", "Crew").unwrap();
+        assert_eq!(app.state.prefs.unread_sections, ["Crew"]);
+        assert!(app.state.prefs.unread_keeps_section("Crew/Ops"));
+        app.state.remove_section("Crew");
+        assert!(app.state.prefs.unread_sections.is_empty());
+    }
+
     #[test]
     fn the_cursor_moves_on_when_its_room_goes_away() {
         let mut app = app();

@@ -184,8 +184,11 @@ pub struct Sidebar<'a> {
 impl Sidebar<'_> {
     /// The room list as it is drawn, line by line.
     pub fn lines(&self) -> Vec<Line> {
-        // Section headers fold for the account they are under.
-        let mut account = self.account_filter.filter(|_| self.accounts.len() > 1);
+        // Section headers fold for the account they are under; the unread
+        // view mixes the accounts.
+        let mut account = self
+            .account_filter
+            .filter(|_| self.accounts.len() > 1 && !self.unread_only);
         self.rows()
             .into_iter()
             .map(|row| {
@@ -237,9 +240,10 @@ impl Sidebar<'_> {
                 } else {
                     room.name.clone()
                 };
+                let section = self.section_of(room);
                 Line {
                     label,
-                    indent: !self.unread_only && self.section_of(room).contains('/'),
+                    indent: section.contains('/') && (!self.unread_only || self.kept(&section)),
                     unread: room.unread as usize,
                     mentions: room.mentions as usize,
                     folded: false,
@@ -270,33 +274,8 @@ impl Sidebar<'_> {
     /// under a line of their own, unless only one account is shown.
     pub fn rows(&self) -> Vec<Row> {
         let needle = self.filter.trim().to_lowercase();
-        // Only what is unread: one list across all accounts and sections,
-        // mentions first. The open room stays, so that it does not vanish
-        // from under the cursor once it has been read.
         if self.unread_only {
-            let mut unread: Vec<usize> = self
-                .rooms
-                .iter()
-                .enumerate()
-                .filter(|(_, room)| !room.is_space || room.is_invite)
-                .filter(|(_, room)| {
-                    room.unread > 0
-                        || room.mentions > 0
-                        || room.is_invite
-                        || self.open_room == Some(room.id.as_str())
-                })
-                .filter(|(_, room)| needle.is_empty() || room.name.to_lowercase().contains(&needle))
-                .map(|(index, _)| index)
-                .collect();
-            unread.sort_by_key(|index| self.rooms[*index].mentions == 0);
-            if unread.is_empty() {
-                return Vec::new();
-            }
-            let mut rows = vec![Row::Header {
-                title: "UNREAD".to_owned(),
-            }];
-            rows.extend(unread.into_iter().map(|index| Row::Room { index }));
-            return rows;
+            return self.unread_rows(&needle);
         }
         let listed = |account: Option<usize>| -> Vec<(usize, String)> {
             self.rooms
@@ -309,10 +288,10 @@ impl Sidebar<'_> {
                 .collect()
         };
         if self.accounts.len() < 2 {
-            return self.section_rows(&listed(None), None, &needle);
+            return self.section_rows(&listed(None), None, &needle, true);
         }
         if let Some(account) = self.account_filter {
-            return self.section_rows(&listed(Some(account)), Some(account), &needle);
+            return self.section_rows(&listed(Some(account)), Some(account), &needle, true);
         }
         let mut rows = Vec::new();
         for account in 0..self.accounts.len() {
@@ -325,9 +304,59 @@ impl Sidebar<'_> {
             if needle.is_empty() && self.folded.contains(&self.account_fold_key(account)) {
                 continue;
             }
-            rows.extend(self.section_rows(&listed, Some(account), &needle));
+            rows.extend(self.section_rows(&listed, Some(account), &needle, true));
         }
         rows
+    }
+
+    /// The unread view: first the sections it keeps (pinned, own ones
+    /// picked), whole and as in the list, across all accounts; then one
+    /// list of what else is unread, from all accounts and sections,
+    /// mentions first. The open room stays, so that it does not vanish
+    /// from under the cursor once it has been read.
+    fn unread_rows(&self, needle: &str) -> Vec<Row> {
+        let shown = self
+            .rooms
+            .iter()
+            .enumerate()
+            .filter(|(_, room)| !room.is_space || room.is_invite)
+            .filter(|(_, room)| needle.is_empty() || room.name.to_lowercase().contains(needle));
+        let mut kept = Vec::new();
+        let mut unread = Vec::new();
+        for (index, room) in shown {
+            let section = self.section_of(room);
+            if self.kept(&section) {
+                kept.push((index, section));
+            } else if room.unread > 0
+                || room.mentions > 0
+                || room.is_invite
+                || self.open_room == Some(room.id.as_str())
+            {
+                unread.push(index);
+            }
+        }
+        // Whole and open: the unread view folds nothing.
+        let mut rows = self.section_rows(&kept, None, needle, false);
+        unread.sort_by_key(|index| self.rooms[*index].mentions == 0);
+        if !unread.is_empty() {
+            rows.push(Row::Header {
+                title: "UNREAD".to_owned(),
+            });
+            rows.extend(unread.into_iter().map(|index| Row::Room { index }));
+        }
+        rows
+    }
+
+    /// Whether the unread view lists the section `title` whole: pinned
+    /// rooms when the switch says so, own sections (in the mixed list,
+    /// where they are) as picked.
+    fn kept(&self, title: &str) -> bool {
+        if title == "PINNED" {
+            return self.prefs.unread_pinned;
+        }
+        self.prefs.mixed_list
+            && self.sections.iter().any(|section| section.name == title)
+            && self.prefs.unread_keeps_section(title)
     }
 
     /// The title of the section a room is listed in. Own sections (mixed
@@ -421,9 +450,11 @@ impl Sidebar<'_> {
         listed: &[(usize, String)],
         account: Option<usize>,
         needle: &str,
+        folding: bool,
     ) -> Vec<Row> {
-        let folded =
-            |title: &str| needle.is_empty() && self.folded.contains(&self.fold_key(account, title));
+        let folded = |title: &str| {
+            folding && needle.is_empty() && self.folded.contains(&self.fold_key(account, title))
+        };
 
         let mut rows = Vec::new();
         for title in self.section_order() {

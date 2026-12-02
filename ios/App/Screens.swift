@@ -1200,6 +1200,7 @@ struct MenuView: View {
                         toggle("rooms grouped by space", \.spaces, prefs)
                         toggle("rooms and people together", \.mixedList, prefs)
                         toggle("link previews", \.linkPreviews, prefs)
+                        toggle("pinned rooms in the unread view", \.unreadPinned, prefs)
                         sortButton(prefs)
                     } header: {
                         Text("SETTINGS").foregroundStyle(store.theme.faint)
@@ -1256,11 +1257,24 @@ struct MenuView: View {
                 } header: {
                     Text("ACCOUNTS").foregroundStyle(store.theme.faint)
                 }
-                if !store.sections.isEmpty {
+                if !store.sections.isEmpty, let prefs = store.prefs {
                     Section {
                         ForEach(Array(store.sections.enumerated()), id: \.offset) { index, name in
                             HStack(spacing: 12) {
-                                Text(name)
+                                // Ticked: the unread view lists it too, read or not.
+                                Button {
+                                    var changed = prefs
+                                    if let at = changed.unreadSections.firstIndex(of: name) {
+                                        changed.unreadSections.remove(at: at)
+                                    } else {
+                                        changed.unreadSections.append(name)
+                                    }
+                                    store.setPrefs(changed)
+                                } label: {
+                                    Text((prefs.unreadSections.contains(name) ? "[x] " : "[ ] ") + name)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                                 Spacer()
                                 if index > 0 {
                                     WordButton("[↑]") { store.act("move_section", ["name": name, "down": false]) }
@@ -1277,7 +1291,7 @@ struct MenuView: View {
                             .listRowBackground(store.theme.bg)
                         }
                     } header: {
-                        Text("SECTIONS").foregroundStyle(store.theme.faint)
+                        Text("SECTIONS ([x]: also in the unread view)").foregroundStyle(store.theme.faint)
                     }
                 }
                 Section {

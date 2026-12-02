@@ -8152,6 +8152,8 @@
         "spaces": true,
         "spellcheck": true,
         "typing_notices": true,
+        "unread_pinned": false,
+        "unread_sections": [],
         "updates": true
       },
       "sections": [],

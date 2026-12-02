@@ -205,6 +205,26 @@ impl ClientState {
         }
     }
 
+    /// Give the own section `from` a new name (see
+    /// [`OwnSections::rename`]); what is folded stays folded, what the
+    /// unread view lists stays listed. Returns the new name.
+    pub fn rename_section(&mut self, from: &str, typed: &str) -> Result<String, String> {
+        let name = self
+            .sections
+            .rename(from, typed, &mut self.folded, &self.accounts)?;
+        self.prefs.section_renamed(from, &name);
+        self.config_dirty = true;
+        Ok(name)
+    }
+
+    /// Take the own section `name` away, with its subsections; their rooms
+    /// go back to the general list.
+    pub fn remove_section(&mut self, name: &str) {
+        self.sections.remove(name, &mut self.folded, &self.accounts);
+        self.prefs.section_removed(name);
+        self.config_dirty = true;
+    }
+
     /// The account commands without a room go to: the one the action at
     /// hand names, else the open room's, else the one shown alone, else
     /// the one the front end suggests (`hint`: the terminal's cursor),

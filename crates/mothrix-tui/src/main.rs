@@ -144,7 +144,7 @@ Inside mothrix (F1 or ? shows every key and command):
   Enter        open room / send        Ctrl+Q, Ctrl+C  quit
   room list    p pin, l low priority, s sort, i room info, M notifications,
                m mix rooms and people, g section, z fold, a accounts,
-               U only unread chats
+               U only unread chats (pinned rooms and sections too: F2, G)
   messages     Up from the message box selects one; then r reply, a react,
                c copy, e edit, d delete, o open, t thread, p pin, f forward,
                u first new message, x more (long text, all who reacted);

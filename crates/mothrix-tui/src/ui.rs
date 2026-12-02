@@ -2664,7 +2664,7 @@ fn draw_room_menu(frame: &mut Frame, app: &mut App, area: Rect, menu: RoomMenu) 
 fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: SectionManager) {
     let theme = app.theme;
     let sections = app.state.sections.clone();
-    let Some(inner) = dialog(frame, app, area, "Sections", 66, sections.len() as u16 + 5) else {
+    let Some(inner) = dialog(frame, app, area, "Sections", 72, sections.len() as u16 + 5) else {
         return;
     };
     let dim = Style::new().fg(theme.dim);
@@ -2675,7 +2675,13 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
         (" rename ", SectionEdit::Rename),
         (" delete ", SectionEdit::Delete),
     ];
-    let buttons_width: usize = buttons.iter().map(|(label, _)| label.width()).sum();
+    // Before them: whether the unread view lists the section too.
+    let unread_width = " ○ in unread ".width();
+    let buttons_width: usize = unread_width
+        + buttons
+            .iter()
+            .map(|(label, _)| label.width())
+            .sum::<usize>();
 
     for (index, section) in sections.iter().enumerate() {
         let row = Rect {
@@ -2720,6 +2726,24 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
             action: HitAction::SectionEdit(SectionEdit::Select(index)),
         });
         let mut x = row.right().saturating_sub(buttons_width as u16);
+        let kept = app.state.prefs.unread_keeps_section(&section.name);
+        let picked = app.state.prefs.unread_sections.contains(&section.name);
+        // A subsection is listed with its parent: shown, but not its own.
+        let (mark, mark_style) = match (picked, kept) {
+            (true, _) => (" ● in unread ", style.fg(theme.unread)),
+            (false, true) => (" ● in unread ", style.fg(theme.dim)),
+            (false, false) => (" ○ in unread ", style.fg(theme.dim)),
+        };
+        spans.push(Span::styled(mark, mark_style));
+        app.hits.push(Hit {
+            rect: Rect {
+                x,
+                width: unread_width as u16,
+                ..row
+            },
+            action: HitAction::SectionEdit(SectionEdit::Unread(index)),
+        });
+        x += unread_width as u16;
         for (label, edit) in buttons {
             spans.push(Span::styled(label, style.fg(theme.accent)));
             let width = label.width() as u16;
@@ -2740,7 +2764,7 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
     let text = if manager.renaming.is_some() {
         " new name; Parent/Name nests it · Enter save · Esc cancel"
     } else {
-        " ↑↓ choose · J K move · r rename · d delete · Esc close"
+        " ↑↓ choose · J K move · r rename · d delete · u in unread view · Esc"
     };
     put(frame, Paragraph::new(Span::styled(text, dim)), help);
 }
@@ -3573,6 +3597,28 @@ mod tests {
             "{screen}"
         );
         assert!(!screen.contains("Dev Chat"), "{screen}");
+    }
+
+    #[test]
+    fn a_section_marked_in_its_dialog_stays_in_the_unread_view() {
+        let mut app = sample();
+        app.state.prefs.mixed_list = true;
+        app.assign_section("!dev", Some("Work"));
+        app.open_section_manager(0);
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains("○ in unread"), "{screen}");
+        click(&mut app, "○ in unread", &screen);
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains("● in unread"), "{screen}");
+        assert_eq!(app.state.prefs.unread_sections, ["Work"]);
+
+        app.overlays.close::<SectionManager>();
+        app.toggle_unread_only();
+        let screen = render_to_text(&mut app, 100, 24);
+        // Dev Chat has nothing unread, and stays with its section.
+        assert!(screen.contains("▾ Work"), "{screen}");
+        assert!(screen.contains("Dev Chat"), "{screen}");
+        assert!(screen.contains("▾ UNREAD"), "{screen}");
     }
 
     #[test]

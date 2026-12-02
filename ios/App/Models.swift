@@ -461,6 +461,10 @@ struct Prefs: Codable, Equatable {
     /// The terminal's (looking for new releases): kept so that sending
     /// the preferences back does not reset it. Not there in older JSON.
     var updates: Bool?
+    /// The unread view lists the pinned rooms too, read or not.
+    var unreadPinned: Bool
+    /// Own sections the unread view lists too, with their subsections.
+    var unreadSections: [String]
 }
 
 struct SearchHit: Decodable, Hashable, Identifiable {

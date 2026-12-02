@@ -111,6 +111,15 @@ pub struct Prefs {
     /// `update.rs`). GitHub then sees the address mothrix runs from.
     #[serde(default = "default_true")]
     pub updates: bool,
+    /// The unread view lists the pinned rooms too, read or not, above
+    /// what is unread (default off).
+    #[serde(default)]
+    pub unread_pinned: bool,
+    /// Own sections the unread view lists too, read or not, each with its
+    /// subsections (by name, as on this device: what travels with the
+    /// account are the sections, not this).
+    #[serde(default)]
+    pub unread_sections: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -140,6 +149,43 @@ impl Prefs {
             ),
             ..self.clone()
         }
+    }
+
+    /// Whether the unread view lists the own section `name` too: picked
+    /// itself, or its parent is.
+    pub fn unread_keeps_section(&self, name: &str) -> bool {
+        let parent = crate::sections::parent_name(name);
+        self.unread_sections
+            .iter()
+            .any(|kept| *kept == name || Some(kept.as_str()) == parent)
+    }
+
+    /// Pick the own section `name` for the unread view, or no longer.
+    pub fn keep_section_unread(&mut self, name: &str, keep: bool) {
+        self.unread_sections.retain(|kept| kept != name);
+        if keep {
+            self.unread_sections.push(name.to_owned());
+        }
+    }
+
+    /// The own section `from` is called `to` now, and its subsections
+    /// with it: what was picked for the unread view stays picked.
+    pub(crate) fn section_renamed(&mut self, from: &str, to: &str) {
+        let prefix = format!("{from}/");
+        for kept in &mut self.unread_sections {
+            if kept == from {
+                *kept = to.to_owned();
+            } else if let Some(rest) = kept.strip_prefix(&prefix) {
+                *kept = format!("{to}/{rest}");
+            }
+        }
+    }
+
+    /// The own section `name` is gone, with its subsections.
+    pub(crate) fn section_removed(&mut self, name: &str) {
+        let prefix = format!("{name}/");
+        self.unread_sections
+            .retain(|kept| kept != name && !kept.starts_with(&prefix));
     }
 }
 

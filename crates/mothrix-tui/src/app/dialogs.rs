@@ -62,6 +62,8 @@ pub enum SectionEdit {
     Down(usize),
     Rename(usize),
     Delete(usize),
+    /// Listed in the unread view too, or no longer.
+    Unread(usize),
 }
 
 /// The dialog for putting a room into one of the user's own sections.
@@ -340,7 +342,8 @@ impl App {
         | SectionEdit::Up(index)
         | SectionEdit::Down(index)
         | SectionEdit::Rename(index)
-        | SectionEdit::Delete(index)) = edit;
+        | SectionEdit::Delete(index)
+        | SectionEdit::Unread(index)) = edit;
         let Some(name) = self
             .state
             .sections
@@ -365,11 +368,12 @@ impl App {
             }
             // Its chats, and those of its subsections, go back to the
             // general list.
-            SectionEdit::Delete(_) => {
-                self.state
-                    .sections
-                    .remove(&name, &mut self.state.folded, &self.state.accounts);
+            SectionEdit::Delete(_) => self.state.remove_section(&name),
+            SectionEdit::Unread(_) => {
+                let keep = !self.state.prefs.unread_sections.contains(&name);
+                self.state.prefs.keep_section_unread(&name, keep);
                 self.state.config_dirty = true;
+                self.keep_cursor_listed();
             }
         }
         if self.state.sections.is_empty() {
@@ -390,14 +394,7 @@ impl App {
     /// subsection (or moves it to another parent).
     fn rename_section(&mut self, index: usize, typed: &str) -> Result<String, String> {
         let old = self.state.sections[index].name.clone();
-        let name = self.state.sections.rename(
-            &old,
-            typed,
-            &mut self.state.folded,
-            &self.state.accounts,
-        )?;
-        self.state.config_dirty = true;
-        Ok(name)
+        self.state.rename_section(&old, typed)
     }
 
     pub(super) fn on_manager_key(&mut self, key: KeyEvent) {
@@ -454,6 +451,7 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Char('r') => self.edit_section(SectionEdit::Rename(cursor)),
             KeyCode::Delete | KeyCode::Char('d') => self.edit_section(SectionEdit::Delete(cursor)),
+            KeyCode::Char('u') => self.edit_section(SectionEdit::Unread(cursor)),
             _ => {}
         }
     }
