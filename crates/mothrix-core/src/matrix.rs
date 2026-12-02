@@ -2582,9 +2582,20 @@ impl Session {
                 text,
                 mentions,
             } => {
-                let content = MessageParts::new(&text, &mentions).into_content_without_relation();
-                timeline_of(open)?
-                    .send_reply(content, EventId::parse(&event_id)?)
+                let timeline = timeline_of(open)?;
+                let id = EventId::parse(&event_id)?;
+                let mut message = MessageParts::new(&text, &mentions);
+                // The quote in front is for clients that know a reply by it
+                // alone (IServ's messenger); the others take it off again.
+                if let Some(quoted) = timeline
+                    .item_by_event_id(&id)
+                    .await
+                    .and_then(|item| Quoted::of(&item))
+                {
+                    message = message.quoting(&quoted, timeline.room().room_id().as_str());
+                }
+                timeline
+                    .send_reply(message.into_content_without_relation(), id)
                     .await
                     .context("could not send the reply")?;
             }
@@ -3110,14 +3121,15 @@ fn previews_links(shown: Option<(&str, bool)>, asked: &str) -> bool {
     shown.is_some_and(|(room_id, plain)| plain && room_id == asked)
 }
 
-/// A user id as it stands in a matrix.to address. Ids from the early
-/// days may hold nearly anything: a `)` would end the Markdown link the
-/// id is put into, and what follows it would be read as Markdown or HTML
-/// of ours. Whatever is not usual in an id is percent-encoded.
-fn in_address(user_id: &str) -> String {
-    let mut out = String::with_capacity(user_id.len());
-    for byte in user_id.bytes() {
-        if byte.is_ascii_alphanumeric() || b"@:._=-/+".contains(&byte) {
+/// A user, room or event id as it stands in a matrix.to address. Ids
+/// from the early days may hold nearly anything: a `)` would end the
+/// Markdown link the id is put into, a `"` the HTML attribute, and what
+/// follows would be read as Markdown or HTML of ours. Whatever is not
+/// usual in an id is percent-encoded.
+fn in_address(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || b"@!$:._=-/+".contains(&byte) {
             out.push(char::from(byte));
         } else {
             out.push_str(&format!("%{byte:02X}"));
@@ -3519,6 +3531,100 @@ impl MessageParts {
         } else {
             content.add_mentions(Mentions::with_user_ids(self.mentioned))
         }
+    }
+
+    /// A reply with the quote of what it answers in front (the "reply
+    /// fallback" the spec had until v1.13): `> <@amy:x> her words` and an
+    /// empty line in the text, an `<mx-reply>` block in the HTML. Clients
+    /// that know replies by `m.in_reply_to` take it off again (the SDK,
+    /// Element); some know a reply by the quote alone (IServ's
+    /// messenger). The quoted words go in as text, never as HTML.
+    pub fn quoting(mut self, quoted: &Quoted, room_id: &str) -> Self {
+        let star = if quoted.emote { "* " } else { "" };
+        let mut lines = quoted.text.lines();
+        let mut plain = format!(
+            "> {star}<{}> {}\n",
+            quoted.sender,
+            lines.next().unwrap_or_default()
+        );
+        for line in lines {
+            plain.push_str(&format!("> {line}\n"));
+        }
+        plain.push('\n');
+        let own_html = self
+            .html
+            .take()
+            .unwrap_or_else(|| text_as_html(&self.plain));
+        plain.push_str(&self.plain);
+        self.plain = plain;
+        self.html = Some(format!(
+            "<mx-reply><blockquote><a href=\"https://matrix.to/#/{}/{}\">In reply to</a> \
+             {star}<a href=\"https://matrix.to/#/{}\">{}</a><br>{}</blockquote></mx-reply>{own_html}",
+            in_address(room_id),
+            in_address(&quoted.event_id),
+            in_address(&quoted.sender),
+            crate::forward::escape(&quoted.sender),
+            text_as_html(&quoted.text),
+        ));
+        self
+    }
+}
+
+/// Text as HTML that shows it as it is: its lines kept.
+fn text_as_html(text: &str) -> String {
+    crate::forward::escape(text).replace('\n', "<br>")
+}
+
+/// What a reply quotes of the message it answers (see
+/// [`MessageParts::quoting`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quoted {
+    pub event_id: String,
+    pub sender: String,
+    /// The words, without a quote of their own in front; for a file what
+    /// the spec says in its place ("sent an image.").
+    pub text: String,
+    pub emote: bool,
+}
+
+impl Quoted {
+    /// What there is to quote of a timeline item; nothing for what is no
+    /// message (a state event, one that could not be decrypted).
+    fn of(item: &EventTimelineItem) -> Option<Self> {
+        let content = item.content();
+        let (text, emote) = if let Some(message) = content.as_message() {
+            let text = match message.msgtype() {
+                MessageType::Image(_) => "sent an image.".to_owned(),
+                MessageType::Video(_) => "sent a video.".to_owned(),
+                MessageType::Audio(_) => "sent an audio file.".to_owned(),
+                MessageType::File(_) => "sent a file.".to_owned(),
+                MessageType::Location(_) => "sent a location.".to_owned(),
+                _ => {
+                    let body = message.body();
+                    convert::reply_fallback(body)
+                        .map_or(body, |fallback| fallback.rest)
+                        .to_owned()
+                }
+            };
+            (text, matches!(message.msgtype(), MessageType::Emote(_)))
+        } else if let Some(poll) = content.as_poll() {
+            (poll.results().question, false)
+        } else {
+            match &content.as_msglike()?.kind {
+                MsgLikeKind::Sticker(_) => ("sent a sticker.".to_owned(), false),
+                // Polls in the formats the SDK does not take (IServ's).
+                MsgLikeKind::Other(other) if other.event_type().to_string().contains("poll") => {
+                    ("sent a poll.".to_owned(), false)
+                }
+                _ => return None,
+            }
+        };
+        Some(Self {
+            event_id: item.event_id()?.to_string(),
+            sender: item.sender().to_string(),
+            text,
+            emote,
+        })
     }
 }
 
@@ -4648,6 +4754,48 @@ mod tests {
         assert_eq!(parts.plain, "just words");
         assert!(parts.html.is_none());
         assert!(parts.mentioned.is_empty());
+    }
+
+    #[test]
+    fn a_reply_quotes_what_it_answers_in_text_and_html() {
+        let quoted = super::Quoted {
+            event_id: "$ev:x.org".into(),
+            sender: "@amy:x.org".into(),
+            text: "Lunch <b>at</b> noon?\nor later".into(),
+            emote: false,
+        };
+        let parts = MessageParts::new("yes", &[]).quoting(&quoted, "!room:x.org");
+        assert_eq!(
+            parts.plain,
+            "> <@amy:x.org> Lunch <b>at</b> noon?\n> or later\n\nyes"
+        );
+        assert_eq!(
+            parts.html.as_deref(),
+            Some(
+                "<mx-reply><blockquote><a href=\"https://matrix.to/#/!room:x.org/$ev:x.org\">\
+                 In reply to</a> <a href=\"https://matrix.to/#/@amy:x.org\">@amy:x.org</a><br>\
+                 Lunch &lt;b&gt;at&lt;/b&gt; noon?<br>or later</blockquote></mx-reply>yes"
+            )
+        );
+        // The quote is what the SDK takes off again, and so do we.
+        let fallback = crate::convert::reply_fallback(&parts.plain).unwrap();
+        assert_eq!(fallback.rest, "yes");
+
+        // Formatted words keep their HTML after the quote; an emote is
+        // quoted with its star.
+        let emote = super::Quoted {
+            emote: true,
+            ..quoted
+        };
+        let parts = MessageParts::new("**sure**", &[]).quoting(&emote, "!room:x.org");
+        assert!(
+            parts.plain.starts_with("> * <@amy:x.org> Lunch"),
+            "{}",
+            parts.plain
+        );
+        let html = parts.html.unwrap();
+        assert!(html.contains("</a> * <a href"), "{html}");
+        assert!(html.ends_with("</mx-reply><strong>sure</strong>"), "{html}");
     }
 
     #[test]

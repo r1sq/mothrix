@@ -47,7 +47,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Reply, react (your nine favourites, or any emoji from the picker), edit,
   delete (asks first), forward (`f`; into a room of any account; an
   encrypted file not into an unencrypted room), pin for everyone (`p`;
-  `/pins` reads them)
+  `/pins` reads them). A reply carries the quote of what it answers in
+  front (the old reply fallback), since the IServ messenger shows a reply
+  as one only with it; other clients take it off
 - Who reacted and who has read up to where, under a message; who is
   writing right now (both can be switched off, as can telling others that
   you write)
