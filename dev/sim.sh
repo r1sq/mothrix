@@ -4,8 +4,8 @@
 # the app for the simulator, install and start it there. Settings in
 # dev/local.env: MOTHRIX_SIM (the simulator's UDID), MOTHRIX_SIM_CONFIG
 # (Debug, the default, or Release), MOTHRIX_BUNDLE_ID. With
-# MOTHRIX_NSH_DEV=ws://<this machine>:8790/ws the app takes its nsh
-# screens from `nsh dev ui/App.tsx --server-only` here, live.
+# MOTHRIX_NSH_DEV=ws://127.0.0.1:8790/ws the app takes its nsh screens
+# live from `nsh dev` on the Mac (dev/nsh-sync.sh start).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=/dev/null

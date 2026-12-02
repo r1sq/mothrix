@@ -31,6 +31,21 @@ pub struct RoomEntry {
     /// client): nothing new came, and nothing is to be told.
     #[serde(default)]
     pub marked_unread: bool,
+    /// The newest message, for a list that shows it under the name.
+    #[serde(default)]
+    pub latest: Option<Latest>,
+}
+
+/// A room's newest message, as a room list shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Latest {
+    /// Who wrote it: their name in the room, or their id.
+    pub sender: String,
+    /// Written by the user.
+    pub own: bool,
+    /// Its words, or what it is ("Photo", "Encrypted message").
+    pub text: String,
+    pub ts_ms: u64,
 }
 
 /// What a room notifies about.

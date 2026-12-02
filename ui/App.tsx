@@ -9,8 +9,9 @@ import { act, openRoom, start, started, notice } from "./src/bridge";
 import { followTheme } from "./src/theme";
 import { RoomList } from "./src/RoomList";
 import { Conversation } from "./src/Conversation";
+import { SettingsPage } from "./src/Settings";
 
-type Route = { name: "rooms" } | { name: "chat"; room: string };
+type Route = { name: "rooms" } | { name: "chat"; room: string } | { name: "settings" };
 
 function App() {
   const nav = createNavStack<Route>([{ name: "rooms" }]);
@@ -37,11 +38,17 @@ function App() {
             class="flex-1"
             onChange={({ routes }) => {
               // Back to the list: the room is no longer in view.
-              if (routes.length === 1 && openRoom()) act("close");
+              if (!routes.some((route) => route.name === "chat") && openRoom()) act("close");
             }}
           >
             {(route) =>
-              route.name === "rooms" ? <RoomList /> : <Conversation room={route.room} />
+              route.name === "rooms" ? (
+                <RoomList onSettings={() => nav.push({ name: "settings" })} />
+              ) : route.name === "chat" ? (
+                <Conversation room={route.room} />
+              ) : (
+                <SettingsPage />
+              )
             }
           </NavStack>
         ) : (

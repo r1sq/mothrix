@@ -37,6 +37,8 @@ struct MothrixApp: App {
 
 struct Root: View {
     @EnvironmentObject var store: Store
+    /// The SwiftUI screens instead of the nsh ones.
+    @AppStorage("classicUI") private var classic = false
 
     var body: some View {
         Group {
@@ -57,7 +59,7 @@ struct Root: View {
                 }
             } else if store.accounts.isEmpty {
                 SignInView()
-            } else if UserDefaults.standard.bool(forKey: "classicUI") {
+            } else if classic {
                 RoomList()
             } else {
                 // The screens made with nsh (ui/).
@@ -86,7 +88,8 @@ struct Notices: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            if let notice = store.notice {
+            // The nsh screens show Rust's notices themselves.
+            if let notice = store.notice, !store.nshShown {
                 Text(notice)
                     .font(.mono(.footnote))
                     .padding(8)

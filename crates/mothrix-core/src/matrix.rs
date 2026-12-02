@@ -81,8 +81,8 @@ use tokio::{sync::mpsc, task::JoinHandle};
 use crate::{
     convert::{self, Names, StablePolls},
     model::{
-        Item, Member, Notify, PollFormat, Preview, RoomDetails, RoomEntry, RoomMember, SearchHit,
-        Section, VerifyState,
+        Item, Latest, Member, Notify, PollFormat, Preview, RoomDetails, RoomEntry, RoomMember,
+        SearchHit, Section, VerifyState,
     },
     preview,
     room_watch::{RoomWatch, Seen},
@@ -1543,6 +1543,83 @@ enum Nudge {
     Republish,
 }
 
+/// What a room list shows of a message: its words (the first line, without
+/// the quote a reply carries), or what it is; nothing for what is no message.
+fn latest_text(content: &TimelineItemContent) -> Option<String> {
+    if let Some(message) = content.as_message() {
+        let body = message.body();
+        let words = || {
+            convert::reply_fallback(body)
+                .map_or(body, |fallback| fallback.rest)
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        return Some(match message.msgtype() {
+            MessageType::Image(_) => "Photo".to_owned(),
+            MessageType::Video(_) => "Video".to_owned(),
+            MessageType::Audio(_) => "Audio".to_owned(),
+            MessageType::File(_) => format!("File: {body}"),
+            MessageType::Location(_) => "Location".to_owned(),
+            MessageType::Emote(_) => format!("* {}", words()),
+            _ => words(),
+        });
+    }
+    if let Some(poll) = content.as_poll() {
+        return Some(format!("Poll: {}", poll.results().question));
+    }
+    match &content.as_msglike()?.kind {
+        MsgLikeKind::Sticker(_) => Some("Sticker".to_owned()),
+        MsgLikeKind::UnableToDecrypt(_) => Some("Encrypted message".to_owned()),
+        MsgLikeKind::Redacted => Some("Deleted message".to_owned()),
+        MsgLikeKind::Other(other) if other.event_type().to_string().contains("poll") => {
+            Some("Poll".to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// A room's newest message, as the SDK keeps it (once it was asked to:
+/// [`publish_rooms`]).
+async fn latest_of(room: &Room) -> Option<Latest> {
+    use matrix_sdk_ui::timeline::{LatestEventValue, Profile};
+    let name = |sender: &UserId, profile: &TimelineDetails<Profile>| match profile {
+        TimelineDetails::Ready(profile) => profile
+            .display_name
+            .clone()
+            .unwrap_or_else(|| sender.to_string()),
+        _ => sender.to_string(),
+    };
+    match room.latest_event().await {
+        LatestEventValue::Remote {
+            timestamp,
+            sender,
+            is_own,
+            profile,
+            content,
+        } => Some(Latest {
+            sender: name(&sender, &profile),
+            own: is_own,
+            text: latest_text(&content)?,
+            ts_ms: timestamp.0.into(),
+        }),
+        LatestEventValue::Local {
+            timestamp,
+            sender,
+            profile,
+            content,
+            ..
+        } => Some(Latest {
+            sender: name(&sender, &profile),
+            own: true,
+            text: latest_text(&content)?,
+            ts_ms: timestamp.0.into(),
+        }),
+        LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => None,
+    }
+}
+
 async fn room_entry(room: &Room) -> RoomEntry {
     let name = match room.cached_display_name() {
         Some(name) => name.to_string(),
@@ -1579,6 +1656,7 @@ async fn room_entry(room: &Room) -> RoomEntry {
         marked_unread: room.is_marked_unread()
             && room.num_unread_notifications() == 0
             && server.notification_count == 0,
+        latest: latest_of(room).await,
     }
 }
 
@@ -2179,7 +2257,19 @@ async fn publish_rooms<R>(
 {
     let mut out = Vec::with_capacity(rooms.len());
     let mut spaces = Vec::new();
+    let client = rooms.iter().next().map(|room| room.client());
+    let latest_events = match &client {
+        Some(client) => Some(client.latest_events().await),
+        None => None,
+    };
     for room in rooms.iter() {
+        // The SDK keeps a room's newest message once asked to (again:
+        // nothing).
+        if let Some(latest_events) = &latest_events
+            && let Err(error) = latest_events.listen_to_room(room.room_id()).await
+        {
+            tracing::debug!(%error, "the newest message of a room is not kept");
+        }
         let mut entry = room_entry(room).await;
         entry.notify = notify_of(
             notifications

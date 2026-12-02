@@ -134,6 +134,8 @@ final class Store: ObservableObject {
     @Published var signIn = SignInState()
     @Published var favourites: [String] = ["👍", "❤️", "😂"]
     @Published var notice: String?
+    /// The nsh screens are up: they show what Rust says themselves.
+    @Published var nshShown = false
     @Published var started = false
     /// Why mothrix did not start, if it did not (it stays on the start
     /// screen).

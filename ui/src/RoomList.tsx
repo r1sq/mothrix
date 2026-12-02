@@ -6,6 +6,7 @@
 import { computed, List, Text, View } from "nsh";
 import { Avatar, ContextMenu, NavPage } from "nsh/base";
 import { act, accounts, lines, rooms, settings, type Line } from "./bridge";
+import { when } from "./format";
 import { colorOf } from "./theme";
 
 function Badge(props: { unread: number; mentions: number }) {
@@ -60,8 +61,12 @@ function RoomRow(props: { line: Line }) {
     const room = entry();
     if (!room) return "";
     if (room.is_invite) return "Invitation";
-    if (room.topic) return room.topic;
-    return room.is_dm ? "Direct chat" : "Room";
+    const latest = room.latest;
+    if (latest) {
+      if (latest.own) return `You: ${latest.text}`;
+      return room.is_dm ? latest.text : `${latest.sender}: ${latest.text}`;
+    }
+    return room.topic || (room.is_dm ? "Direct chat" : "");
   };
   const menu = () => {
     const room = entry();
@@ -87,33 +92,40 @@ function RoomRow(props: { line: Line }) {
         <View
           role="button"
           onPress={() => act("open", { room: key() })}
-          class="flex-row items-center gap-3 px-4 py-2.5 active:bg-accent"
+          class="flex-row items-center gap-3 px-4 pt-2 active:bg-accent"
           style={{ paddingLeft: props.line.indent ? 32 : 16 }}
         >
           <Avatar
             name={props.line.label}
-            class="w-12 h-12 rounded-full"
-            fallbackClass="rounded-full text-base font-semibold text-background"
+            class="w-[52px] h-[52px] rounded-full"
+            fallbackClass="rounded-full items-center justify-center text-[19px] font-semibold text-background"
             fallbackStyle={{ backgroundColor: colorOf(props.line.label) }}
           />
-          <View class="flex-1 gap-0.5">
-            <Text
-              class={`line-clamp-1 text-[17px] text-foreground ${hasNews() ? "font-semibold" : ""}`}
-            >
-              {props.line.label}
-            </Text>
-            <Text class="line-clamp-1 text-[14px] text-muted-foreground">
-              {subtitle()}
-            </Text>
+          <View class="flex-1 gap-0.5 border-b border-border/60 pb-2.5 pt-1">
+            <View class="flex-row items-center gap-2">
+              <Text
+                class={`flex-1 line-clamp-1 text-[17px] text-foreground ${hasNews() ? "font-semibold" : "font-medium"}`}
+              >
+                {props.line.label}
+              </Text>
+              <Text class={`text-[13px] ${hasNews() ? "text-primary" : "text-muted-foreground"}`}>
+                {when(entry()?.latest?.ts_ms ?? 0)}
+              </Text>
+            </View>
+            <View class="flex-row items-center gap-2">
+              <Text class="flex-1 line-clamp-2 text-[15px] leading-[19px] text-muted-foreground">
+                {subtitle()}
+              </Text>
+              <Badge unread={props.line.unread} mentions={props.line.mentions} />
+            </View>
           </View>
-          <Badge unread={props.line.unread} mentions={props.line.mentions} />
         </View>
       }
     />
   );
 }
 
-export function RoomList() {
+export function RoomList(props: { onSettings: () => void }) {
   // The account lines only matter with several accounts; Rust leaves
   // them out otherwise.
   const shown = computed(() => lines());
@@ -122,7 +134,13 @@ export function RoomList() {
     <NavPage
       title="Chats"
       headerLargeTitle
+      headerLeft={
+        <View role="button" onPress={props.onSettings}>
+          <Text class="text-primary">Settings</Text>
+        </View>
+      }
       ios={{
+        headerLeftSymbol: "gearshape",
         headerRightSymbol: unreadOnly()
           ? "line.3.horizontal.decrease.circle.fill"
           : "line.3.horizontal.decrease.circle",
@@ -155,8 +173,9 @@ export function RoomList() {
               return <RoomRow line={l} />;
             case "account":
               return (
-                <View class="px-5 pt-6 pb-1">
-                  <Text class="text-[15px] font-bold text-primary">{l.label}</Text>
+                <View class="flex-row items-center gap-2 px-5 pt-6 pb-1">
+                  <View class="w-2 h-2 rounded-full bg-primary" />
+                  <Text class="text-[20px] font-bold text-foreground">{l.label}</Text>
                 </View>
               );
             default:

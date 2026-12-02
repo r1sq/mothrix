@@ -16,17 +16,21 @@ import UIKit
 final class NshBridge {
     static let shared = NshBridge()
     private(set) weak var view: NshAppView?
-    /// Events from before the screens listened, in order.
-    private var waiting: [String] = []
+    private(set) weak var store: Store?
     private var ready = false
 
     func attach(_ view: NshAppView, store: Store) {
         self.view = view
+        self.store = store
         ready = false
         view.handle("act") { [weak store] data, reply in
             if let json = data as? String {
                 store?.act(json: json)
             }
+            reply.resolve()
+        }
+        view.handle("classic") { _, reply in
+            UserDefaults.standard.set(true, forKey: "classicUI")
             reply.resolve()
         }
         view.handle("ready") { [weak self, weak store] _, reply in
@@ -57,6 +61,7 @@ struct NshScreen: UIViewRepresentable {
             NSLog("nsh: %@", message)
         }
         NshBridge.shared.attach(view, store: store)
+        DispatchQueue.main.async { store.nshShown = true }
         #if DEBUG
         if let address = ProcessInfo.processInfo.environment["MOTHRIX_NSH_DEV"]
             ?? UserDefaults.standard.string(forKey: "nshDevServer"),
@@ -81,4 +86,8 @@ struct NshScreen: UIViewRepresentable {
     }
 
     func updateUIView(_ view: NshAppView, context: Context) {}
+
+    static func dismantleUIView(_ view: NshAppView, coordinator: ()) {
+        NshBridge.shared.store?.nshShown = false
+    }
 }

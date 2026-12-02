@@ -33,6 +33,8 @@ export interface Room {
   marked_unread: boolean;
   notify: string;
   space: string;
+  /** The newest message. */
+  latest: { sender: string; own: boolean; text: string; ts_ms: number } | null;
 }
 
 export type Row =

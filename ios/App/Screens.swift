@@ -1295,6 +1295,15 @@ struct MenuView: View {
                     }
                 }
                 Section {
+                    Button {
+                        UserDefaults.standard.set(false, forKey: "classicUI")
+                        dismiss()
+                    } label: {
+                        Text("[new look (nsh)]").foregroundStyle(store.theme.accentColor)
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(store.theme.bg)
                     if let log {
                         ShareLink(item: log) {
                             Text("[send log]").foregroundStyle(store.theme.accentColor)
