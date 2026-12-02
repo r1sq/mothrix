@@ -4,7 +4,7 @@
 // list with a large title, avatars and unread badges.
 
 import { computed, List, Text, View } from "nsh";
-import { Avatar, ContextMenu, NavPage } from "nsh/base";
+import { AlertDialog, Avatar, ContextMenu, NavPage } from "nsh/base";
 import { act, accounts, lines, rooms, settings, type Line } from "./bridge";
 import { plain, when } from "./format";
 import { colorOf } from "./theme";
@@ -128,7 +128,55 @@ function RoomRow(props: { line: Line }) {
   );
 }
 
-export function RoomList(props: { onSettings: () => void }) {
+/** Starting something new: a chat with someone, a room, or joining one;
+ * with several accounts, asked for which first. */
+async function startNew() {
+  const what = await AlertDialog.show({
+    presentation: "actionSheet",
+    actions: [
+      { id: "dm", label: "Chat with someone" },
+      { id: "room", label: "New room" },
+      { id: "join", label: "Join a room" },
+      { id: "cancel", label: "Cancel", role: "cancel" },
+    ],
+  });
+  if (!what.action || what.action === "cancel") return;
+  let account = settings()?.account_filter ?? 0;
+  const all = accounts();
+  if (all.length > 1 && settings()?.account_filter == null) {
+    const which = await AlertDialog.show({
+      title: "With which account?",
+      presentation: "actionSheet",
+      actions: [
+        ...all.map((a, index) => ({ id: String(index), label: a.own_name ? `${a.own_name} (${a.label})` : a.label })),
+        { id: "cancel", label: "Cancel", role: "cancel" as const },
+      ],
+    });
+    if (!which.action || which.action === "cancel") return;
+    account = Number(which.action);
+  }
+  const prompts: Record<string, [string, string]> = {
+    dm: ["Chat with", "@someone:server"],
+    room: ["New room", "Its name"],
+    join: ["Join", "#room:server or a link"],
+  };
+  const [title, placeholder] = prompts[what.action];
+  const typed = await AlertDialog.show({
+    title,
+    input: { placeholder, required: true },
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "ok", label: "OK", role: "default" },
+    ],
+  });
+  const value = typed.value?.trim();
+  if (typed.action !== "ok" || !value) return;
+  if (what.action === "dm") act("start_dm", { account, user_id: value });
+  if (what.action === "room") act("create_room", { account, name: value });
+  if (what.action === "join") act("join", { account, target: value });
+}
+
+export function RoomList(props: { onSettings: () => void; onSearch: () => void }) {
   // The account lines only matter with several accounts; Rust leaves
   // them out otherwise.
   const shown = computed(() => lines());
@@ -144,9 +192,16 @@ export function RoomList(props: { onSettings: () => void }) {
       }
       ios={{
         headerLeftSymbol: "gearshape",
-        headerRightSymbol: unreadOnly()
-          ? "line.3.horizontal.decrease.circle.fill"
-          : "line.3.horizontal.decrease.circle",
+        headerRightItems: [
+          { key: "new", symbol: "square.and.pencil", label: "New chat", onPress: () => void startNew() },
+          { key: "search", symbol: "magnifyingglass", label: "Search", onPress: props.onSearch },
+          {
+            key: "unread",
+            symbol: unreadOnly() ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
+            label: unreadOnly() ? "All chats" : "Only unread",
+            onPress: () => act("unread_only", { value: !unreadOnly() }),
+          },
+        ],
       }}
       headerRight={
         <View role="button" onPress={() => act("unread_only", { value: !unreadOnly() })}>

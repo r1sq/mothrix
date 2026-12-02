@@ -123,6 +123,8 @@ export interface Message {
   read_by: string[];
   thread: [number, [string, string] | null] | null;
   can: Record<string, boolean>;
+  /** Its picture, once Rust sent it (set here, not by Rust). */
+  picture?: string;
 }
 
 export interface Palette {
@@ -150,6 +152,37 @@ export interface Settings {
   themes: string[];
 }
 
+export interface SearchHit {
+  room_id: string;
+  room_name: string;
+  event_id: string;
+  sender: string;
+  text: string;
+  ts_ms: number;
+}
+
+export interface RoomMember {
+  user_id: string;
+  name: string;
+  /** "admin", "moderator" or "". */
+  role: string;
+  invited: boolean;
+}
+
+export interface RoomDetails {
+  room_id: string;
+  name: string;
+  topic: string;
+  alias: string;
+  encrypted: boolean;
+  members: RoomMember[];
+  can_invite: boolean;
+  can_kick: boolean;
+  can_ban: boolean;
+  can_rename: boolean;
+  can_set_topic: boolean;
+}
+
 export interface SignIn {
   busy: boolean;
   error: string | null;
@@ -172,6 +205,12 @@ export const settings = signal<Settings | null>(null);
 export const signIn = signal<SignIn>({ busy: false, error: null, lines: [] });
 export const favourites = signal<string[]>([]);
 export const notice = signal<string | null>(null);
+export const searchHits = signal<{ query: string; hits: SearchHit[] } | null>(null);
+export const roomDetails = signal<RoomDetails | null>(null);
+/** A new recovery key, shown until the user says it is kept. */
+export const recoveryKey = signal<string | null>(null);
+/** A message to scroll to (a search hit, a reply's original). */
+export const reveal = signal<string | null>(null);
 /** A message that came back unsent: its text, for the composer. */
 export const unsent = signal<{ room: string; text: string } | null>(null);
 
@@ -245,6 +284,22 @@ function handle(event: Event) {
       break;
     case "not_sent":
       unsent.set({ room: event.room, text: event.text });
+      break;
+    case "search_results":
+      searchHits.set({ query: event.query, hits: event.hits });
+      break;
+    case "room_details":
+      roomDetails.set(event.details);
+      break;
+    case "recovery_key":
+      recoveryKey.set(event.key);
+      break;
+    case "reveal":
+      reveal.set(event.event_id);
+      break;
+    case "media_kept":
+      // Saved, not opened (a kind iOS does not show): the share sheet.
+      void host.call("share", event.path).catch(() => {});
       break;
     default:
       // Not shown on these screens yet.

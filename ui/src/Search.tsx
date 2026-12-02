@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MPL-2.0
+//
+// Searching messages: in the open room or in all chats. A hit opens its
+// room, scrolled to it (Rust's `show_hit`, then `reveal`).
+
+import { List, signal, Text, View } from "nsh";
+import { Input, NavPage } from "nsh/base";
+import { act, openRoom, room as roomOf, searchHits } from "./bridge";
+import { plain, when } from "./format";
+import { header } from "./theme";
+
+export function SearchPage(props: { everywhere: boolean }) {
+  const everywhere = signal(props.everywhere || !openRoom());
+  const query = signal("");
+  searchHits.set(null);
+  const run = () => {
+    const text = query().trim();
+    if (text) act("search", { text, everywhere: everywhere() });
+  };
+  const scope = (all: boolean, label: string) => (
+    <View
+      role="button"
+      onPress={() => {
+        everywhere.set(all);
+        run();
+      }}
+      class={`flex-1 h-8 rounded-lg items-center justify-center ${everywhere() === all ? "bg-card" : ""}`}
+    >
+      <Text class={`text-[14px] ${everywhere() === all ? "text-foreground font-semibold" : "text-muted-foreground"}`}>{label}</Text>
+    </View>
+  );
+  return (
+    <NavPage headerStyle={header()} title="Search" headerBackTitle="">
+      <View class="flex-1 bg-background">
+        <View class="gap-2 px-4 pt-3 pb-2">
+          <Input
+            autoFocus
+            placeholder="Search messages"
+            returnKeyType="search"
+            submitBehavior="submit"
+            autoCapitalize="none"
+            onChange={({ value }: { value: string }) => query.set(value)}
+            onSubmit={run}
+            class="h-10 rounded-xl bg-muted px-3 text-[17px] text-foreground"
+          />
+          {() =>
+            openRoom() ? (
+              <View class="flex-row rounded-xl bg-muted p-0.5">
+                {scope(false, roomOf(openRoom())?.name ?? "This room")}
+                {scope(true, "All chats")}
+              </View>
+            ) : null
+          }
+        </View>
+        <List
+          each={searchHits()?.hits ?? []}
+          class="flex-1"
+          estimatedItemSize={64}
+          keyExtractor={(hit) => `${hit.room_id}${hit.event_id}`}
+          keyboardDismissMode="on-drag"
+          empty={
+            <View class="items-center p-10">
+              <Text class="text-muted-foreground text-center">
+                {searchHits() ? `Nothing found for “${searchHits()!.query}”.` : "Return searches."}
+              </Text>
+            </View>
+          }
+        >
+          {(hit) => (
+            <View
+              role="button"
+              onPress={() => act("show_hit", { room: hit().room_id, event_id: hit().event_id })}
+              class="px-4 py-2.5 border-b border-border/60 active:bg-accent gap-0.5"
+            >
+              <View class="flex-row gap-2">
+                <Text class="flex-1 line-clamp-1 text-[15px] font-semibold text-foreground">
+                  {hit().room_name} · {hit().sender}
+                </Text>
+                <Text class="text-[13px] text-muted-foreground">{when(hit().ts_ms)}</Text>
+              </View>
+              <Text class="line-clamp-2 text-[15px] text-muted-foreground">{plain(hit().text)}</Text>
+            </View>
+          )}
+        </List>
+      </View>
+    </NavPage>
+  );
+}

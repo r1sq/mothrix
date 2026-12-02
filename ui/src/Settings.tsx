@@ -3,12 +3,12 @@
 // Settings: the accounts (signing in and out), the theme, and the
 // switches. Rust keeps every preference; this page only shows and asks.
 
-import { effect, host, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Clipboard, effect, host, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Input, NavPage, Switch } from "nsh/base";
-import { act, accounts, settings, signIn, type Account } from "./bridge";
+import { act, accounts, recoveryKey, settings, signIn, type Account } from "./bridge";
 import { colorOf, header } from "./theme";
 
-function Group(props: { title: string; footer?: string; children: JSX.Element }) {
+export function Group(props: { title: string; footer?: string; children: JSX.Element }) {
   return (
     <View class="gap-1.5 px-4 pt-6">
       <Text class="px-4 text-[13px] text-muted-foreground">{props.title.toUpperCase()}</Text>
@@ -18,7 +18,7 @@ function Group(props: { title: string; footer?: string; children: JSX.Element })
   );
 }
 
-function Row(props: { label: string; value?: string; onPress?: () => void; last?: boolean; danger?: boolean; children?: JSX.Element }) {
+export function Row(props: { label: string; value?: string; onPress?: () => void; last?: boolean; danger?: boolean; children?: JSX.Element }) {
   return (
     <View
       role={props.onPress ? "button" : undefined}
@@ -40,6 +40,59 @@ function status(account: Account): string {
   return { Online: "online", Connecting: "connecting…", Offline: "offline" }[sync] ?? sync;
 }
 
+async function accountActions(account: Account, index: number) {
+  const answer = await AlertDialog.show({
+    title: account.own_name ?? account.label,
+    description: account.user_id,
+    presentation: "actionSheet",
+    actions: [
+      ...(account.verified === false ? [{ id: "verify", label: "Verify this device" }] : []),
+      { id: "backup", label: "Set up key backup" },
+      { id: "renew", label: "New recovery key" },
+      { id: "recover", label: "Enter recovery key…" },
+      { id: "cancel", label: "Cancel", role: "cancel" as const },
+    ],
+  });
+  if (answer.action === "verify") act("verify_device", { account: index });
+  if (answer.action === "backup") act("backup", { account: index, renew: false });
+  if (answer.action === "renew") act("backup", { account: index, renew: true });
+  if (answer.action === "recover") {
+    const entered = await AlertDialog.show({
+      title: "Recovery key",
+      description: "With it, this device reads the messages from before it was signed in.",
+      input: { placeholder: "EsTc 5Sv9 …", required: true },
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "ok", label: "Use key", role: "default" },
+      ],
+    });
+    if (entered.action === "ok" && entered.value) act("recover", { account: index, key: entered.value.trim() });
+  }
+}
+
+/** A recovery key just made: shown until the user says it is kept. */
+function NewRecoveryKey() {
+  return () => {
+    const key = recoveryKey();
+    if (!key) return null;
+    return (
+      <Group title="Your new recovery key" footer="Keep it somewhere safe: with it, any new device reads your old messages.">
+        <View class="p-4 gap-3">
+          <Text class="font-mono text-[17px] text-foreground select-text">{key}</Text>
+          <View class="flex-row gap-3">
+            <View role="button" onPress={() => void Clipboard.writeText(key)} class="flex-1 h-10 rounded-xl bg-muted items-center justify-center">
+              <Text class="text-foreground">Copy</Text>
+            </View>
+            <View role="button" onPress={() => recoveryKey.set(null)} class="flex-1 h-10 rounded-xl bg-primary items-center justify-center">
+              <Text class="font-semibold text-primary-foreground">I kept it</Text>
+            </View>
+          </View>
+        </View>
+      </Group>
+    );
+  };
+}
+
 function AccountRow(props: { account: Account; index: number; last: boolean }) {
   const signOut = async () => {
     const answer = await AlertDialog.show({
@@ -53,7 +106,11 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
     if (answer?.action === "out") act("sign_out", { account: props.index });
   };
   return (
-    <View class={`flex-row items-center gap-3 px-4 py-2.5 ${props.last ? "" : "border-b border-border/60"}`}>
+    <View
+      role="button"
+      onPress={() => void accountActions(props.account, props.index)}
+      class={`flex-row items-center gap-3 px-4 py-2.5 active:bg-accent ${props.last ? "" : "border-b border-border/60"}`}
+    >
       <View class="w-10 h-10 rounded-full items-center justify-center" style={{ backgroundColor: colorOf(props.account.user_id) }}>
         <Text class="text-[16px] font-semibold text-background">{props.account.label.slice(0, 1).toUpperCase()}</Text>
       </View>
@@ -61,6 +118,7 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
         <Text class="text-[17px] text-foreground">{props.account.own_name ?? props.account.label}</Text>
         <Text class="text-[13px] text-muted-foreground line-clamp-1">
           {props.account.user_id} · {status(props.account)}
+          {props.account.verified === false ? " · not verified" : ""}
         </Text>
       </View>
       <View role="button" onPress={signOut} class="px-2 py-1">
@@ -70,7 +128,7 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
   );
 }
 
-function AddAccount() {
+export function AddAccount() {
   const server = signal("");
   const user = signal("");
   const password = signal("");
@@ -124,7 +182,8 @@ export function SettingsPage() {
   return (
     <NavPage headerStyle={header()} title="Settings" headerBackTitle="Chats">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
-        <Group title="Accounts">
+        <NewRecoveryKey />
+        <Group title="Accounts" footer="Tap an account for its keys: verifying this device, key backup, the recovery key.">
           {() =>
             accounts().map((account, index) => (
               <AccountRow account={account} index={index} last={index === accounts().length - 1 && !adding()} />
@@ -163,5 +222,22 @@ export function SettingsPage() {
         </Group>
       </Scroll>
     </NavPage>
+  );
+}
+
+/** The first screen on a phone without an account. */
+export function Welcome() {
+  return (
+    <Scroll class="flex-1 bg-background" contentClass="pt-[calc(env(safe-area-inset-top)+48px)] pb-12">
+      <View class="items-center gap-2 px-8 pb-4">
+        <Text class="text-[40px] font-bold text-primary">mothrix</Text>
+        <Text class="text-[16px] text-muted-foreground text-center">
+          A Matrix client. Sign in with your server's address and your account.
+        </Text>
+      </View>
+      <View class="mx-4 rounded-2xl bg-card overflow-hidden">
+        <AddAccount />
+      </View>
+    </Scroll>
   );
 }

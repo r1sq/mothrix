@@ -1,16 +1,32 @@
 // SPDX-License-Identifier: MPL-2.0
 //
-// A conversation: messages as bubbles (own ones on the right), grouped by
-// sender, with replies, reactions and pictures; the message box below.
+// A conversation (a room, a thread of it, or its pinned messages):
+// messages as bubbles (own ones on the right), grouped by sender, with
+// replies, reactions, pictures and files; the message box below.
 // Long-pressing a message offers what Rust says can be done to it.
 
-import { Clipboard, computed, Image, List, openUrl, signal, Text, View, effect, windowSize, type InputRef } from "nsh";
-import { ContextMenu, Input, NavPage } from "nsh/base";
+import {
+  Clipboard,
+  computed,
+  effect,
+  host,
+  Image,
+  List,
+  openUrl,
+  signal,
+  Text,
+  View,
+  windowSize,
+  type InputRef,
+  type ListRef,
+} from "nsh";
+import { AlertDialog, ContextMenu, Input, NavPage } from "nsh/base";
 import {
   act,
   favourites,
   items,
   pictures,
+  reveal,
   room as roomOf,
   typing,
   unsent,
@@ -18,12 +34,8 @@ import {
   type Message,
   type Poll,
 } from "./bridge";
+import { clock } from "./format";
 import { colorOf, header } from "./theme";
-
-function time(ms: number): string {
-  const date = new Date(ms);
-  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
 
 /** A message's key in the list: its event id, which stays; the SDK's
  * item key (`key`) only while it is being sent (no id yet). */
@@ -36,8 +48,21 @@ function keyOf(m: Message): string {
  * so a changed message comes as a new row, measured anew. */
 function rowKey(m: Message): string {
   const reactions = m.reactions.map((r) => `${r.key}${r.count}${r.mine ? "+" : ""}`).join(",");
-  const poll = typeof m.kind === "object" ? JSON.stringify(m.kind.Poll.answers.map((a) => a.voters.length)) : "";
-  return [keyOf(m), m.body.length, m.edited, m.pending, m.failed, m.thread?.[0] ?? 0, reactions, poll, !!m.image].join("|");
+  const poll =
+    typeof m.kind === "object" ? JSON.stringify(m.kind.Poll.answers.map((a) => a.voters.length)) : "";
+  return [
+    keyOf(m),
+    m.body.length,
+    m.body.slice(0, 16),
+    m.edited,
+    m.pending,
+    m.failed,
+    m.pinned,
+    m.thread?.[0] ?? 0,
+    reactions,
+    poll,
+    !!m.picture,
+  ].join("|");
 }
 
 /** Whether the message at `index` (oldest first) follows one of the same
@@ -53,6 +78,9 @@ function continues(list: Message[], index: number): boolean {
     message.ts_ms - before.ts_ms < 5 * 60 * 1000
   );
 }
+
+/** What the message box is doing besides writing a new message. */
+type Mode = { reply: Message } | { edit: Message } | null;
 
 /** Rust's blocks of a message (styled runs, code blocks) as native text. */
 function Blocks(props: { blocks: Block[]; own: boolean }) {
@@ -120,14 +148,21 @@ function Reactions(props: { message: Message; own: boolean }) {
   );
 }
 
-function Bubble(props: {
-  message: Message;
-  first: boolean;
-  onReply: (message: Message) => void;
-}) {
+async function confirmDelete(m: Message) {
+  const answer = await AlertDialog.show({
+    title: "Delete this message?",
+    description: "It goes for everyone in the room.",
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "delete", label: "Delete", role: "destructive" },
+    ],
+  });
+  if (answer.action === "delete") act("delete", { event_id: m.event_id });
+}
+
+function Bubble(props: { message: Message; first: boolean; picture?: string; onMode: (mode: Mode) => void }) {
   const m = props.message;
   const own = m.is_own;
-  const picture = () => pictures()[m.event_id];
   const menu = () => {
     const can = m.can;
     const entries: any[] = [];
@@ -142,26 +177,31 @@ function Bubble(props: {
       });
     }
     if (can.reply) entries.push({ id: "reply", label: "Reply", icon: "arrowshape.turn.up.left" });
-    if (can.thread) entries.push({ id: "thread", label: "Thread", icon: "bubble.left.and.bubble.right" });
+    if (can.thread) entries.push({ id: "thread", label: m.thread ? "Open thread" : "Reply in thread", icon: "bubble.left.and.bubble.right" });
+    if (can.edit) entries.push({ id: "edit", label: "Edit", icon: "pencil" });
     if (can.copy) entries.push({ id: "copy", label: "Copy", icon: "doc.on.doc" });
     if (can.open_media) entries.push({ id: "open", label: "Open", icon: "arrow.up.forward.square" });
-    if (can.pin) entries.push({ id: "pin", label: m.pinned ? "Unpin" : "Pin", icon: "pin" });
+    if (can.pin) entries.push({ id: "pin", label: m.pinned ? "Unpin" : "Pin", icon: m.pinned ? "pin.slash" : "pin" });
     if (can.delete) entries.push({ id: "delete", label: "Delete", icon: "trash", destructive: true });
     return entries;
   };
   const choose = ({ id }: { id: string }) => {
     if (id.startsWith("react:")) act("react", { event_id: m.event_id, key: id.slice(6) });
-    else if (id === "reply") props.onReply(m);
+    else if (id === "reply") props.onMode({ reply: m });
+    else if (id === "edit") props.onMode({ edit: m });
     else if (id === "thread") act("open_thread", { event_id: m.event_id });
     else if (id === "copy") void Clipboard.writeText(m.body);
     else if (id === "open") act("open_media", { event_id: m.event_id });
     else if (id === "pin") act("toggle_pin", { event_id: m.event_id });
-    else if (id === "delete") act("delete", { event_id: m.event_id });
+    else if (id === "delete") void confirmDelete(m);
   };
   const bubbleClass = own
     ? "bg-primary rounded-[20px] rounded-br-md"
     : "bg-card rounded-[20px] rounded-bl-md border border-border";
   const textClass = own ? "text-primary-foreground" : "text-foreground";
+  const faint = own ? "text-primary-foreground/70" : "text-muted-foreground";
+  const width = Math.round(windowSize().width * 0.78);
+  const picture = m.image && props.picture;
   return (
     <View class={`px-3 ${props.first ? "pt-2.5" : "pt-0.5"} ${own ? "items-end" : "items-start"}`}>
       {!own && props.first ? (
@@ -173,51 +213,76 @@ function Bubble(props: {
         items={menu()}
         onSelect={choose}
         trigger={
-          <View
-            class={`px-3.5 py-2 ${bubbleClass} ${m.pending ? "opacity-60" : ""}`}
-            style={{ maxWidth: Math.round(windowSize().width * 0.78) }}
-          >
-            {m.reply ? (
-              <View class={`border-l-2 pl-2 mb-1 ${own ? "border-primary-foreground/60" : "border-primary"}`}>
-                <Text class={`line-clamp-1 text-[12px] font-semibold ${own ? "text-primary-foreground" : "text-primary"}`}>
-                  {m.reply[0]}
-                </Text>
-                <Text class={`line-clamp-2 text-[13px] ${own ? "text-primary-foreground/80" : "text-muted-foreground"}`}>
-                  {m.reply[1]}
+          picture ? (
+            // A picture fills its bubble; a tap shows it whole.
+            <View
+              role="button"
+              onPress={() => act("open_media", { event_id: m.event_id })}
+              class={`overflow-hidden ${own ? "rounded-[20px] rounded-br-md" : "rounded-[20px] rounded-bl-md"} ${bubbleClass}`}
+              style={{ width: Math.min(width, 260) }}
+            >
+              <Image src={picture} style={{ width: Math.min(width, 260), height: 260, objectFit: "cover" }} />
+              {m.caption ? (
+                <Text class={`px-3.5 pt-2 text-[16px] ${textClass}`}>{m.caption}</Text>
+              ) : null}
+              <Text class={`px-3.5 pb-1.5 pt-1 text-[11px] text-right ${faint}`}>{clock(m.ts_ms)}</Text>
+            </View>
+          ) : (
+            <View
+              class={`px-3.5 py-2 ${bubbleClass} ${m.pending ? "opacity-60" : ""}`}
+              style={{ maxWidth: width }}
+            >
+              {m.reply ? (
+                <View
+                  role="button"
+                  onPress={() => m.reply_to && act("reveal", { event_id: m.reply_to })}
+                  class={`border-l-2 pl-2 mb-1 ${own ? "border-primary-foreground/60" : "border-primary"}`}
+                >
+                  <Text class={`line-clamp-1 text-[12px] font-semibold ${own ? "text-primary-foreground" : "text-primary"}`}>
+                    {m.reply[0]}
+                  </Text>
+                  <Text class={`line-clamp-2 text-[13px] ${faint}`}>{m.reply[1]}</Text>
+                </View>
+              ) : null}
+              {m.kind === "Media" ? (
+                <View role="button" onPress={() => act("open_media", { event_id: m.event_id })} class="flex-row items-center gap-2.5">
+                  <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
+                    <Text class="text-[18px]">{m.image ? "🖼" : "📄"}</Text>
+                  </View>
+                  <View class="shrink">
+                    <Text class={`line-clamp-2 text-[15px] font-medium ${textClass}`}>{m.body}</Text>
+                    <Text class={`text-[12px] ${faint}`}>{m.image ? "loading picture…" : "tap to open"}</Text>
+                  </View>
+                </View>
+              ) : m.kind === "Emote" ? (
+                <Text class={`text-[16px] italic ${textClass}`}>* {m.sender_name} {m.body}</Text>
+              ) : m.blocks.length ? (
+                <Blocks blocks={m.blocks} own={own} />
+              ) : (
+                <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
+              )}
+              <View class="flex-row justify-end items-center gap-1 mt-0.5">
+                {m.pinned ? <Text class={`text-[11px] ${faint}`}>📌</Text> : null}
+                {m.edited ? <Text class={`text-[11px] ${faint}`}>edited</Text> : null}
+                <Text class={`text-[11px] ${m.failed ? "text-destructive" : faint}`}>
+                  {m.failed ? "not sent" : m.pending ? "sending…" : clock(m.ts_ms)}
                 </Text>
               </View>
-            ) : null}
-            {() =>
-              m.image && picture() ? (
-                <Image src={picture()} class="w-60 h-60 rounded-xl mb-1" style={{ objectFit: "cover" }} />
-              ) : null
-            }
-            {m.kind === "Media" && !m.image ? (
-              <Text class={`text-[16px] ${textClass}`}>📎 {m.body}</Text>
-            ) : m.kind === "Media" ? (
-              m.caption ? <Text class={`text-[16px] ${textClass}`}>{m.caption}</Text> : null
-            ) : m.kind === "Emote" ? (
-              <Text class={`text-[16px] italic ${textClass}`}>* {m.sender_name} {m.body}</Text>
-            ) : m.blocks.length ? (
-              <Blocks blocks={m.blocks} own={own} />
-            ) : (
-              <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
-            )}
-            <View class="flex-row justify-end gap-1 mt-0.5">
-              {m.edited ? <Text class={`text-[11px] ${own ? "text-primary-foreground/70" : "text-muted-foreground"}`}>edited</Text> : null}
-              <Text class={`text-[11px] ${own ? "text-primary-foreground/70" : "text-muted-foreground"}`}>
-                {m.failed ? "not sent" : time(m.ts_ms)}
-              </Text>
             </View>
-          </View>
+          )
         }
       />
       {m.reactions.length ? <Reactions message={m} own={own} /> : null}
       {m.thread ? (
-        <View role="button" onPress={() => act("open_thread", { event_id: m.event_id })} class="mt-1 mx-3">
+        <View role="button" onPress={() => act("open_thread", { event_id: m.event_id })} class="mt-1 mx-3 flex-row gap-1">
           <Text class="text-[13px] font-semibold text-primary">
-            {m.thread[0]} {m.thread[0] === 1 ? "reply" : "replies"} ›
+            {m.thread[0]} {m.thread[0] === 1 ? "reply" : "replies"}
           </Text>
+          {m.thread[1] ? (
+            <Text class="line-clamp-1 shrink text-[13px] text-muted-foreground">
+              · {m.thread[1][0]}: {m.thread[1][1]}
+            </Text>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -228,11 +293,23 @@ function PollCard(props: { message: Message }) {
   const poll = (props.message.kind as { Poll: Poll }).Poll;
   const total = Math.max(1, poll.voter_count);
   const shown = poll.results_visible || poll.is_ended;
+  const end = async () => {
+    const answer = await AlertDialog.show({
+      title: "End this poll?",
+      description: "Nobody can vote any more, and everyone sees the results.",
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "end", label: "End poll", role: "destructive" },
+      ],
+    });
+    if (answer.action === "end") act("end_poll", { event_id: props.message.event_id });
+  };
   return (
     <View class="px-3 pt-2.5 items-start">
       <View class="w-[85%] rounded-[20px] bg-card border border-border p-3.5 gap-2">
         <Text class="text-[12px] font-semibold" style={{ color: props.message.sender_color }}>
-          {props.message.sender_name} · {poll.is_ended ? "poll ended" : poll.max_selections > 1 ? "poll, several answers" : "poll"}
+          {props.message.sender_name} ·{" "}
+          {poll.is_ended ? "poll ended" : poll.max_selections > 1 ? "poll, several answers" : "poll"}
         </Text>
         <Text class="text-[17px] font-semibold text-foreground">{poll.question}</Text>
         {poll.answers.map((answer) => {
@@ -246,22 +323,31 @@ function PollCard(props: { message: Message }) {
               <View class="absolute left-0 top-0 bottom-0 bg-primary/25" style={{ width: `${Math.round(share * 100)}%` }} />
               <View class="flex-row items-center justify-between px-3 py-2.5">
                 <Text class={`text-[16px] text-foreground ${answer.is_winner && poll.is_ended ? "font-semibold" : ""}`}>
-                  {answer.self_voted ? "✓ " : ""}{answer.text}
+                  {answer.self_voted ? "✓ " : ""}
+                  {answer.text}
                 </Text>
                 {shown ? <Text class="text-[14px] text-muted-foreground">{answer.voters.length}</Text> : null}
               </View>
             </View>
           );
         })}
-        <Text class="text-[12px] text-muted-foreground">
-          {poll.voter_count} {poll.voter_count === 1 ? "vote" : "votes"}{shown ? "" : " · results when it ends"}
-        </Text>
+        <View class="flex-row justify-between items-center">
+          <Text class="text-[12px] text-muted-foreground">
+            {poll.voter_count} {poll.voter_count === 1 ? "vote" : "votes"}
+            {shown ? "" : " · results when it ends"}
+          </Text>
+          {props.message.can.end_poll && !poll.is_ended ? (
+            <View role="button" onPress={end}>
+              <Text class="text-[13px] font-semibold text-primary">End poll</Text>
+            </View>
+          ) : null}
+        </View>
       </View>
     </View>
   );
 }
 
-function Row(props: { message: Message; first: boolean; onReply: (m: Message) => void }) {
+function Row(props: { message: Message; first: boolean; picture?: string; onMode: (mode: Mode) => void }) {
   const m = props.message;
   if (typeof m.kind === "object") return <PollCard message={m} />;
   switch (m.kind) {
@@ -282,11 +368,11 @@ function Row(props: { message: Message; first: boolean; onReply: (m: Message) =>
     case "Undecryptable":
       return <Centered text={`${m.sender_name}: could not decrypt this message yet`} />;
     default:
-      return <Bubble message={m} first={props.first} onReply={props.onReply} />;
+      return <Bubble message={m} first={props.first} picture={props.picture} onMode={props.onMode} />;
   }
 }
 
-function Composer(props: { replying: () => Message | null; done: () => void }) {
+function Composer(props: { mode: () => Mode; done: () => void }) {
   // The box keeps its own text (a round trip per key would lose keys);
   // this follows it, and the ref empties or fills it.
   const text = signal("");
@@ -312,34 +398,72 @@ function Composer(props: { replying: () => Message | null; done: () => void }) {
       unsent.set(null);
     }
   });
+  // Editing starts with the message's words in the box.
+  effect(() => {
+    const mode = props.mode();
+    if (mode && "edit" in mode) {
+      replaceText(mode.edit.body);
+      box?.focus();
+    } else if (mode && "reply" in mode) {
+      box?.focus();
+    }
+  });
   const send = () => {
     const body = text().trim();
     if (!body) return;
-    const reply = props.replying();
-    if (reply) act("reply", { event_id: reply.event_id, text: body });
+    const mode = props.mode();
+    if (mode && "reply" in mode) act("reply", { event_id: mode.reply.event_id, text: body });
+    else if (mode && "edit" in mode) act("edit", { event_id: mode.edit.event_id, text: body });
     else act("send", { text: body });
     replaceText("");
     text.set("");
     props.done();
     tellWriting(false);
   };
+  const attach = async () => {
+    const answer = await AlertDialog.show({
+      presentation: "actionSheet",
+      actions: [
+        { id: "photo", label: "Photo or video" },
+        { id: "file", label: "File" },
+        { id: "cancel", label: "Cancel", role: "cancel" },
+      ],
+    });
+    if (answer.action === "photo") void host.call("pickPhoto").catch(() => {});
+    if (answer.action === "file") void host.call("pickFile").catch(() => {});
+  };
   return (
     <View class="border-t border-border bg-background pb-[env(safe-area-inset-bottom)]">
       {() => {
-        const reply = props.replying();
-        return reply ? (
+        const mode = props.mode();
+        if (!mode) return null;
+        const editing = "edit" in mode;
+        const message = editing ? mode.edit : mode.reply;
+        return (
           <View class="flex-row items-center gap-2 px-4 pt-2">
             <View class="flex-1 border-l-2 border-primary pl-2">
-              <Text class="text-[12px] font-semibold text-primary">Reply to {reply.sender_name}</Text>
-              <Text class="line-clamp-1 text-[13px] text-muted-foreground">{reply.body}</Text>
+              <Text class="text-[12px] font-semibold text-primary">
+                {editing ? "Edit message" : `Reply to ${message.sender_name}`}
+              </Text>
+              <Text class="line-clamp-1 text-[13px] text-muted-foreground">{message.body}</Text>
             </View>
-            <View role="button" onPress={props.done} class="p-2">
+            <View
+              role="button"
+              onPress={() => {
+                if (editing) replaceText("");
+                props.done();
+              }}
+              class="p-2"
+            >
               <Text class="text-muted-foreground">✕</Text>
             </View>
           </View>
-        ) : null;
+        );
       }}
       <View class="flex-row items-end gap-2 px-3 py-2">
+        <View role="button" onPress={attach} class="w-9 h-9 rounded-full items-center justify-center bg-muted">
+          <Text class="text-[22px] leading-[24px] text-foreground">+</Text>
+        </View>
         <Input
           ref={(ref: InputRef) => (box = ref)}
           multiline
@@ -349,7 +473,9 @@ function Composer(props: { replying: () => Message | null; done: () => void }) {
             text.set(value);
             tellWriting(value.length > 0);
           }}
-          onContentSizeChange={({ size }: { size: { height: number } }) => height.set(Math.min(120, Math.max(36, size.height + 16)))}
+          onContentSizeChange={({ size }: { size: { height: number } }) =>
+            height.set(Math.min(120, Math.max(36, size.height + 16)))
+          }
           class="flex-1 rounded-[18px] border border-border bg-card px-3.5 py-2 text-[16px] text-foreground"
           style={{ height: height() }}
         />
@@ -358,32 +484,69 @@ function Composer(props: { replying: () => Message | null; done: () => void }) {
           onPress={send}
           class={`w-9 h-9 rounded-full items-center justify-center ${text().trim() ? "bg-primary" : "bg-muted"}`}
         >
-          <Text class={`text-[18px] font-bold ${text().trim() ? "text-primary-foreground" : "text-muted-foreground"}`}>↑</Text>
+          <Text class={`text-[18px] font-bold ${text().trim() ? "text-primary-foreground" : "text-muted-foreground"}`}>
+            {props.mode() && "edit" in props.mode()! ? "✓" : "↑"}
+          </Text>
         </View>
       </View>
     </View>
   );
 }
 
-export function Conversation(props: { room: string }) {
-  const replying = signal<Message | null>(null);
-  const newestFirst = computed(() => items().slice().reverse());
+export function Conversation(props: { room: string; thread?: string | null; onInfo?: () => void }) {
+  const mode = signal<Mode>(null);
+  const pinnedView = props.thread === "pinned";
+  const title = () =>
+    props.thread ? (pinnedView ? "Pinned" : "Thread") : roomOf(props.room)?.name ?? "";
+  const subtitle = () => {
+    const names = typing();
+    return names.length ? `${names.join(", ")} ${names.length === 1 ? "is" : "are"} writing…` : "";
+  };
+  // Newest first, with the pictures that came. nsh 0.8 redraws a row
+  // only for a new item object: a message whose picture came is a copy
+  // with it.
+  const newestFirst = computed(() => {
+    const shown = pictures();
+    return items()
+      .slice()
+      .reverse()
+      .map((m) => (m.image && shown[m.event_id] ? { ...m, picture: shown[m.event_id] } : m));
+  });
   // The messages that start a group (their sender's name above them).
   const firsts = computed(() => {
     const list = items();
     return new Set(list.filter((_, index) => !continues(list, index)).map(keyOf));
   });
-  const title = () => roomOf(props.room)?.name ?? "";
-  const subtitle = () => {
-    const names = typing();
-    return names.length ? `${names.join(", ")} ${names.length === 1 ? "is" : "are"} writing…` : "";
-  };
+  // A message asked for (a search hit, a reply's original) is scrolled to.
+  let list: ListRef | undefined;
+  effect(() => {
+    const wanted = reveal();
+    if (!wanted) return;
+    const index = newestFirst().findIndex((m) => m.event_id === wanted);
+    if (index >= 0) {
+      list?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+      reveal.set(null);
+    }
+  });
   return (
-    <NavPage headerStyle={header()} title={title()} headerBackTitle="Chats">
+    <NavPage
+      headerStyle={header()}
+      title={title()}
+      headerBackTitle=""
+      ios={props.onInfo ? { headerRightSymbol: "info.circle" } : undefined}
+      headerRight={
+        props.onInfo ? (
+          <View role="button" onPress={props.onInfo}>
+            <Text class="text-primary">Info</Text>
+          </View>
+        ) : undefined
+      }
+    >
       <View class="flex-1 bg-background pb-[env(keyboard-inset-height)]">
         {/* Newest first, laid out from the bottom: the end stays in view
             as messages come, and older ones load at the top. */}
         <List
+          ref={(ref: ListRef) => (list = ref)}
           each={newestFirst()}
           class="flex-1"
           inverted
@@ -392,19 +555,29 @@ export function Conversation(props: { room: string }) {
           keyExtractor={(m, index) => rowKey(m) || `${index}`}
           onLoadMore={() => act("load_older")}
           contentClass="pt-2"
+          empty={
+            <View class="flex-1 items-center justify-center p-10">
+              <Text class="text-muted-foreground">{pinnedView ? "Nothing pinned." : ""}</Text>
+            </View>
+          }
         >
           {(item) => (
             // One fixed view per cell, its content following the item the
             // cell shows now (nsh's documented row form).
             <View>
               {() => (
-                <Row message={item()} first={firsts().has(keyOf(item()))} onReply={(m) => replying.set(m)} />
+                <Row
+                  message={item()}
+                  first={firsts().has(keyOf(item()))}
+                  picture={item().picture}
+                  onMode={(next) => mode.set(next)}
+                />
               )}
             </View>
           )}
         </List>
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
-        <Composer replying={replying} done={() => replying.set(null)} />
+        {pinnedView ? null : <Composer mode={mode} done={() => mode.set(null)} />}
       </View>
     </NavPage>
   );

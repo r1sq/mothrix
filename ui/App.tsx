@@ -1,22 +1,33 @@
 // SPDX-License-Identifier: MPL-2.0
 //
-// mothrix's iPhone screens in nsh: the room list and the conversation on a
-// native navigation stack. Rust decides; these only show and ask.
+// mothrix's iPhone screens in nsh: the room list, conversations, threads,
+// room info, search and settings on a native navigation stack. Rust
+// decides what is open; these only show and ask.
 
 import { effect, mount, Text, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
-import { act, openRoom, start, started, notice } from "./src/bridge";
-import { followTheme } from "./src/theme";
-import { RoomList } from "./src/RoomList";
+import { accounts, act, notice, openRoom, openThread, recoveryKey, start, started } from "./src/bridge";
 import { Conversation } from "./src/Conversation";
-import { SettingsPage } from "./src/Settings";
+import { RoomInfo } from "./src/RoomInfo";
+import { RoomList } from "./src/RoomList";
+import { SearchPage } from "./src/Search";
+import { SettingsPage, Welcome } from "./src/Settings";
+import { followTheme } from "./src/theme";
 
-type Route = { name: "rooms" } | { name: "chat"; room: string } | { name: "settings" };
+type Route =
+  | { name: "rooms" }
+  | { name: "chat"; room: string }
+  | { name: "thread"; room: string; thread: string }
+  | { name: "info"; room: string }
+  | { name: "search"; everywhere: boolean }
+  | { name: "settings" };
 
 function App() {
   const nav = createNavStack<Route>([{ name: "rooms" }]);
   followTheme();
   start();
+
+  const top = () => nav.routes()[nav.routes().length - 1];
 
   // A notice goes by itself after a while.
   effect(() => {
@@ -28,44 +39,88 @@ function App() {
     return () => clearTimeout(timer);
   });
 
-  // A room Rust opened (a tap, a notification, a command) comes on top.
+  // What Rust opened comes on top: a room (a tap, a notification, a
+  // search hit, a new chat), a thread of it or its pinned messages.
   effect(() => {
     const room = openRoom();
-    const top = nav.routes()[nav.routes().length - 1];
-    if (room && !(top.name === "chat" && top.room === room)) {
-      nav.setRoutes([{ name: "rooms" }, { name: "chat", room }]);
-    } else if (!room && top.name === "chat") {
-      nav.popToRoot();
+    const thread = openThread();
+    const routes = nav.routes();
+    const chat = routes.find((route) => route.name === "chat");
+    if (!room) {
+      if (chat) nav.popToRoot();
+      return;
     }
+    if (!chat || chat.room !== room) {
+      nav.setRoutes([
+        { name: "rooms" },
+        { name: "chat", room },
+        ...(thread ? [{ name: "thread" as const, room, thread }] : []),
+      ]);
+      return;
+    }
+    const shown = routes.find((route) => route.name === "thread");
+    if (thread && !(shown && shown.thread === thread)) {
+      nav.setRoutes([...routes.filter((route) => route.name !== "thread"), { name: "thread", room, thread }]);
+    } else if (!thread && shown) {
+      nav.remove(shown);
+    }
+  });
+
+  // A new recovery key is shown in the settings.
+  effect(() => {
+    if (recoveryKey() && top().name !== "settings") nav.push({ name: "settings" });
   });
 
   return (
     <View class="flex-1 bg-background">
       {() =>
-        started() ? (
-          <NavStack
-            state={nav}
-            class="flex-1"
-            onChange={({ routes }) => {
-              // Back to the list: the room is no longer in view.
-              if (!routes.some((route) => route.name === "chat") && openRoom()) act("close");
-            }}
-          >
-            {(route) =>
-              route.name === "rooms" ? (
-                <RoomList onSettings={() => nav.push({ name: "settings" })} />
-              ) : route.name === "chat" ? (
-                <Conversation room={route.room} />
-              ) : (
-                <SettingsPage />
-              )
-            }
-          </NavStack>
-        ) : (
+        !started() ? (
           <View class="flex-1 items-center justify-center gap-3">
             <Text class="text-3xl font-semibold text-primary">mothrix</Text>
             <Text class="text-muted-foreground">starting…</Text>
           </View>
+        ) : accounts().length === 0 ? (
+          <Welcome />
+        ) : (
+          <NavStack
+            state={nav}
+            class="flex-1"
+            onChange={({ routes }) => {
+              // The user went back: Rust is told what is no longer shown.
+              const thread = openThread();
+              if (thread && !routes.some((route) => route.name === "thread")) act("close_thread");
+              else if (!routes.some((route) => route.name === "chat") && openRoom()) act("close");
+            }}
+          >
+            {(route) => {
+              switch (route.name) {
+                case "rooms":
+                  return (
+                    <RoomList
+                      onSettings={() => nav.push({ name: "settings" })}
+                      onSearch={() => nav.push({ name: "search", everywhere: true })}
+                    />
+                  );
+                case "chat":
+                  return <Conversation room={route.room} onInfo={() => nav.push({ name: "info", room: route.room })} />;
+                case "thread":
+                  return <Conversation room={route.room} thread={route.thread} />;
+                case "info":
+                  return (
+                    <RoomInfo
+                      room={route.room}
+                      onPinned={() => act("open_pinned")}
+                      onSearch={() => nav.push({ name: "search", everywhere: false })}
+                      onLeft={() => nav.popToRoot()}
+                    />
+                  );
+                case "search":
+                  return <SearchPage everywhere={route.everywhere} />;
+                case "settings":
+                  return <SettingsPage />;
+              }
+            }}
+          </NavStack>
         )
       }
       {() =>
