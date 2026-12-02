@@ -52,6 +52,11 @@ targets:
         UIRequiresFullScreen: true
         # nsh draws at 120 Hz where the phone can.
         CADisableMinimumFrameDurationOnPhone: true
+        # nsh's live reload (a debug build and `nsh dev` on this network,
+        # ws://): plain connections to local addresses only.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Debug builds load their screens from a development server on this network.
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: Pictures you choose are sent to the chat.
