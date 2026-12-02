@@ -35,6 +35,8 @@ export interface Room {
   space: string;
   /** The newest message. */
   latest: { sender: string; own: boolean; text: string; ts_ms: number } | null;
+  /** The room's picture (`mxc://`); its `data:` address comes as `avatars`. */
+  avatar?: string | null;
 }
 
 export type Row =
@@ -144,7 +146,12 @@ export interface Palette {
 }
 
 export interface Settings {
-  prefs: Record<string, unknown> & { unread_pinned: boolean; unread_sections: string[] };
+  prefs: Record<string, unknown> & {
+    unread_pinned: boolean;
+    unread_sections: string[];
+    /** Beside a room in the list: "pictures", "initials" or "off". */
+    avatars?: "pictures" | "initials" | "off";
+  };
   sections: string[];
   account_filter: number | null;
   unread_only: boolean;
@@ -203,6 +210,8 @@ export const openThread = signal<string | null>(null);
 export const items = signal<Message[]>([]);
 /** Pictures by event id, as `data:` URLs. */
 export const pictures = signal<Record<string, string>>({});
+/** The rooms' pictures by room key, as `data:` addresses. */
+export const avatars = signal<Record<string, string>>({});
 export const typing = signal<string[]>([]);
 export const settings = signal<Settings | null>(null);
 export const signIn = signal<SignIn>({ busy: false, error: null, lines: [] });
@@ -236,6 +245,7 @@ function handle(event: Event) {
         openThread.set(s.thread);
         items.set(s.items);
         pictures.set(s.pictures ?? {});
+        avatars.set(s.avatars ?? {});
         settings.set(s.settings);
         signIn.set(s.sign_in);
         favourites.set(s.favourites);
@@ -263,6 +273,9 @@ function handle(event: Event) {
       if (event.room === openRoom() && (event.thread ?? null) === openThread()) {
         items.set(event.items);
       }
+      break;
+    case "avatar":
+      avatars.update((all) => ({ ...all, [event.room]: event.url }));
       break;
     case "picture":
       pictures.update((all) => ({ ...all, [event.event_id]: event.url }));

@@ -113,9 +113,43 @@ pub fn make_preview(bytes: &[u8]) -> Option<Preview> {
     })
 }
 
+/// The side of an avatar, in pixels: sharp at 52 points on a 3x screen.
+pub const AVATAR_SIDE: u32 = 160;
+
+/// A room's or person's picture as a square PNG of [`AVATAR_SIDE`],
+/// cut to fill it (an avatar is drawn in a circle).
+pub fn make_avatar(bytes: &[u8]) -> Option<Vec<u8>> {
+    let picture = decode_upright(bytes)?;
+    let (width, height) = picture.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let side = AVATAR_SIDE.min(width.min(height));
+    let square = picture.resize_to_fill(side, side, FilterType::Triangle);
+    let mut png = Vec::new();
+    square
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_avatar_is_a_square_cut_from_the_middle() {
+        let made = make_avatar(&png(400, 200)).expect("an avatar");
+        let avatar = image::load_from_memory(&made).expect("a PNG");
+        assert_eq!(avatar.dimensions(), (AVATAR_SIDE, AVATAR_SIDE));
+        // Red on the left half, blue on the right: the middle keeps both.
+        assert_eq!(avatar.get_pixel(2, 80).0, [255, 0, 0, 255]);
+        assert_eq!(avatar.get_pixel(AVATAR_SIDE - 3, 80).0, [0, 0, 255, 255]);
+        // A small one is not blown up.
+        let small = image::load_from_memory(&make_avatar(&png(40, 60)).unwrap()).unwrap();
+        assert_eq!(small.dimensions(), (40, 40));
+        assert!(make_avatar(b"not a picture").is_none());
+    }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut picture = image::RgbaImage::new(width, height);

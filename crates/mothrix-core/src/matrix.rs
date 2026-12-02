@@ -28,8 +28,8 @@ use matrix_sdk::{
     room::RoomMemberRole,
     room::edit::EditedContent,
     ruma::{
-        EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId, RoomOrAliasId,
-        UInt, UserId,
+        EventId, MilliSecondsSinceUnixEpoch, MxcUri, OwnedEventId, OwnedMxcUri, OwnedUserId,
+        RoomId, RoomOrAliasId, UInt, UserId,
         api::client::{
             receipt::create_receipt::v3::ReceiptType, room::create_room,
             session::get_login_types::v3::LoginType, uiaa,
@@ -1080,6 +1080,13 @@ pub enum Update {
     RecoveryKey(String),
     /// The answer to [`Command::RoomDetails`].
     RoomDetails(RoomDetails),
+    /// The answer to [`Command::RoomAvatar`]: the picture at `url` as a
+    /// small square PNG ([`preview::make_avatar`]).
+    RoomAvatar {
+        room_id: String,
+        url: String,
+        png: Vec<u8>,
+    },
     /// Show this room (one just made or joined) as soon as it is listed.
     GoTo(String),
     /// Who is writing in the open room right now (display names).
@@ -1165,6 +1172,7 @@ impl Command {
             | Self::SetLowPriority { room_id, .. }
             | Self::SetNotify { room_id, .. }
             | Self::RoomDetails { room_id }
+            | Self::RoomAvatar { room_id }
             | Self::Invite { room_id, .. }
             | Self::Kick { room_id, .. }
             | Self::Ban { room_id, .. }
@@ -1225,7 +1233,8 @@ impl Update {
             | Self::GoTo(room_id)
             | Self::NotSent { room_id, .. }
             | Self::Typing { room_id, .. }
-            | Self::Members { room_id, .. } => vec![room_id],
+            | Self::Members { room_id, .. }
+            | Self::RoomAvatar { room_id, .. } => vec![room_id],
             Self::RoomDetails(details) => vec![&mut details.room_id],
             Self::SearchResults { hits, .. } => {
                 hits.iter_mut().map(|hit| &mut hit.room_id).collect()
@@ -1418,6 +1427,11 @@ pub enum Command {
     },
     /// Ask for what the room info dialog shows.
     RoomDetails {
+        room_id: String,
+    },
+    /// Fetch the room's picture as it is now ([`RoomEntry::avatar`]),
+    /// answered with [`Update::RoomAvatar`]: for a list that shows them.
+    RoomAvatar {
         room_id: String,
     },
     Invite {
@@ -1620,6 +1634,54 @@ async fn latest_of(room: &Room) -> Option<Latest> {
     }
 }
 
+/// Avatars fetched at once: a long room list asks for many.
+static AVATAR_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+/// A room's picture; in a direct chat without one, the other person's.
+async fn avatar_of(room: &Room) -> Option<OwnedMxcUri> {
+    if let Some(url) = room.avatar_url() {
+        return Some(url);
+    }
+    if !room.is_direct().await.unwrap_or(false) {
+        return None;
+    }
+    match room.heroes().await.as_slice() {
+        [other] => other.avatar_url.clone(),
+        _ => None,
+    }
+}
+
+/// The picture at `url` as a small square PNG: the server's thumbnail,
+/// or the picture itself where it makes none.
+async fn fetch_avatar(client: &Client, url: &MxcUri) -> Option<Vec<u8>> {
+    use matrix_sdk::media::MediaThumbnailSettings;
+    use matrix_sdk::ruma::media::Method;
+    let side = preview::AVATAR_SIDE.into();
+    let thumbnail = MediaRequestParameters {
+        source: MediaSource::Plain(url.to_owned()),
+        format: MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(
+            Method::Crop,
+            side,
+            side,
+        )),
+    };
+    let whole = MediaRequestParameters {
+        source: MediaSource::Plain(url.to_owned()),
+        format: MediaFormat::File,
+    };
+    let bytes = match client.media().get_media_content(&thumbnail, true).await {
+        Ok(bytes) => bytes,
+        Err(_) => client.media().get_media_content(&whole, true).await.ok()?,
+    };
+    if bytes.len() as u64 > crate::room_watch::MAX_PREVIEW_BYTES {
+        return None;
+    }
+    tokio::task::spawn_blocking(move || preview::make_avatar(&bytes))
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn room_entry(room: &Room) -> RoomEntry {
     let name = match room.cached_display_name() {
         Some(name) => name.to_string(),
@@ -1657,6 +1719,7 @@ async fn room_entry(room: &Room) -> RoomEntry {
             && room.num_unread_notifications() == 0
             && server.notification_count == 0,
         latest: latest_of(room).await,
+        avatar: avatar_of(room).await.map(|url| url.to_string()),
     }
 }
 
@@ -2895,6 +2958,30 @@ impl Session {
                 let tx = tx.clone();
                 tokio::spawn(async move {
                     let _ = tx.send(Update::RoomDetails(room_details(&room).await));
+                });
+            }
+            Command::RoomAvatar { room_id } => {
+                let room = room_of(client, &room_id)?;
+                let Some(url) = avatar_of(&room).await else {
+                    return Ok(());
+                };
+                let (client, tx) = (client.clone(), tx.clone());
+                let mut paused = paused.subscribe();
+                tokio::spawn(async move {
+                    let Ok(_permit) = AVATAR_DOWNLOADS.acquire().await else {
+                        return;
+                    };
+                    // Not into the store (its media cache) while paused.
+                    if paused.wait_for(|paused| !*paused).await.is_err() {
+                        return;
+                    }
+                    if let Some(png) = fetch_avatar(&client, &url).await {
+                        let _ = tx.send(Update::RoomAvatar {
+                            room_id,
+                            url: url.to_string(),
+                            png,
+                        });
+                    }
                 });
             }
             Command::MarkRead { room_id } => {

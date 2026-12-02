@@ -3,11 +3,13 @@
     "rooms": [
       {
         "account": 0,
+        "avatar": null,
         "favourite": false,
         "id": "!a",
         "is_dm": true,
         "is_invite": false,
         "is_space": false,
+        "latest": null,
         "low_priority": false,
         "marked_unread": false,
         "mentions": 1,
@@ -19,11 +21,13 @@
       },
       {
         "account": 1,
+        "avatar": null,
         "favourite": false,
         "id": "work/!b",
         "is_dm": false,
         "is_invite": false,
         "is_space": false,
+        "latest": null,
         "low_priority": false,
         "marked_unread": false,
         "mentions": 0,
@@ -565,6 +569,11 @@
     "url": "data:image/png;base64,AQID"
   },
   {
+    "room": "!a",
+    "type": "avatar",
+    "url": "data:image/png;base64,AQID"
+  },
+  {
     "description": "A domain for examples.",
     "title": "Example",
     "type": "link_preview",
@@ -584,6 +593,7 @@
   {
     "account_filter": null,
     "prefs": {
+      "avatars": "pictures",
       "images": "auto",
       "languagetool_api_key": "",
       "languagetool_languages": [],

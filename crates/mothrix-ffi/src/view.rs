@@ -65,6 +65,11 @@ pub enum Event {
         event_id: String,
         url: String,
     },
+    /// A room's picture (its `avatar`), as a `data:` address.
+    Avatar {
+        room: String,
+        url: String,
+    },
     LinkPreview {
         url: String,
         title: String,
@@ -218,6 +223,8 @@ pub struct Snapshot {
     pub thread: Option<String>,
     pub items: Vec<Message>,
     pub pictures: HashMap<String, String>,
+    /// The rooms' pictures by room key, as `data:` addresses.
+    pub avatars: HashMap<String, String>,
     pub link_previews: HashMap<String, (String, String)>,
     pub settings: Settings,
     pub verify: Option<VerifyState>,
@@ -527,6 +534,10 @@ pub struct View {
     /// What core keeps of the accounts and rooms.
     state: ClientState,
     pictures: HashMap<String, String>,
+    /// The rooms' pictures by room key (`data:` addresses), and which
+    /// picture (`mxc://`) was asked for each.
+    avatars: HashMap<String, String>,
+    avatars_asked: HashMap<String, String>,
     verify: Option<VerifyState>,
     sign_in: SignIn,
     problems: Vec<Problem>,
@@ -561,6 +572,8 @@ impl View {
             themes: config.all_themes().0,
             dictionaries: config.dictionaries(),
             pictures: HashMap::new(),
+            avatars: HashMap::new(),
+            avatars_asked: HashMap::new(),
             verify: None,
             sign_in: SignIn::default(),
             problems,
@@ -590,6 +603,7 @@ impl View {
                 &self.theme,
             ),
             pictures: self.pictures.clone(),
+            avatars: self.avatars.clone(),
             link_previews: self.state.link_previews.clone(),
             settings: self.settings(),
             verify: self.verify.clone(),
@@ -1189,19 +1203,39 @@ impl View {
                 if prefs.images == "off" {
                     self.pictures.clear();
                 }
-                if !prefs.typing_notices
+                let stop_typing = !prefs.typing_notices
                     && self.state.prefs.typing_notices
-                    && self.state.open_room.is_some()
-                {
-                    self.state.prefs = prefs;
-                    self.state.config_dirty = true;
-                    return vec![Command::Typing(false)];
-                }
+                    && self.state.open_room.is_some();
                 self.state.prefs = prefs;
                 self.state.config_dirty = true;
+                let mut commands = self.ask_avatars();
+                if stop_typing {
+                    commands.push(Command::Typing(false));
+                }
+                return commands;
             }
         }
         Vec::new()
+    }
+
+    /// Ask for the rooms' pictures not asked for yet, or changed since,
+    /// while the room list shows them.
+    fn ask_avatars(&mut self) -> Vec<Command> {
+        if self.state.prefs.avatars != "pictures" {
+            return Vec::new();
+        }
+        let mut commands = Vec::new();
+        for room in &self.state.rooms {
+            if let Some(url) = &room.avatar
+                && self.avatars_asked.get(&room.id) != Some(url)
+            {
+                self.avatars_asked.insert(room.id.clone(), url.clone());
+                commands.push(Command::RoomAvatar {
+                    room_id: room.id.clone(),
+                });
+            }
+        }
+        commands
     }
 
     /// Show a room (by its key).
@@ -1359,6 +1393,8 @@ impl Frontend for View {
                 self.events.push(Event::Rooms {
                     rooms: self.state.rooms.clone(),
                 });
+                let asked = self.ask_avatars();
+                self.later.extend(asked);
                 if let Some(room) = show {
                     let commands = self.show(room);
                     self.later.extend(commands);
@@ -1421,6 +1457,22 @@ impl Frontend for View {
                     );
                     self.pictures.insert(event_id.clone(), url.clone());
                     self.events.push(Event::Picture { event_id, url });
+                }
+            }
+            Update::RoomAvatar { room_id, url, png } => {
+                // Unless it changed again, or pictures were switched off.
+                let current = self
+                    .state
+                    .rooms
+                    .iter()
+                    .any(|room| room.id == room_id && room.avatar.as_ref() == Some(&url));
+                if current && self.state.prefs.avatars == "pictures" {
+                    let url = format!(
+                        "data:image/png;base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(&png)
+                    );
+                    self.avatars.insert(room_id.clone(), url.clone());
+                    self.events.push(Event::Avatar { room: room_id, url });
                 }
             }
             Update::Verify(state) => {
@@ -1963,6 +2015,10 @@ mod tests {
                 event_id: "$3".into(),
                 url: "data:image/png;base64,AQID".into(),
             },
+            Event::Avatar {
+                room: "!a".into(),
+                url: "data:image/png;base64,AQID".into(),
+            },
             Event::LinkPreview {
                 url: "https://example.org".into(),
                 title: "Example".into(),
@@ -2064,7 +2120,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its decoding in
         // `ios/App/Models.swift`).
-        const KINDS: usize = 22;
+        const KINDS: usize = 23;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -2088,6 +2144,7 @@ mod tests {
             Event::Problems { .. } => 19,
             Event::MediaKept { .. } => 20,
             Event::NotSent { .. } => 21,
+            Event::Avatar { .. } => 22,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -2411,6 +2468,79 @@ mod tests {
             preview,
         });
         assert!(view.snapshot().pictures.is_empty());
+    }
+
+    #[test]
+    fn the_room_list_asks_for_each_rooms_picture_once_and_again_when_it_changes() {
+        let mut view = view();
+        let pictured = |id: &str, account, url: &str| RoomEntry {
+            avatar: Some(url.into()),
+            ..room(id, account)
+        };
+        let asked = |view: &mut View| -> Vec<String> {
+            view.take_commands()
+                .into_iter()
+                .filter_map(|command| match command {
+                    Command::RoomAvatar { room_id } => Some(room_id),
+                    _ => None,
+                })
+                .collect()
+        };
+        view.on_update(Update::Rooms(vec![
+            pictured("!a", 0, "mxc://x/1"),
+            room("work/!b", 1),
+        ]));
+        assert_eq!(asked(&mut view), ["!a"]);
+        // The same list again asks for nothing; a new picture is asked for.
+        view.on_update(Update::Rooms(vec![
+            pictured("!a", 0, "mxc://x/1"),
+            room("work/!b", 1),
+        ]));
+        assert!(asked(&mut view).is_empty());
+        view.on_update(Update::Rooms(vec![
+            pictured("!a", 0, "mxc://x/2"),
+            room("work/!b", 1),
+        ]));
+        assert_eq!(asked(&mut view), ["!a"]);
+        view.take_events();
+
+        // The answer for the old picture came late: it is not shown.
+        let answer = |url: &str| Update::RoomAvatar {
+            room_id: "!a".into(),
+            url: url.into(),
+            png: vec![1, 2, 3],
+        };
+        view.on_update(answer("mxc://x/1"));
+        assert!(view.snapshot().avatars.is_empty());
+        view.on_update(answer("mxc://x/2"));
+        assert_eq!(
+            view.snapshot().avatars.get("!a").map(String::as_str),
+            Some("data:image/png;base64,AQID")
+        );
+        assert!(view.take_events().iter().any(|event| matches!(
+            event,
+            Event::Avatar { room, .. } if room == "!a"
+        )));
+
+        // With initials (or none), nothing is asked; back to pictures, the
+        // ones not asked for yet are.
+        let avatars = |mode: &str| Action::Prefs {
+            prefs: Prefs {
+                avatars: mode.into(),
+                ..Prefs::default()
+            },
+        };
+        assert!(view.act(avatars("initials")).is_empty());
+        view.on_update(Update::Rooms(vec![
+            pictured("!a", 0, "mxc://x/2"),
+            pictured("work/!b", 1, "mxc://y/1"),
+        ]));
+        assert!(asked(&mut view).is_empty());
+        let commands = view.act(avatars("pictures"));
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::RoomAvatar { room_id }] if room_id == "work/!b"
+        ));
     }
 
     #[test]

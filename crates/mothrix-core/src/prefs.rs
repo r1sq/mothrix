@@ -120,6 +120,15 @@ pub struct Prefs {
     /// account are the sections, not this).
     #[serde(default)]
     pub unread_sections: Vec<String>,
+    /// What the iPhone's room list shows beside a room: "pictures" (the
+    /// room's or person's picture, initials where there is none; the
+    /// default), "initials", or "off". The terminal shows none.
+    #[serde(default = "default_avatars")]
+    pub avatars: String,
+}
+
+fn default_avatars() -> String {
+    "pictures".to_owned()
 }
 
 impl Default for Prefs {
@@ -138,6 +147,10 @@ impl Prefs {
                 default_images()
             } else {
                 images.to_owned()
+            },
+            avatars: match self.avatars.trim() {
+                mode @ ("pictures" | "initials" | "off") => mode.to_owned(),
+                _ => default_avatars(),
             },
             languagetool_url: self.languagetool_url.trim().to_owned(),
             proxy: self.proxy.trim().to_owned(),

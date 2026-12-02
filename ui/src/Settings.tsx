@@ -165,6 +165,12 @@ const switches: [string, string][] = [
   ["unread_pinned", "Pinned rooms in the unread view"],
 ];
 
+const avatarModes: [string, string][] = [
+  ["pictures", "Pictures"],
+  ["initials", "Initials"],
+  ["off", "Nothing"],
+];
+
 export function SettingsPage() {
   const adding = signal(false);
   // An account that came while the form was open: it is done.
@@ -204,6 +210,22 @@ export function SettingsPage() {
             (settings()?.themes ?? []).map((name, index, all) => (
               <Row label={name} onPress={() => act("theme", { name })} last={index === all.length - 1}>
                 {settings()?.theme.name === name ? <Text class="text-primary text-[17px]">✓</Text> : null}
+              </Row>
+            ))
+          }
+        </Group>
+        <Group title="Beside each chat" footer="Pictures: the room's, or in a direct chat the other person's; initials where there is none.">
+          {() =>
+            avatarModes.map(([mode, label], index) => (
+              <Row
+                label={label}
+                onPress={() => {
+                  const current = prefs();
+                  if (current) act("prefs", { prefs: { ...current, avatars: mode } });
+                }}
+                last={index === avatarModes.length - 1}
+              >
+                {(prefs()?.avatars ?? "pictures") === mode ? <Text class="text-primary text-[17px]">✓</Text> : null}
               </Row>
             ))
           }

@@ -1328,6 +1328,8 @@ impl App {
             // Only for apps that show attachments themselves (iOS); the
             // terminal opens them with the desktop's viewer.
             Update::MediaFile { .. } => {}
+            // The terminal's room list shows no pictures (and never asks).
+            Update::RoomAvatar { .. } => {}
             Update::NotSent { room_id, text, .. } => self.not_sent(room_id, text),
             Update::MediaKept { path, .. } => {
                 self.notice = Some(format!(

@@ -465,6 +465,10 @@ struct Prefs: Codable, Equatable {
     var unreadPinned: Bool
     /// Own sections the unread view lists too, with their subsections.
     var unreadSections: [String]
+    /// The new screens' room list: "pictures", "initials" or "off". Kept
+    /// so that sending the preferences back does not reset it; not there
+    /// in older JSON.
+    var avatars: String?
 }
 
 struct SearchHit: Decodable, Hashable, Identifiable {

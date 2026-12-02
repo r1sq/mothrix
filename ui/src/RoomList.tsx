@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // The room list: Rust's lines (sections, folded ones, rooms) as an iOS
-// list with a large title, avatars and unread badges.
+// list with a large title, avatars and unread badges; what is done from
+// it sits in a bar at the bottom, where the thumb is.
 
-import { computed, List, Text, View } from "nsh";
+import { Canvas, computed, List, Path2D, safeAreaInsets, Text, View } from "nsh";
 import { AlertDialog, Avatar, ContextMenu, NavPage } from "nsh/base";
-import { act, accounts, lines, rooms, settings, type Line } from "./bridge";
+import { act, accounts, avatars, lines, rooms, settings, type Line } from "./bridge";
 import { plain, when } from "./format";
 import { colorOf } from "./theme";
 
@@ -33,9 +34,12 @@ function SectionHeader(props: { line: Line }) {
     <View
       role="button"
       onPress={fold}
-      class="flex-row items-center justify-between px-5 pt-5 pb-1.5"
+      class={`flex-row items-center justify-between pr-5 pb-1.5 ${props.line.indent ? "pt-3" : "pt-5"}`}
+      style={{ paddingLeft: props.line.indent ? 36 : 20 }}
     >
-      <Text class="text-[13px] font-semibold tracking-wide text-muted-foreground">
+      <Text
+        class={`text-[13px] tracking-wide text-muted-foreground ${props.line.indent ? "font-medium" : "font-semibold"}`}
+      >
         {props.line.label}
       </Text>
       <View class="flex-row items-center gap-2">
@@ -49,6 +53,9 @@ function SectionHeader(props: { line: Line }) {
     </View>
   );
 }
+
+/** What shows beside a room: its picture, initials, or nothing. */
+const avatarMode = () => settings()?.prefs.avatars ?? "pictures";
 
 function RoomRow(props: { line: Line }) {
   const entry = () => {
@@ -98,12 +105,16 @@ function RoomRow(props: { line: Line }) {
           class="flex-row items-center gap-3 px-4 pt-2 active:bg-accent"
           style={{ paddingLeft: props.line.indent ? 32 : 16 }}
         >
-          <Avatar
-            name={props.line.label}
-            class="w-[52px] h-[52px] rounded-full"
-            fallbackClass="rounded-full items-center justify-center text-[19px] font-semibold text-background"
-            fallbackStyle={{ backgroundColor: colorOf(props.line.label) }}
-          />
+          {avatarMode() === "off" ? null : (
+            <Avatar
+              name={entry()?.name ?? props.line.label}
+              src={avatarMode() === "pictures" ? avatars()[key()] : undefined}
+              class="w-[52px] h-[52px] rounded-full"
+              imageClass="rounded-full"
+              fallbackClass="rounded-full items-center justify-center text-[19px] font-semibold text-background"
+              fallbackStyle={{ backgroundColor: colorOf(props.line.label) }}
+            />
+          )}
           <View class="flex-1 gap-0.5 border-b border-border/60 pb-2.5 pt-1">
             <View class="flex-row items-center gap-2">
               <Text
@@ -176,50 +187,117 @@ async function startNew() {
   if (what.action === "join") act("join", { account, target: value });
 }
 
+// The bar's icons, drawn in a 24 point box (SF Symbols exist only in
+// the system header).
+const gear = (() => {
+  const teeth = 8;
+  const points: string[] = [];
+  for (let i = 0; i < teeth * 4; i++) {
+    const angle = ((i + 0.5) / (teeth * 4)) * 2 * Math.PI;
+    const radius = i % 4 === 1 || i % 4 === 2 ? 9.6 : 7.4;
+    points.push(`${(12 + radius * Math.cos(angle)).toFixed(2)} ${(12 + radius * Math.sin(angle)).toFixed(2)}`);
+  }
+  return `M${points.join("L")}Z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0`;
+})();
+const icons = {
+  settings: gear,
+  unread: "M4 7h16M7 12h10M10 17h4",
+  search: "M10.5 17a6.5 6.5 0 1 0 0-13a6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20",
+  compose:
+    "M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12M18.4 3.6a2 2 0 0 1 2.9 2.9L12.5 15.3 9 16l.7-3.5z",
+};
+
+function Icon(props: { path: string; color: () => string }) {
+  return (
+    <Canvas
+      style={{ width: 24, height: 24 }}
+      draw={(cx, size) => {
+        cx.scale(size.width / 24, size.height / 24);
+        cx.strokeStyle = props.color();
+        cx.lineWidth = 1.8;
+        cx.lineCap = "round";
+        cx.lineJoin = "round";
+        cx.stroke(new Path2D(props.path));
+      }}
+    />
+  );
+}
+
+function BarButton(props: { icon: string; label: () => string; on?: () => boolean; onPress: () => void }) {
+  const on = () => props.on?.() ?? false;
+  const color = () => {
+    const palette = settings()?.theme;
+    return (on() ? palette?.accent : palette?.fg) ?? "#888888";
+  };
+  return (
+    <View
+      role="button"
+      accessibilityLabel={props.label()}
+      onPress={props.onPress}
+      class={`flex-1 items-center justify-center gap-0.5 h-full rounded-full active:opacity-60 ${on() ? "bg-primary/15" : ""}`}
+    >
+      <Icon path={props.icon} color={color} />
+      <Text class={`text-[11px] ${on() ? "text-primary font-semibold" : "text-foreground"}`}>{props.label()}</Text>
+    </View>
+  );
+}
+
+/** What is done from the room list, in reach of the thumb. */
+function BottomBar(props: { onSettings: () => void; onSearch: () => void }) {
+  const insets = safeAreaInsets();
+  const unreadOnly = () => settings()?.unread_only ?? false;
+  // Drawn again when the safe area or the theme changes (a style is
+  // read once).
+  return () => (
+    <View
+      class="absolute left-4 right-4 h-[62px] flex-row items-center px-1.5 rounded-full border border-border/60"
+      style={{
+        bottom: Math.max(insets().bottom, 12) + 4,
+        glassEffect: "regular",
+        backdropFilter: "blur(20px)",
+        backgroundColor: `${settings()?.theme.background ?? "#000000"}cc`,
+        boxShadow: [{ x: 0, y: 6, blur: 20, color: "#00000040" }],
+      }}
+    >
+      <BarButton icon={icons.settings} label={() => "Settings"} onPress={props.onSettings} />
+      <BarButton
+        icon={icons.unread}
+        label={() => (unreadOnly() ? "Unread" : "All")}
+        on={unreadOnly}
+        onPress={() => act("unread_only", { value: !unreadOnly() })}
+      />
+      <BarButton icon={icons.search} label={() => "Search"} onPress={props.onSearch} />
+      <BarButton icon={icons.compose} label={() => "New"} onPress={() => void startNew()} />
+    </View>
+  );
+}
+
 export function RoomList(props: { onSettings: () => void; onSearch: () => void }) {
-  // The account lines only matter with several accounts; Rust leaves
-  // them out otherwise.
-  const shown = computed(() => lines());
+  // A new list when the pictures change too: nsh 0.8 redraws a row only
+  // for a new key (below), and its keys are read when the list changes.
+  const shown = computed(() => {
+    avatars();
+    avatarMode();
+    return lines().slice();
+  });
   const unreadOnly = () => settings()?.unread_only ?? false;
   return (
-    <NavPage
-      title="Chats"
-      headerLargeTitle
-      headerLeft={
-        <View role="button" onPress={props.onSettings}>
-          <Text class="text-primary">Settings</Text>
-        </View>
-      }
-      ios={{
-        headerLeftSymbol: "gearshape",
-        headerRightItems: [
-          { key: "new", symbol: "square.and.pencil", label: "New chat", onPress: () => void startNew() },
-          { key: "search", symbol: "magnifyingglass", label: "Search", onPress: props.onSearch },
-          {
-            key: "unread",
-            symbol: unreadOnly() ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
-            label: unreadOnly() ? "All chats" : "Only unread",
-            onPress: () => act("unread_only", { value: !unreadOnly() }),
-          },
-        ],
-      }}
-      headerRight={
-        <View role="button" onPress={() => act("unread_only", { value: !unreadOnly() })}>
-          <Text class="text-primary">{unreadOnly() ? "All" : "Unread"}</Text>
-        </View>
-      }
-    >
+    <NavPage title="Chats" headerLargeTitle>
+      <View class="flex-1 bg-background">
       <List
         each={shown()}
         class="flex-1 bg-background"
+        contentStyle={{ paddingBottom: 110 }}
         estimatedItemSize={64}
         keyExtractor={(line, index) => {
           // With what changes the row's look: nsh 0.8 keeps a row's content
           // while its key stays (see Conversation's rowKey).
           const row = line.row;
           const room = row.type === "room" ? rooms()[row.index] : undefined;
+          const picture = line.target.type === "room" && avatars()[line.target.key] ? "p" : "";
           const look = [line.label, line.unread, line.mentions, line.folded, line.indent,
-            room?.latest?.ts_ms ?? 0, room?.latest?.text ?? "", room?.favourite, room?.is_invite].join("|");
+            room?.latest?.ts_ms ?? 0, room?.latest?.text ?? "", room?.favourite, room?.is_invite,
+            avatarMode(), picture].join("|");
           return line.target.type === "room" ? `${line.target.key}|${look}` : `${line.target.key}#${index}|${look}`;
         }}
         empty={
@@ -247,6 +325,8 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
           }
         }}
       </List>
+      <BottomBar onSettings={props.onSettings} onSearch={props.onSearch} />
+      </View>
     </NavPage>
   );
 }

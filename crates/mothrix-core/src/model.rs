@@ -34,6 +34,11 @@ pub struct RoomEntry {
     /// The newest message, for a list that shows it under the name.
     #[serde(default)]
     pub latest: Option<Latest>,
+    /// The room's picture (an `mxc://` address); in a direct chat
+    /// without one, the other person's. A list that shows it asks for it
+    /// (`Command::RoomAvatar`).
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 /// A room's newest message, as a room list shows it.
