@@ -3,6 +3,23 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.4.0
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **The unread view can keep rooms you always want to see.** Pinned rooms (settings, "Unread view") and own sections you mark (`u` in the sections dialog, `G`, or a click on "○ in unread") stay listed in it, read or not, each under its header above what else is unread. A marked section brings its subsections. This is kept on each device, in `config.toml` (`unread_pinned`, `unread_sections`). In the iPhone app: "pinned rooms in the unread view" in the menu, and the `[x]` before a section.
+
+### Fixed
+
+- **Replies show as replies in the IServ messenger.** A reply now carries the quote of the message it answers in front, as IServ's own replies do; other clients, mothrix too, take the quote off again, so nothing changes on their screens.
+
+### iPhone
+
+- The app no longer gets ended by iOS in the background: it stops syncing and lets go of its store while it is not in front, and starts again when it is.
+- Replies show as replies in IServ, and the unread view can keep pinned rooms and marked sections, as in the terminal.
+
 ## 0.3.1
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
