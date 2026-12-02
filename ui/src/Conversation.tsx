@@ -549,17 +549,19 @@ export function Conversation(props: { room: string; thread?: string | null; onIn
         {/* All messages in a plain scroll view, in reading order: nsh 0.8's
             recycling List showed reused cells with old messages (wrong order,
             missing ones) once older messages came in. A conversation holds a
-            few hundred at most. Pulling down at the top loads older ones. */}
+            few hundred at most. Dragging down at the top loads older ones. */}
         <Scroll
           ref={(ref: ScrollRef) => (scroller = ref)}
           class="flex-1"
-          contentClass="pb-2"
+          contentClass="pb-2 grow justify-end"
           keyboardDismissMode="interactive"
           scrollEventThrottle={100}
-          refreshing={false}
-          onRefresh={() => act("load_older")}
           onScroll={(e: ScrollEvent) => {
             atEnd = e.offset.y + e.size.height >= e.contentSize.height - 120;
+          }}
+          onScrollDragEnd={(e: { offset: { y: number } }) => {
+            // Dragged at the very top: the messages before these.
+            if (e.offset.y < 40) act("load_older");
           }}
         >
           {() =>
