@@ -26,6 +26,14 @@ export function clock(ms: number): string {
   return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+/** A day as a divider names it: "Today", "Yesterday", a weekday within
+ * the week, else the date. */
+export function day(ms: number, now = Date.now()): string {
+  const shown = when(ms, now);
+  if (/^\d+:\d\d$/.test(shown)) return "Today";
+  return shown;
+}
+
 /** Today's time, "Yesterday", a weekday within the week, else the date. */
 export function when(ms: number, now = Date.now()): string {
   if (!ms) return "";

@@ -38,7 +38,7 @@ import {
   type Message,
   type Poll,
 } from "./bridge";
-import { clock } from "./format";
+import { clock, day } from "./format";
 import { colorOf, header } from "./theme";
 
 /** A message's key in the list: its event id, which stays; the SDK's
@@ -334,7 +334,7 @@ function Row(props: { message: Message; first: boolean; picture?: string; onMode
   if (typeof m.kind === "object") return <PollCard message={m} />;
   switch (m.kind) {
     case "DateDivider":
-      return <Centered text={m.body} pill />;
+      return <Centered text={m.body || day(m.ts_ms)} pill />;
     case "ReadMarker":
       return (
         <View class="flex-row items-center gap-2 px-4 py-2">

@@ -4,7 +4,7 @@
 // room info, search and settings on a native navigation stack. Rust
 // decides what is open; these only show and ask.
 
-import { effect, mount, Text, View } from "nsh";
+import { effect, mount, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { accounts, act, notice, openRoom, openThread, recoveryKey, start, started } from "./src/bridge";
 import { Conversation } from "./src/Conversation";
@@ -40,11 +40,14 @@ function App() {
   });
 
   // What Rust opened comes on top: a room (a tap, a notification, a
-  // search hit, a new chat), a thread of it or its pinned messages.
+  // search hit, a new chat), a thread of it or its pinned messages. Only
+  // what Rust says counts here, not the pages: a page the user went back
+  // from is gone before Rust hears of it (`close` below), and reading the
+  // pages here would bring it back, again and again.
   effect(() => {
     const room = openRoom();
     const thread = openThread();
-    const routes = nav.routes();
+    const routes = untracked(nav.routes);
     const chat = routes.find((route) => route.name === "chat");
     if (!room) {
       if (chat) nav.popToRoot();
