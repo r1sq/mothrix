@@ -75,6 +75,9 @@ jobs:
       - name: The Rust library and its Swift bindings
         run: caffeinate -i ios/build-rust.sh
 
+      - name: The nsh screens (ui/) and nsh's runtime
+        run: ios/fetch-nsh.sh release
+
       - name: The Xcode project
         run: cd ios && xcodegen
 
