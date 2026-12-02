@@ -6,7 +6,7 @@
 import { computed, List, Text, View } from "nsh";
 import { Avatar, ContextMenu, NavPage } from "nsh/base";
 import { act, accounts, lines, rooms, settings, type Line } from "./bridge";
-import { when } from "./format";
+import { plain, when } from "./format";
 import { colorOf } from "./theme";
 
 function Badge(props: { unread: number; mentions: number }) {
@@ -63,8 +63,11 @@ function RoomRow(props: { line: Line }) {
     if (room.is_invite) return "Invitation";
     const latest = room.latest;
     if (latest) {
-      if (latest.own) return `You: ${latest.text}`;
-      return room.is_dm ? latest.text : `${latest.sender}: ${latest.text}`;
+      const text = plain(latest.text);
+      if (latest.own) return `You: ${text}`;
+      // A sender whose profile is not there yet: the name part of the id.
+      const sender = latest.sender.startsWith("@") ? latest.sender.slice(1).split(":")[0] : latest.sender;
+      return room.is_dm ? text : `${sender}: ${text}`;
     }
     return room.topic || (room.is_dm ? "Direct chat" : "");
   };

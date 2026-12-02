@@ -18,6 +18,16 @@ function App() {
   followTheme();
   start();
 
+  // A notice goes by itself after a while.
+  effect(() => {
+    const shown = notice();
+    if (!shown) return;
+    const timer = setTimeout(() => {
+      if (notice() === shown) notice.set(null);
+    }, 6000);
+    return () => clearTimeout(timer);
+  });
+
   // A room Rust opened (a tap, a notification, a command) comes on top.
   effect(() => {
     const room = openRoom();

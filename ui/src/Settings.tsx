@@ -3,10 +3,10 @@
 // Settings: the accounts (signing in and out), the theme, and the
 // switches. Rust keeps every preference; this page only shows and asks.
 
-import { host, Scroll, signal, Text, View, type JSX } from "nsh";
+import { effect, host, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Input, NavPage, Switch } from "nsh/base";
 import { act, accounts, settings, signIn, type Account } from "./bridge";
-import { colorOf } from "./theme";
+import { colorOf, header } from "./theme";
 
 function Group(props: { title: string; footer?: string; children: JSX.Element }) {
   return (
@@ -109,13 +109,20 @@ const switches: [string, string][] = [
 
 export function SettingsPage() {
   const adding = signal(false);
+  // An account that came while the form was open: it is done.
+  let known = accounts().length;
+  effect(() => {
+    const count = accounts().length;
+    if (count > known) adding.set(false);
+    known = count;
+  });
   const prefs = () => settings()?.prefs;
   const toggle = (key: string) => {
     const current = prefs();
     if (current) act("prefs", { prefs: { ...current, [key]: !current[key] } });
   };
   return (
-    <NavPage title="Settings" headerBackTitle="Chats">
+    <NavPage headerStyle={header()} title="Settings" headerBackTitle="Chats">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
         <Group title="Accounts">
           {() =>

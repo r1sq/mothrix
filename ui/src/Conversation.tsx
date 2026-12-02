@@ -4,8 +4,8 @@
 // sender, with replies, reactions and pictures; the message box below.
 // Long-pressing a message offers what Rust says can be done to it.
 
-import { Clipboard, Image, List, signal, Text, View, effect } from "nsh";
-import { ContextMenu, Input, NavPage, TextView } from "nsh/base";
+import { Clipboard, computed, Image, List, openUrl, signal, Text, View, effect, windowSize, type InputRef } from "nsh";
+import { ContextMenu, Input, NavPage } from "nsh/base";
 import {
   act,
   favourites,
@@ -14,16 +14,24 @@ import {
   room as roomOf,
   typing,
   unsent,
+  type Block,
   type Message,
+  type Poll,
 } from "./bridge";
-import { colorOf } from "./theme";
+import { colorOf, header } from "./theme";
 
 function time(ms: number): string {
   const date = new Date(ms);
   return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-/** Whether `message` follows one of the same sender closely (one group). */
+/** A message's key in the list. */
+function keyOf(m: Message): string {
+  return m.key || m.event_id;
+}
+
+/** Whether the message at `index` (oldest first) follows one of the same
+ * sender closely: one group, the name shown once. */
 function continues(list: Message[], index: number): boolean {
   const before = list[index - 1];
   const message = list[index];
@@ -33,6 +41,43 @@ function continues(list: Message[], index: number): boolean {
     typeof before.kind === "string" &&
     ["Text", "Emote", "Notice", "Media"].includes(before.kind) &&
     message.ts_ms - before.ts_ms < 5 * 60 * 1000
+  );
+}
+
+/** Rust's blocks of a message (styled runs, code blocks) as native text. */
+function Blocks(props: { blocks: Block[]; own: boolean }) {
+  const color = props.own ? "text-primary-foreground" : "text-foreground";
+  const link = props.own ? "underline text-primary-foreground" : "underline text-primary";
+  const runClass = (styles: string[]) =>
+    [
+      styles.includes("bold") || styles.includes("heading") ? "font-semibold" : "",
+      styles.includes("italic") ? "italic" : "",
+      styles.includes("strike") ? "line-through" : "",
+      styles.includes("code") ? "font-mono text-[14px]" : "",
+      styles.includes("quote") ? "opacity-80" : "",
+    ].join(" ");
+  return (
+    <View class="gap-1.5">
+      {props.blocks.map((block) =>
+        block.type === "code" ? (
+          <View class={`rounded-lg px-2.5 py-2 ${props.own ? "bg-black/15" : "bg-muted"}`}>
+            <Text class={`font-mono text-[13px] ${color}`}>{block.content}</Text>
+          </View>
+        ) : (
+          <Text class={`text-[16px] leading-[21px] ${color}`}>
+            {block.runs.map((run) =>
+              run.link ? (
+                <Text class={`${runClass(run.styles)} ${link}`} onPress={() => openUrl(run.link!)}>
+                  {run.text}
+                </Text>
+              ) : (
+                <Text class={runClass(run.styles)}>{run.text}</Text>
+              ),
+            )}
+          </Text>
+        ),
+      )}
+    </View>
   );
 }
 
@@ -118,7 +163,10 @@ function Bubble(props: {
         items={menu()}
         onSelect={choose}
         trigger={
-          <View class={`max-w-[80%] px-3.5 py-2 ${bubbleClass} ${m.pending ? "opacity-60" : ""}`}>
+          <View
+            class={`px-3.5 py-2 ${bubbleClass} ${m.pending ? "opacity-60" : ""}`}
+            style={{ maxWidth: Math.round(windowSize().width * 0.78) }}
+          >
             {m.reply ? (
               <View class={`border-l-2 pl-2 mb-1 ${own ? "border-primary-foreground/60" : "border-primary"}`}>
                 <Text class={`line-clamp-1 text-[12px] font-semibold ${own ? "text-primary-foreground" : "text-primary"}`}>
@@ -140,12 +188,10 @@ function Bubble(props: {
               m.caption ? <Text class={`text-[16px] ${textClass}`}>{m.caption}</Text> : null
             ) : m.kind === "Emote" ? (
               <Text class={`text-[16px] italic ${textClass}`}>* {m.sender_name} {m.body}</Text>
+            ) : m.blocks.length ? (
+              <Blocks blocks={m.blocks} own={own} />
             ) : (
-              <TextView
-                markdown={m.body}
-                links="open"
-                classes={{ paragraph: `text-[16px] leading-[21px] ${textClass}`, code: "font-mono text-[14px]" }}
-              />
+              <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
             )}
             <View class="flex-row justify-end gap-1 mt-0.5">
               {m.edited ? <Text class={`text-[11px] ${own ? "text-primary-foreground/70" : "text-muted-foreground"}`}>edited</Text> : null}
@@ -168,36 +214,46 @@ function Bubble(props: {
   );
 }
 
-function Poll(props: { message: Message }) {
-  const kind = props.message.kind as Extract<Message["kind"], { Poll: unknown }>;
-  const poll = kind.Poll;
+function PollCard(props: { message: Message }) {
+  const poll = (props.message.kind as { Poll: Poll }).Poll;
+  const total = Math.max(1, poll.voter_count);
+  const shown = poll.results_visible || poll.is_ended;
   return (
     <View class="px-3 pt-2.5 items-start">
       <View class="w-[85%] rounded-[20px] bg-card border border-border p-3.5 gap-2">
         <Text class="text-[12px] font-semibold" style={{ color: props.message.sender_color }}>
-          {props.message.sender_name} · poll{poll.ended ? " (ended)" : ""}
+          {props.message.sender_name} · {poll.is_ended ? "poll ended" : poll.max_selections > 1 ? "poll, several answers" : "poll"}
         </Text>
-        <Text class="text-[16px] font-semibold text-foreground">{poll.question}</Text>
-        {poll.answers.map((answer) => (
-          <View
-            role="button"
-            onPress={() => !poll.ended && act("vote", { event_id: props.message.event_id, answer: answer.id })}
-            class={`flex-row justify-between rounded-xl px-3 py-2 border ${
-              answer.mine ? "border-primary bg-accent" : "border-border bg-muted"
-            }`}
-          >
-            <Text class="text-foreground">{answer.text}</Text>
-            <Text class="text-muted-foreground">{answer.votes}</Text>
-          </View>
-        ))}
+        <Text class="text-[17px] font-semibold text-foreground">{poll.question}</Text>
+        {poll.answers.map((answer) => {
+          const share = shown ? answer.voters.length / total : 0;
+          return (
+            <View
+              role="button"
+              onPress={() => !poll.is_ended && act("vote", { event_id: props.message.event_id, answer: answer.id })}
+              class={`rounded-xl border overflow-hidden ${answer.self_voted ? "border-primary" : "border-border"}`}
+            >
+              <View class="absolute left-0 top-0 bottom-0 bg-primary/25" style={{ width: `${Math.round(share * 100)}%` }} />
+              <View class="flex-row items-center justify-between px-3 py-2.5">
+                <Text class={`text-[16px] text-foreground ${answer.is_winner && poll.is_ended ? "font-semibold" : ""}`}>
+                  {answer.self_voted ? "✓ " : ""}{answer.text}
+                </Text>
+                {shown ? <Text class="text-[14px] text-muted-foreground">{answer.voters.length}</Text> : null}
+              </View>
+            </View>
+          );
+        })}
+        <Text class="text-[12px] text-muted-foreground">
+          {poll.voter_count} {poll.voter_count === 1 ? "vote" : "votes"}{shown ? "" : " · results when it ends"}
+        </Text>
       </View>
     </View>
   );
 }
 
-function Row(props: { list: Message[]; index: number; onReply: (m: Message) => void }) {
-  const m = props.list[props.index];
-  if (typeof m.kind === "object") return <Poll message={m} />;
+function Row(props: { message: Message; first: boolean; onReply: (m: Message) => void }) {
+  const m = props.message;
+  if (typeof m.kind === "object") return <PollCard message={m} />;
   switch (m.kind) {
     case "DateDivider":
       return <Centered text={m.body} pill />;
@@ -216,18 +272,33 @@ function Row(props: { list: Message[]; index: number; onReply: (m: Message) => v
     case "Undecryptable":
       return <Centered text={`${m.sender_name}: could not decrypt this message yet`} />;
     default:
-      return <Bubble message={m} first={!continues(props.list, props.index)} onReply={props.onReply} />;
+      return <Bubble message={m} first={props.first} onReply={props.onReply} />;
   }
 }
 
 function Composer(props: { replying: () => Message | null; done: () => void }) {
+  // The box keeps its own text (a round trip per key would lose keys);
+  // this follows it, and the ref empties or fills it.
   const text = signal("");
+  let box: InputRef | undefined;
+  const replaceText = (value: string) => {
+    box?.setSelection(0, text().length);
+    box?.insertText(value);
+  };
   const height = signal(36);
+  // Others are told when writing starts and stops, not at every key.
+  let writing = false;
+  const tellWriting = (now: boolean) => {
+    if (now !== writing) {
+      writing = now;
+      act("typing", { active: now });
+    }
+  };
   // A message Rust gave back unsent comes back into the box.
   effect(() => {
     const back = unsent();
     if (back) {
-      text.set(back.text);
+      replaceText(back.text);
       unsent.set(null);
     }
   });
@@ -237,9 +308,10 @@ function Composer(props: { replying: () => Message | null; done: () => void }) {
     const reply = props.replying();
     if (reply) act("reply", { event_id: reply.event_id, text: body });
     else act("send", { text: body });
+    replaceText("");
     text.set("");
     props.done();
-    act("typing", { active: false });
+    tellWriting(false);
   };
   return (
     <View class="border-t border-border bg-background pb-[env(safe-area-inset-bottom)]">
@@ -259,13 +331,13 @@ function Composer(props: { replying: () => Message | null; done: () => void }) {
       }}
       <View class="flex-row items-end gap-2 px-3 py-2">
         <Input
-          value={text()}
+          ref={(ref: InputRef) => (box = ref)}
           multiline
           placeholder="Message"
           submitBehavior="newline"
           onChange={({ value }: { value: string }) => {
             text.set(value);
-            act("typing", { active: value.length > 0 });
+            tellWriting(value.length > 0);
           }}
           onContentSizeChange={({ size }: { size: { height: number } }) => height.set(Math.min(120, Math.max(36, size.height + 16)))}
           class="flex-1 rounded-[18px] border border-border bg-card px-3.5 py-2 text-[16px] text-foreground"
@@ -285,27 +357,41 @@ function Composer(props: { replying: () => Message | null; done: () => void }) {
 
 export function Conversation(props: { room: string }) {
   const replying = signal<Message | null>(null);
+  const newestFirst = computed(() => items().slice().reverse());
+  // The messages that start a group (their sender's name above them).
+  const firsts = computed(() => {
+    const list = items();
+    return new Set(list.filter((_, index) => !continues(list, index)).map(keyOf));
+  });
   const title = () => roomOf(props.room)?.name ?? "";
   const subtitle = () => {
     const names = typing();
     return names.length ? `${names.join(", ")} ${names.length === 1 ? "is" : "are"} writing…` : "";
   };
   return (
-    <NavPage title={title()} headerBackTitle="Chats">
+    <NavPage headerStyle={header()} title={title()} headerBackTitle="Chats">
       <View class="flex-1 bg-background pb-[env(keyboard-inset-height)]">
+        {/* Newest first, laid out from the bottom: the end stays in view
+            as messages come, and older ones load at the top. */}
         <List
-          each={items()}
+          each={newestFirst()}
           class="flex-1"
-          alignment="bottom"
-          initialScrollAtEnd
+          inverted
           estimatedItemSize={56}
           keyboardDismissMode="interactive"
-          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80, animated: true }}
-          keyExtractor={(m, index) => m.key || m.event_id || `${index}`}
-          onLoadMoreAtStart={() => act("load_older")}
-          contentClass="pb-2"
+          keyExtractor={(m, index) => keyOf(m) || `${index}`}
+          onLoadMore={() => act("load_older")}
+          contentClass="pt-2"
         >
-          {(item, index) => () => <Row list={items()} index={index()} onReply={(m) => replying.set(m)} />}
+          {(item) => (
+            // One fixed view per cell, its content following the item the
+            // cell shows now (nsh's documented row form).
+            <View>
+              {() => (
+                <Row message={item()} first={firsts().has(keyOf(item()))} onReply={(m) => replying.set(m)} />
+              )}
+            </View>
+          )}
         </List>
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
         <Composer replying={replying} done={() => replying.set(null)} />

@@ -54,6 +54,14 @@ export function followTheme() {
   });
 }
 
+/** The system header of a page in the theme's colours. */
+export function header() {
+  const palette = settings()?.theme;
+  return palette
+    ? { backgroundColor: palette.background, color: palette.fg, tintColor: palette.accent }
+    : undefined;
+}
+
 /** A sender's colour: Rust's, or one of the theme's by the name. */
 export function colorOf(name: string): string {
   const senders = settings()?.theme.senders ?? ["#f2c46d"];

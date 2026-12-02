@@ -73,8 +73,19 @@ export interface Reaction {
 export interface PollAnswer {
   id: string;
   text: string;
-  votes: number;
-  mine: boolean;
+  /** Who voted for it (only ourselves while results are hidden). */
+  voters: string[];
+  self_voted: boolean;
+  is_winner: boolean;
+}
+
+export interface Poll {
+  question: string;
+  max_selections: number;
+  is_ended: boolean;
+  results_visible: boolean;
+  voter_count: number;
+  answers: PollAnswer[];
 }
 
 export type Kind =
@@ -87,7 +98,7 @@ export type Kind =
   | "Undecryptable"
   | "DateDivider"
   | "ReadMarker"
-  | { Poll: { question: string; answers: PollAnswer[]; ended: boolean; [key: string]: unknown } };
+  | { Poll: Poll };
 
 export interface Message {
   key: string;

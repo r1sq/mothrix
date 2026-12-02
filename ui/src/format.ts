@@ -2,6 +2,15 @@
 //
 // Times as a chat list shows them.
 
+/** Markdown's marks taken out, for a one-line preview. */
+export function plain(text: string): string {
+  return text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|`+)/g, "")
+    .replace(/(^|\s)[*_]([^*_]+)[*_]/g, "$1$2")
+    .replace(/^#+\s*/, "");
+}
+
 const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export function clock(ms: number): string {
