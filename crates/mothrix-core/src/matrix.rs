@@ -1087,6 +1087,13 @@ pub enum Update {
         url: String,
         png: Vec<u8>,
     },
+    /// The account's own picture as a small square PNG, answering
+    /// [`Command::OwnAvatar`] or [`Command::SetOwnAvatar`]; empty when it
+    /// has none.
+    OwnAvatar {
+        user_id: String,
+        png: Vec<u8>,
+    },
     /// Show this room (one just made or joined) as soon as it is listed.
     GoTo(String),
     /// Who is writing in the open room right now (display names).
@@ -1173,6 +1180,7 @@ impl Command {
             | Self::SetNotify { room_id, .. }
             | Self::RoomDetails { room_id }
             | Self::RoomAvatar { room_id }
+            | Self::SetRoomAvatar { room_id, .. }
             | Self::Invite { room_id, .. }
             | Self::Kick { room_id, .. }
             | Self::Ban { room_id, .. }
@@ -1216,6 +1224,8 @@ impl Command {
             | Self::SetPusher(_)
             | Self::RemovePusher { .. }
             | Self::Backup { .. }
+            | Self::OwnAvatar
+            | Self::SetOwnAvatar { .. }
             | Self::ResetIdentity { .. } => None,
         }
     }
@@ -1240,6 +1250,7 @@ impl Update {
                 hits.iter_mut().map(|hit| &mut hit.room_id).collect()
             }
             Self::OwnName(_)
+            | Self::OwnAvatar { .. }
             | Self::PastedImage(_)
             | Self::PastedText(_)
             | Self::LinkPreview { .. }
@@ -1433,6 +1444,20 @@ pub enum Command {
     /// answered with [`Update::RoomAvatar`]: for a list that shows them.
     RoomAvatar {
         room_id: String,
+    },
+    /// Fetch every account's own picture, answered with
+    /// [`Update::OwnAvatar`] (`Accounts::send` hands it to all).
+    OwnAvatar,
+    /// A new picture for the account (`data`: an image of type `mime`).
+    SetOwnAvatar {
+        data: Vec<u8>,
+        mime: String,
+    },
+    /// A new picture for the room.
+    SetRoomAvatar {
+        room_id: String,
+        data: Vec<u8>,
+        mime: String,
     },
     Invite {
         room_id: String,
@@ -2228,6 +2253,7 @@ async fn room_details(room: &Room) -> RoomDetails {
         can_ban: own.is_some_and(|own| own.can_ban()),
         can_rename: own.is_some_and(|own| own.can_send_state(StateEventType::RoomName)),
         can_set_topic: own.is_some_and(|own| own.can_send_state(StateEventType::RoomTopic)),
+        can_set_avatar: own.is_some_and(|own| own.can_send_state(StateEventType::RoomAvatar)),
     }
 }
 
@@ -2984,6 +3010,25 @@ impl Session {
                     }
                 });
             }
+            Command::OwnAvatar => {
+                let (client, tx) = (client.clone(), tx.clone());
+                let mut paused = paused.subscribe();
+                tokio::spawn(async move {
+                    if paused.wait_for(|paused| !*paused).await.is_err() {
+                        return;
+                    }
+                    let Some(user_id) = client.user_id().map(|id| id.to_string()) else {
+                        return;
+                    };
+                    let png = match client.account().get_avatar_url().await {
+                        Ok(Some(url)) => fetch_avatar(&client, &url).await.unwrap_or_default(),
+                        Ok(None) => Vec::new(),
+                        // Not known now: what was shown stays.
+                        Err(_) => return,
+                    };
+                    let _ = tx.send(Update::OwnAvatar { user_id, png });
+                });
+            }
             Command::MarkRead { room_id } => {
                 let room = room_of(client, &room_id)?;
                 tokio::spawn(async move { read_newest(&room).await });
@@ -3010,6 +3055,8 @@ impl Session {
             | Command::Ban { .. }
             | Command::SetRoomName { .. }
             | Command::SetTopic { .. }
+            | Command::SetOwnAvatar { .. }
+            | Command::SetRoomAvatar { .. }
             | Command::StartDm { .. }
             | Command::CreateRoom { .. }
             | Command::Join { .. }
@@ -3134,6 +3181,34 @@ async fn account_command(
             room.set_room_topic(&topic)
                 .await
                 .context("could not change the topic")?;
+            refresh_details(room, tx);
+        }
+        Command::SetOwnAvatar { data, mime } => {
+            let mime: mime_guess::mime::Mime = mime.parse().context("not a picture")?;
+            client
+                .account()
+                .upload_avatar(&mime, data.clone())
+                .await
+                .context("could not change your picture")?;
+            if let Some(user_id) = client.user_id().map(|id| id.to_string()) {
+                let png = tokio::task::spawn_blocking(move || preview::make_avatar(&data))
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                let _ = tx.send(Update::OwnAvatar { user_id, png });
+            }
+        }
+        Command::SetRoomAvatar {
+            room_id,
+            data,
+            mime,
+        } => {
+            let room = room_of(client, &room_id)?;
+            let mime: mime_guess::mime::Mime = mime.parse().context("not a picture")?;
+            room.upload_avatar(&mime, data, None)
+                .await
+                .context("could not change the room's picture")?;
             refresh_details(room, tx);
         }
         Command::StartDm { user_id } => {

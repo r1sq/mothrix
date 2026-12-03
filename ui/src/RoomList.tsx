@@ -282,7 +282,7 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
   });
   const unreadOnly = () => settings()?.unread_only ?? false;
   return (
-    <NavPage title="Chats" headerLargeTitle>
+    <NavPage title="mothrix" headerLargeTitle>
       <View class="flex-1 bg-background">
       <List
         each={shown()}

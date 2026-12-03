@@ -1329,7 +1329,7 @@ impl App {
             // terminal opens them with the desktop's viewer.
             Update::MediaFile { .. } => {}
             // The terminal's room list shows no pictures (and never asks).
-            Update::RoomAvatar { .. } => {}
+            Update::RoomAvatar { .. } | Update::OwnAvatar { .. } => {}
             Update::NotSent { room_id, text, .. } => self.not_sent(room_id, text),
             Update::MediaKept { path, .. } => {
                 self.notice = Some(format!(

@@ -705,6 +705,7 @@
       "can_invite": true,
       "can_kick": false,
       "can_rename": false,
+      "can_set_avatar": false,
       "can_set_topic": false,
       "encrypted": true,
       "members": [

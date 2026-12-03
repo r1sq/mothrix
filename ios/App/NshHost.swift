@@ -44,6 +44,13 @@ final class NshBridge {
             self?.pickFile(for: store, in: store.conversation)
             reply.resolve()
         }
+        // A new picture for an account (`account`) or a room (`room`).
+        view.handle("pickAvatar") { [weak self, weak store] data, reply in
+            guard let store else { return reply.resolve() }
+            let asked = data as? [String: Any] ?? [:]
+            self?.pickAvatar(for: store, account: asked["account"] as? Int ?? 0, room: asked["room"] as? String)
+            reply.resolve()
+        }
         view.handle("share") { [weak self] data, reply in
             if let path = data as? String {
                 self?.present(UIActivityViewController(
@@ -82,6 +89,36 @@ final class NshBridge {
         pickerDelegate = delegate
         picker.delegate = delegate
         present(picker)
+    }
+
+    /// A photo from the library, made at most 1024 points square-ish and
+    /// a JPEG, as the account's or the room's picture.
+    private func pickAvatar(for store: Store, account: Int, room: String?) {
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        let delegate = PickerDelegate(image: { [weak store] image in
+            guard let data = Self.avatarJPEG(image) else { return }
+            var fields: [String: Any] = ["data": data.base64EncodedString(), "account": account]
+            if let room { fields["room"] = room }
+            store?.act("set_avatar", fields)
+        })
+        pickerDelegate = delegate
+        picker.delegate = delegate
+        present(picker)
+    }
+
+    private static func avatarJPEG(_ image: UIImage) -> Data? {
+        let side: CGFloat = 1024
+        let scale = min(1, side / max(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return small.jpegData(compressionQuality: 0.85)
     }
 
     private func pickFile(for store: Store, in place: Conversation) {
@@ -149,14 +186,29 @@ struct NshScreen: UIViewRepresentable {
 /// thread.
 final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
     private let send: @MainActor (Data, String) -> Void
+    /// Set for a picture taken as an image (an avatar), not as a file.
+    private var image: (@MainActor (UIImage) -> Void)?
 
     init(send: @escaping @MainActor (Data, String) -> Void) {
         self.send = send
     }
 
+    init(image: @escaping @MainActor (UIImage) -> Void) {
+        self.send = { _, _ in }
+        self.image = image
+    }
+
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard let provider = results.first?.itemProvider else { return }
+        if let image {
+            guard provider.canLoadObject(ofClass: UIImage.self) else { return }
+            provider.loadObject(ofClass: UIImage.self) { object, _ in
+                guard let picked = object as? UIImage else { return }
+                Task { @MainActor in image(picked) }
+            }
+            return
+        }
         let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) })
             ?? .image
         provider.loadFileRepresentation(for: type) { url, _, _ in

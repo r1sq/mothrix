@@ -29,7 +29,13 @@ longbridge/nsh: TSX screens drawn with UIKit, Android views, AppKit, GTK
   fetched when the app asks (`Command::RoomAvatar`, the server's
   thumbnail cut square, three at a time, not while paused). The app asks
   only while Settings → "Beside each chat" says Pictures (the `avatars`
-  preference: pictures, initials or nothing).
+  preference: pictures, initials or nothing). The accounts' own pictures
+  come the same way (`Command::OwnAvatar`, which `Accounts::send` hands to
+  every account; `Update::OwnAvatar`), kept under the user id. A new
+  picture is `Action::SetAvatar` (PNG or JPEG, base64) for the account
+  (`Command::SetOwnAvatar`) or a room (`Command::SetRoomAvatar`, offered
+  where `RoomDetails::can_set_avatar`); the host's `pickAvatar` picks a
+  photo and makes it a JPEG of at most 1024 points.
 
 ## Trying it
 
@@ -47,15 +53,17 @@ there. `nsh check` in `ui/` type checks (no Node needed).
 
 ## What works (seen in the simulator, against the test server)
 
-Room list (sections with their subsections indented, pictures or
+Room list (titled mothrix; sections with their subsections indented, pictures or
 initials or nothing beside each room, newest message and time, badges,
 long press: pin, read, low priority; a bar at the bottom, in reach of the
 thumb: settings, the unread filter, search, new chat or room, joining), conversations (bubbles grouped by sender, Rust's styled
-text, code blocks, replies, reactions, polls with vote bars and ending,
+text, code blocks, replies, reactions (a long press on one, or "Who
+reacted" in a message's menu, says who), "read by" under a message
+(unless read receipts are off), polls with vote bars, who voted, and ending,
 pictures, files, threads, the pinned messages, editing, deleting,
 sending photos and files), room info (notifications, rename, topic,
-invite, members, leave), search in a room or everywhere, settings
-(accounts: adding, signing out, verifying, key backup, recovery key;
+invite, members, leave, the room's picture), search in a room or everywhere, settings
+(accounts: adding, signing out, your picture, verifying, key backup, recovery key;
 themes; the switches), a welcome page that signs in.
 
 Verification is still the SwiftUI sheet, over the nsh screens.
@@ -82,6 +90,9 @@ Verification is still the SwiftUI sheet, over the nsh screens.
 
 ## Open
 
+- Written while the Mac could not be reached, never run: setting your own
+  or a room's picture, the accounts' pictures in Settings, "read by",
+  who reacted and who voted (the Rust side has tests).
 - Never run on a phone but through TestFlight builds of the branch; how
   nsh behaves while iOS suspends the app is not documented and not seen.
 - Jumping to a message (a search hit, a reply's original) opens its room

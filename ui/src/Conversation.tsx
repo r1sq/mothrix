@@ -32,11 +32,13 @@ import {
   pictures,
   reveal,
   room as roomOf,
+  settings,
   typing,
   unsent,
   type Block,
   type Message,
   type Poll,
+  type Reaction,
 } from "./bridge";
 import { clock, day } from "./format";
 import { colorOf, header } from "./theme";
@@ -111,6 +113,20 @@ function Centered(props: { text: string; pill?: boolean }) {
   );
 }
 
+/** Who reacted so: "you" first, then the others in the order they did. */
+function whoReacted(reaction: Reaction): string {
+  return [...(reaction.mine ? ["you"] : []), ...reaction.senders].join(", ");
+}
+
+/** Every reaction of a message with who gave it. */
+function showReactions(m: Message) {
+  void AlertDialog.show({
+    title: "Reactions",
+    description: m.reactions.map((reaction) => `${reaction.key}  ${whoReacted(reaction)}`).join("\n"),
+    actions: [{ id: "ok", label: "OK", role: "cancel" }],
+  });
+}
+
 function Reactions(props: { message: Message; own: boolean }) {
   return (
     <View class={`flex-row flex-wrap gap-1 mt-1 ${props.own ? "justify-end" : ""}`}>
@@ -118,6 +134,8 @@ function Reactions(props: { message: Message; own: boolean }) {
         <View
           role="button"
           onPress={() => act("react", { event_id: props.message.event_id, key: reaction.key })}
+          onLongPress={() => showReactions(props.message)}
+          accessibilityLabel={`${reaction.key} from ${whoReacted(reaction)}`}
           class={`flex-row items-center gap-1 rounded-full px-2 py-0.5 border ${
             reaction.mine ? "bg-accent border-primary" : "bg-muted border-border"
           }`}
@@ -128,6 +146,11 @@ function Reactions(props: { message: Message; own: boolean }) {
       ))}
     </View>
   );
+}
+
+/** Who read up to a message: a few names, then how many more. */
+function readers(names: string[]): string {
+  return names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} +${names.length - 3}`;
 }
 
 async function confirmDelete(m: Message) {
@@ -159,6 +182,7 @@ function Bubble(props: { message: Message; first: boolean; picture?: string; onM
       });
     }
     if (can.reply) entries.push({ id: "reply", label: "Reply", icon: "arrowshape.turn.up.left" });
+    if (m.reactions.length) entries.push({ id: "reactions", label: "Who reacted", icon: "face.smiling" });
     if (can.thread) entries.push({ id: "thread", label: m.thread ? "Open thread" : "Reply in thread", icon: "bubble.left.and.bubble.right" });
     if (can.edit) entries.push({ id: "edit", label: "Edit", icon: "pencil" });
     if (can.copy) entries.push({ id: "copy", label: "Copy", icon: "doc.on.doc" });
@@ -170,6 +194,7 @@ function Bubble(props: { message: Message; first: boolean; picture?: string; onM
   const choose = ({ id }: { id: string }) => {
     if (id.startsWith("react:")) act("react", { event_id: m.event_id, key: id.slice(6) });
     else if (id === "reply") props.onMode({ reply: m });
+    else if (id === "reactions") showReactions(m);
     else if (id === "edit") props.onMode({ edit: m });
     else if (id === "thread") act("open_thread", { event_id: m.event_id });
     else if (id === "copy") void Clipboard.writeText(m.body);
@@ -255,6 +280,11 @@ function Bubble(props: { message: Message; first: boolean; picture?: string; onM
         }
       />
       {m.reactions.length ? <Reactions message={m} own={own} /> : null}
+      {m.read_by.length && settings()?.prefs.read_receipts !== false ? (
+        <Text class={`mt-0.5 mx-3 text-[11px] text-muted-foreground line-clamp-1 ${own ? "text-right" : ""}`}>
+          ✓ read by {readers(m.read_by)}
+        </Text>
+      ) : null}
       {m.thread ? (
         <View role="button" onPress={() => act("open_thread", { event_id: m.event_id })} class="mt-1 mx-3 flex-row gap-1">
           <Text class="text-[13px] font-semibold text-primary">
@@ -303,11 +333,17 @@ function PollCard(props: { message: Message }) {
               class={`rounded-xl border overflow-hidden ${answer.self_voted ? "border-primary" : "border-border"}`}
             >
               <View class="absolute left-0 top-0 bottom-0 bg-primary/25" style={{ width: `${Math.round(share * 100)}%` }} />
-              <View class="flex-row items-center justify-between px-3 py-2.5">
-                <Text class={`text-[16px] text-foreground ${answer.is_winner && poll.is_ended ? "font-semibold" : ""}`}>
-                  {answer.self_voted ? "✓ " : ""}
-                  {answer.text}
-                </Text>
+              <View class="flex-row items-center justify-between gap-2 px-3 py-2.5">
+                <View class="shrink">
+                  <Text class={`text-[16px] text-foreground ${answer.is_winner && poll.is_ended ? "font-semibold" : ""}`}>
+                    {answer.self_voted ? "✓ " : ""}
+                    {answer.text}
+                  </Text>
+                  {/* Who voted for it, as far as the room may see. */}
+                  {(shown || answer.voters.length) && answer.voters.length ? (
+                    <Text class="text-[12px] text-muted-foreground line-clamp-2">{answer.voters.join(", ")}</Text>
+                  ) : null}
+                </View>
                 {shown ? <Text class="text-[14px] text-muted-foreground">{answer.voters.length}</Text> : null}
               </View>
             </View>

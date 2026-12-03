@@ -12,7 +12,7 @@
 //!
 //! [`Accounts`]: mothrix_core::accounts::Accounts
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
 use mothrix_core::{
@@ -65,7 +65,9 @@ pub enum Event {
         event_id: String,
         url: String,
     },
-    /// A room's picture (its `avatar`), as a `data:` address.
+    /// A room's picture (its `avatar`), as a `data:` address; under an
+    /// account's user id (`room`), the account's own picture, empty when
+    /// it has none.
     Avatar {
         room: String,
         url: String,
@@ -390,6 +392,15 @@ pub enum Action {
         room: String,
         topic: String,
     },
+    /// A new picture (`data`: a PNG or JPEG, base64) for a room, or
+    /// without one for the account.
+    SetAvatar {
+        #[serde(default)]
+        account: usize,
+        #[serde(default)]
+        room: Option<String>,
+        data: String,
+    },
     StartDm {
         account: usize,
         user_id: String,
@@ -538,6 +549,8 @@ pub struct View {
     /// picture (`mxc://`) was asked for each.
     avatars: HashMap<String, String>,
     avatars_asked: HashMap<String, String>,
+    /// The accounts (user ids) whose own picture was asked for.
+    own_asked: HashSet<String>,
     verify: Option<VerifyState>,
     sign_in: SignIn,
     problems: Vec<Problem>,
@@ -574,6 +587,7 @@ impl View {
             pictures: HashMap::new(),
             avatars: HashMap::new(),
             avatars_asked: HashMap::new(),
+            own_asked: HashSet::new(),
             verify: None,
             sign_in: SignIn::default(),
             problems,
@@ -1109,6 +1123,26 @@ impl View {
                     topic: topic.trim().to_owned(),
                 }];
             }
+            Action::SetAvatar {
+                account,
+                room,
+                data,
+            } => {
+                let Some((data, mime)) = picture_of(&data) else {
+                    self.notice("That is not a picture (PNG or JPEG).");
+                    return Vec::new();
+                };
+                if let Some(room) = room {
+                    return vec![Command::SetRoomAvatar {
+                        room_id: room,
+                        data,
+                        mime,
+                    }];
+                }
+                if self.for_account(account) {
+                    return vec![Command::SetOwnAvatar { data, mime }];
+                }
+            }
             Action::StartDm { account, user_id } if self.for_account(account) => {
                 return vec![Command::StartDm {
                     user_id: user_id.trim().to_owned(),
@@ -1225,6 +1259,17 @@ impl View {
             return Vec::new();
         }
         let mut commands = Vec::new();
+        // The accounts' own pictures: all asked again when one is new.
+        if self
+            .state
+            .accounts
+            .iter()
+            .any(|account| !self.own_asked.contains(&account.user_id))
+        {
+            self.own_asked
+                .extend(self.state.accounts.iter().map(|a| a.user_id.clone()));
+            commands.push(Command::OwnAvatar);
+        }
         for room in &self.state.rooms {
             if let Some(url) = &room.avatar
                 && self.avatars_asked.get(&room.id) != Some(url)
@@ -1475,6 +1520,23 @@ impl Frontend for View {
                     self.events.push(Event::Avatar { room: room_id, url });
                 }
             }
+            // Kept with the rooms' pictures, under the user id.
+            Update::OwnAvatar { user_id, png } => {
+                if self.state.prefs.avatars == "pictures" {
+                    let url = if png.is_empty() {
+                        self.avatars.remove(&user_id);
+                        String::new()
+                    } else {
+                        let url = format!(
+                            "data:image/png;base64,{}",
+                            base64::engine::general_purpose::STANDARD.encode(&png)
+                        );
+                        self.avatars.insert(user_id.clone(), url.clone());
+                        url
+                    };
+                    self.events.push(Event::Avatar { room: user_id, url });
+                }
+            }
             Update::Verify(state) => {
                 self.verify = state.clone();
                 self.events.push(Event::Verify { state });
@@ -1536,6 +1598,21 @@ impl Frontend for View {
             rooms: self.state.rooms.clone(),
         });
     }
+}
+
+/// A picture the app sent (base64), with its type: PNG and JPEG only.
+fn picture_of(data: &str) -> Option<(Vec<u8>, String)> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else {
+        return None;
+    };
+    Some((bytes, mime.to_owned()))
 }
 
 #[cfg(test)]
@@ -2544,12 +2621,72 @@ mod tests {
     }
 
     #[test]
+    fn own_pictures_are_asked_once_per_account_and_set_for_the_account_or_room() {
+        let mut view = view();
+        let own_asked = |view: &mut View| {
+            view.take_commands()
+                .iter()
+                .filter(|command| matches!(command, Command::OwnAvatar))
+                .count()
+        };
+        view.on_update(Update::Rooms(vec![room("!a", 0)]));
+        assert_eq!(own_asked(&mut view), 1);
+        view.on_update(Update::Rooms(vec![room("!a", 0), room("!b", 0)]));
+        assert_eq!(own_asked(&mut view), 0);
+
+        // The answer is kept under the user id; none takes it away.
+        let me = view.state.accounts[0].user_id.clone();
+        view.take_events();
+        view.on_update(Update::OwnAvatar {
+            user_id: me.clone(),
+            png: vec![1, 2, 3],
+        });
+        assert!(view.snapshot().avatars.contains_key(&me));
+        view.on_update(Update::OwnAvatar {
+            user_id: me.clone(),
+            png: Vec::new(),
+        });
+        assert!(!view.snapshot().avatars.contains_key(&me));
+        assert!(matches!(
+            view.take_events().as_slice(),
+            [Event::Avatar { url: a, .. }, Event::Avatar { url: b, .. }]
+                if a.starts_with("data:image/png") && b.is_empty()
+        ));
+
+        // A JPEG for the account, a PNG for a room; anything else is refused.
+        let jpeg = base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 0xff, 0xe0]);
+        assert!(matches!(
+            act(&mut view, serde_json::json!({"type": "set_avatar", "account": 0, "data": jpeg})).as_slice(),
+            [Command::SetOwnAvatar { mime, .. }] if mime == "image/jpeg"
+        ));
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n....");
+        assert!(matches!(
+            act(&mut view, serde_json::json!({"type": "set_avatar", "room": "!a", "data": png})).as_slice(),
+            [Command::SetRoomAvatar { room_id, mime, .. }] if room_id == "!a" && mime == "image/png"
+        ));
+        let text = base64::engine::general_purpose::STANDARD.encode(b"hello");
+        assert!(
+            act(
+                &mut view,
+                serde_json::json!({"type": "set_avatar", "data": text})
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
     fn a_room_joined_opens_once_it_is_listed() {
         let mut view = view();
+        // (The accounts' own pictures are asked for alongside.)
+        let taken = |view: &mut View| -> Vec<Command> {
+            let mut commands = view.take_commands();
+            commands.retain(|command| !matches!(command, Command::OwnAvatar));
+            commands
+        };
         view.on_update(Update::GoTo("!new".into()));
-        assert!(view.take_commands().is_empty());
+        assert!(taken(&mut view).is_empty());
         view.on_update(Update::Rooms(vec![room("!a", 0), room("!new", 0)]));
-        assert!(matches!(&view.take_commands()[..], [Command::Open(id)] if id == "!new"));
+        assert!(matches!(&taken(&mut view)[..], [Command::Open(id)] if id == "!new"));
     }
 
     #[test]

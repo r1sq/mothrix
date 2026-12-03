@@ -4,9 +4,9 @@
 // (notifications, pinned messages, inviting, renaming, leaving). Rust
 // says what the user may do (`can_*`); this only offers it.
 
-import { effect, Scroll, Text, View } from "nsh";
+import { effect, host, Scroll, Text, View } from "nsh";
 import { AlertDialog, Avatar, NavPage } from "nsh/base";
-import { act, room as roomOf, roomDetails, type RoomMember } from "./bridge";
+import { act, avatars, room as roomOf, roomDetails, type RoomMember } from "./bridge";
 import { Group, Row } from "./Settings";
 import { colorOf, header } from "./theme";
 
@@ -89,6 +89,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
     }
   };
   const again = () => act("room_details", { room: props.room });
+  const changePicture = () => void host.call("pickAvatar", { room: props.room }).catch(() => {});
   return (
     <NavPage headerStyle={header()} title="Info" headerBackTitle="">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
@@ -98,12 +99,16 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
           const name = details?.name || room?.name || "";
           return (
             <View class="items-center gap-2 px-6 pt-6">
-              <Avatar
-                name={name}
-                class="w-24 h-24 rounded-full"
-                fallbackClass="rounded-full items-center justify-center text-[36px] font-semibold text-background"
-                fallbackStyle={{ backgroundColor: colorOf(name) }}
-              />
+              <View role={details?.can_set_avatar ? "button" : undefined} onPress={details?.can_set_avatar ? changePicture : undefined}>
+                <Avatar
+                  name={name}
+                  src={avatars()[props.room]}
+                  class="w-24 h-24 rounded-full"
+                  imageClass="rounded-full"
+                  fallbackClass="rounded-full items-center justify-center text-[36px] font-semibold text-background"
+                  fallbackStyle={{ backgroundColor: colorOf(name) }}
+                />
+              </View>
               <Text class="text-[24px] font-bold text-foreground text-center">{name}</Text>
               {details?.alias ? <Text class="text-[14px] text-muted-foreground">{details.alias}</Text> : null}
               {details?.topic || room?.topic ? (
@@ -150,6 +155,9 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                 }}
               />
             ) : null
+          }
+          {() =>
+            roomDetails()?.can_set_avatar ? <Row label="Change picture…" onPress={changePicture} /> : null
           }
           {() =>
             roomDetails()?.can_set_topic ? (

@@ -4,8 +4,8 @@
 // switches. Rust keeps every preference; this page only shows and asks.
 
 import { Clipboard, effect, host, Scroll, signal, Text, View, type JSX } from "nsh";
-import { AlertDialog, Input, NavPage, Switch } from "nsh/base";
-import { act, accounts, recoveryKey, settings, signIn, type Account } from "./bridge";
+import { AlertDialog, Avatar, Input, NavPage, Switch } from "nsh/base";
+import { act, accounts, avatars, recoveryKey, settings, signIn, type Account } from "./bridge";
 import { colorOf, header } from "./theme";
 
 export function Group(props: { title: string; footer?: string; children: JSX.Element }) {
@@ -46,6 +46,7 @@ async function accountActions(account: Account, index: number) {
     description: account.user_id,
     presentation: "actionSheet",
     actions: [
+      { id: "picture", label: "Change your picture…" },
       ...(account.verified === false ? [{ id: "verify", label: "Verify this device" }] : []),
       { id: "backup", label: "Set up key backup" },
       { id: "renew", label: "New recovery key" },
@@ -53,6 +54,7 @@ async function accountActions(account: Account, index: number) {
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
+  if (answer.action === "picture") void host.call("pickAvatar", { account: index }).catch(() => {});
   if (answer.action === "verify") act("verify_device", { account: index });
   if (answer.action === "backup") act("backup", { account: index, renew: false });
   if (answer.action === "renew") act("backup", { account: index, renew: true });
@@ -111,9 +113,16 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
       onPress={() => void accountActions(props.account, props.index)}
       class={`flex-row items-center gap-3 px-4 py-2.5 active:bg-accent ${props.last ? "" : "border-b border-border/60"}`}
     >
-      <View class="w-10 h-10 rounded-full items-center justify-center" style={{ backgroundColor: colorOf(props.account.user_id) }}>
-        <Text class="text-[16px] font-semibold text-background">{props.account.label.slice(0, 1).toUpperCase()}</Text>
-      </View>
+      {() => (
+        <Avatar
+          name={props.account.own_name ?? props.account.label}
+          src={avatars()[props.account.user_id]}
+          class="w-10 h-10 rounded-full"
+          imageClass="rounded-full"
+          fallbackClass="rounded-full items-center justify-center text-[16px] font-semibold text-background"
+          fallbackStyle={{ backgroundColor: colorOf(props.account.user_id) }}
+        />
+      )}
       <View class="flex-1">
         <Text class="text-[17px] text-foreground">{props.account.own_name ?? props.account.label}</Text>
         <Text class="text-[13px] text-muted-foreground line-clamp-1">
@@ -186,10 +195,10 @@ export function SettingsPage() {
     if (current) act("prefs", { prefs: { ...current, [key]: !current[key] } });
   };
   return (
-    <NavPage headerStyle={header()} title="Settings" headerBackTitle="Chats">
+    <NavPage headerStyle={header()} title="Settings" headerBackTitle="mothrix">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
         <NewRecoveryKey />
-        <Group title="Accounts" footer="Tap an account for its keys: verifying this device, key backup, the recovery key.">
+        <Group title="Accounts" footer="Tap an account for your picture and its keys: verifying this device, key backup, the recovery key.">
           {() =>
             accounts().map((account, index) => (
               <AccountRow account={account} index={index} last={index === accounts().length - 1 && !adding()} />

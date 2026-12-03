@@ -110,6 +110,7 @@ pub struct RoomDetails {
     pub can_ban: bool,
     pub can_rename: bool,
     pub can_set_topic: bool,
+    pub can_set_avatar: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]

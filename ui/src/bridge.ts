@@ -188,6 +188,7 @@ export interface RoomDetails {
   can_ban: boolean;
   can_rename: boolean;
   can_set_topic: boolean;
+  can_set_avatar: boolean;
 }
 
 export interface SignIn {
@@ -275,7 +276,13 @@ function handle(event: Event) {
       }
       break;
     case "avatar":
-      avatars.update((all) => ({ ...all, [event.room]: event.url }));
+      // A room's picture, or under a user id an account's own; empty: none.
+      avatars.update((all) => {
+        const next = { ...all };
+        if (event.url) next[event.room] = event.url;
+        else delete next[event.room];
+        return next;
+      });
       break;
     case "picture":
       pictures.update((all) => ({ ...all, [event.event_id]: event.url }));

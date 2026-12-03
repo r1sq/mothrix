@@ -872,6 +872,13 @@ impl Accounts {
 
     /// Send a command of the UI to the account it is meant for.
     pub fn send(&mut self, app: &impl Frontend, mut command: Command) {
+        // Every account's own picture: each is asked.
+        if matches!(command, Command::OwnAvatar) {
+            for slot in &self.slots {
+                let _ = slot.commands.send(Command::OwnAvatar);
+            }
+            return;
+        }
         if let Command::Search {
             query,
             room_id: None,
