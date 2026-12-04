@@ -9,7 +9,7 @@
 
 import { effect, mount, Notifications, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { currentWindow } from "nsh/desktop";
 import { spawn } from "process";
 import { act, accounts, notice, openRoom, openThread, room as roomOf, start, started, useTransport } from "../ui/src/bridge";
 import { plain } from "../ui/src/format";
@@ -80,6 +80,13 @@ type Detail =
   | Subpage;
 
 function Desktop() {
+  // The app's main window (mount's root): a window of our own beside it
+  // left it unopened, and it came up empty when a notification's press
+  // brought the app to the front.
+  const window = currentWindow();
+  window.setBounds({ size: { width: 1180, height: 780 } });
+  // Whether the room shown is being read: news of it is not notified then.
+  window.on("focusChange", ({ focused }) => engine?.write(`focus ${focused}\n`));
   const detail = createNavStack<Detail>([{ name: "none" }]);
   const rooms = createNavStack<{ name: "rooms" }>([{ name: "rooms" }]);
   followTheme();
@@ -226,13 +233,4 @@ function Desktop() {
   );
 }
 
-mount(() => (
-  <Window
-    id="main"
-    defaultSize={{ width: 1180, height: 780 }}
-    // Whether the room shown is being read: news of it is not notified then.
-    onFocusChange={({ focused }) => engine?.write(`focus ${focused}\n`)}
-  >
-    {Desktop}
-  </Window>
-));
+mount(Desktop);
