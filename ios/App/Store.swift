@@ -303,20 +303,16 @@ final class Store: ObservableObject {
     /// The conversation shown now.
     var conversation: Conversation { Conversation(room: openRoom, thread: thread) }
 
-    /// What goes into "the open room": Rust is told which room and thread
-    /// that was here, and does not send into another it opened meanwhile.
-    private static let intoTheOpenRoom: Set<String> = [
-        "send", "reply", "upload", "send_voice", "create_poll", "preview_link",
-    ]
-
-    /// `place`: the conversation this was begun in (a sheet, a picker or
-    /// a recording takes its time, and another chat may be shown by
-    /// now); without, the one shown now.
+    /// Something the user did. `place`: the conversation this was begun
+    /// in (a sheet, a picker or a recording takes its time, and another
+    /// chat may be shown by now); without, the one shown now. Rust is told
+    /// it with every action and decides which it binds: what goes into
+    /// the conversation is not sent into another it opened meanwhile.
     func act(_ type: String, _ fields: [String: Any] = [:], in place: Conversation? = nil) {
         var action = fields
         action["type"] = type
         let place = place ?? conversation
-        if Self.intoTheOpenRoom.contains(type), let room = place.room {
+        if let room = place.room {
             action["in_room"] = room
             // Left out: the room itself, no thread of it.
             if let thread = place.thread { action["in_thread"] = thread }

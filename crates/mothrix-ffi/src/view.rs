@@ -37,6 +37,19 @@ use crate::rich;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    /// Everything there is to show: at the start, and when the app asks
+    /// again (`Mothrix::refresh`).
+    Snapshot {
+        snapshot: Box<Snapshot>,
+    },
+    /// A room has something new that the user should hear of (the app
+    /// decides how: in the foreground the room list shows it, in the
+    /// background the push does). It leaves as an [`Effect`], in its
+    /// order.
+    Notify {
+        room: String,
+        title: String,
+    },
     Accounts {
         accounts: Vec<Account>,
     },
@@ -150,13 +163,6 @@ pub struct Problem {
     pub text: String,
 }
 
-/// What the app is told when a room has something new (it decides: in
-/// the foreground the room list shows it, in the background the push
-/// does). Not an [`Event`]: it leaves as an [`Effect`], in its order.
-pub fn notify_event(room: &str, title: &str) -> serde_json::Value {
-    serde_json::json!({ "type": "notify", "room": room, "title": title })
-}
-
 /// A conversation item as the app gets it: with its text's Markdown
 /// parsed.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -216,7 +222,7 @@ pub struct SignIn {
 }
 
 /// Everything the app needs when it (re)loads.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
     pub accounts: Vec<Account>,
     pub rooms: Vec<RoomEntry>,
@@ -505,6 +511,88 @@ pub enum Action {
     Theme {
         name: String,
     },
+}
+
+/// The conversation the app showed when an action was begun: every
+/// action carries it (`in_room`, and `in_thread` inside a thread), and
+/// [`Action::writes_into_conversation`] says which it binds. A poll sheet, a
+/// file picker or a recording takes its time, and Rust may have opened
+/// another conversation meanwhile (a notification tapped).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Place {
+    #[serde(rename = "in_room")]
+    pub room: Option<String>,
+    #[serde(rename = "in_thread")]
+    pub thread: Option<String>,
+}
+
+impl Action {
+    /// Whether it goes into the conversation shown, and so only where
+    /// the app showed that one too ([`View::act_in`]). Every action says.
+    pub fn writes_into_conversation(&self) -> bool {
+        match self {
+            Self::Send { .. }
+            | Self::Reply { .. }
+            | Self::SendVoice { .. }
+            | Self::Upload { .. }
+            | Self::UploadPath { .. }
+            | Self::CreatePoll { .. }
+            | Self::PreviewLink { .. } => true,
+            Self::Open { .. }
+            | Self::AcceptInvitation { .. }
+            | Self::Edit { .. }
+            | Self::Delete { .. }
+            | Self::React { .. }
+            | Self::Vote { .. }
+            | Self::EndPoll { .. }
+            | Self::TogglePin { .. }
+            | Self::OpenThread { .. }
+            | Self::OpenPinned { .. }
+            | Self::CloseThread { .. }
+            | Self::Close { .. }
+            | Self::LoadOlder { .. }
+            | Self::OpenMedia { .. }
+            | Self::Forward { .. }
+            | Self::Typing { .. }
+            | Self::Fold { .. }
+            | Self::UnreadOnly { .. }
+            | Self::ShowAccount { .. }
+            | Self::Favourite { .. }
+            | Self::LowPriority { .. }
+            | Self::Notify { .. }
+            | Self::MoveToSection { .. }
+            | Self::RenameSection { .. }
+            | Self::RemoveSection { .. }
+            | Self::MoveSection { .. }
+            | Self::Leave { .. }
+            | Self::MarkRead { .. }
+            | Self::RoomDetails { .. }
+            | Self::Invite { .. }
+            | Self::Kick { .. }
+            | Self::RenameRoom { .. }
+            | Self::SetTopic { .. }
+            | Self::SetAvatar { .. }
+            | Self::StartDm { .. }
+            | Self::CreateRoom { .. }
+            | Self::Join { .. }
+            | Self::VerifyDevice { .. }
+            | Self::VerifyUser { .. }
+            | Self::VerifyAnswer { .. }
+            | Self::VerifyClose { .. }
+            | Self::Recover { .. }
+            | Self::Backup { .. }
+            | Self::SignIn { .. }
+            | Self::RegisterPush { .. }
+            | Self::SignOut { .. }
+            | Self::RemoveAccount { .. }
+            | Self::Prefs { .. }
+            | Self::Search { .. }
+            | Self::ShowHit { .. }
+            | Self::Reveal { .. }
+            | Self::UsedEmoji { .. }
+            | Self::Theme { .. } => false,
+        }
+    }
 }
 
 /// The buttons of the verification dialog.
@@ -820,31 +908,35 @@ impl View {
         }
     }
 
-    /// Do what the app asked for the conversation it showed then (`room`,
-    /// and the `thread` in it), if that is still the one shown here: a
-    /// poll sheet, a file picker or a recording begun in one chat does
-    /// not send into another opened meanwhile (a notification tapped),
-    /// nor a message of the room into a thread of it.
-    pub fn act_in(&mut self, action: Action, room: &str, thread: Option<&str>) -> Vec<Command> {
+    /// Do what the app asked, begun at `place`: what goes into the
+    /// conversation ([`Action::writes_into_conversation`]) only if that is still
+    /// the one shown here, so that nothing begun in one chat is sent into
+    /// another opened meanwhile, nor a message of the room into a thread
+    /// of it.
+    pub fn act_in(&mut self, action: Action, place: &Place) -> Vec<Command> {
+        if !action.writes_into_conversation() {
+            return self.act(action);
+        }
+        let same = self.state.open_room == place.room && self.state.open_thread == place.thread;
         // A link is looked up for the room its message was seen in (the
         // thread makes no difference to whom is asked), or not at all,
         // and without a word: nobody sent anything.
         if matches!(action, Action::PreviewLink { .. }) {
-            return match self.state.open_room.as_deref() == Some(room) {
+            return match self.state.open_room.is_some() && self.state.open_room == place.room {
                 true => self.act(action),
                 false => Vec::new(),
             };
         }
-        if self.state.open_room.as_deref() != Some(room)
-            || self.state.open_thread.as_deref() != thread
-        {
+        if !same {
             self.notice("Not sent: another chat was opened meanwhile.");
             // The app emptied its message box when it sent this: the
             // text goes back to it (an answer's too, as a message).
-            if let Action::Send { text, .. } | Action::Reply { text, .. } = action {
+            if let (Action::Send { text, .. } | Action::Reply { text, .. }, Some(room)) =
+                (action, place.room.clone())
+            {
                 self.events.push(Event::NotSent {
-                    room: room.to_owned(),
-                    thread: thread.map(str::to_owned),
+                    room,
+                    thread: place.thread.clone(),
                     text,
                 });
             }
@@ -1731,6 +1823,14 @@ mod tests {
         }
     }
 
+    /// Where the app was when an action was begun.
+    fn place(room: &str, thread: Option<&str>) -> Place {
+        Place {
+            room: Some(room.into()),
+            thread: thread.map(str::to_owned),
+        }
+    }
+
     fn act(view: &mut View, json: serde_json::Value) -> Vec<Command> {
         view.act(serde_json::from_value(json).expect("an action the app can send"))
     }
@@ -2213,6 +2313,13 @@ mod tests {
         // What came of the above (the rooms, the conversation, what is
         // open), and one of every other kind.
         let mut events = view.take_events();
+        events.push(Event::Snapshot {
+            snapshot: Box::new(view.snapshot()),
+        });
+        events.push(Event::Notify {
+            room: "work/!b".into(),
+            title: "Standup".into(),
+        });
         let mut failing = account("school");
         failing.sync = SyncStatus::Error("no answer".into());
         let verify = |state| Event::Verify { state };
@@ -2332,7 +2439,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its decoding in
         // `ios/App/Models.swift`).
-        const KINDS: usize = 23;
+        const KINDS: usize = 25;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -2357,6 +2464,8 @@ mod tests {
             Event::MediaKept { .. } => 20,
             Event::NotSent { .. } => 21,
             Event::Avatar { .. } => 22,
+            Event::Snapshot { .. } => 23,
+            Event::Notify { .. } => 24,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -2364,13 +2473,17 @@ mod tests {
             (0..KINDS).collect(),
             "a sample of every kind of event"
         );
-        let mut events: Vec<serde_json::Value> = events
+        let snapshot = events
             .iter()
+            .find(|event| matches!(event, Event::Snapshot { .. }))
+            .map(|event| serde_json::to_value(event).unwrap())
+            .unwrap();
+        // The snapshot is a file of its own (`snapshot.json`).
+        let events: Vec<serde_json::Value> = events
+            .iter()
+            .filter(|event| !matches!(event, Event::Snapshot { .. }))
             .map(|event| serde_json::to_value(event).unwrap())
             .collect();
-        // What leaves as an effect.
-        events.push(notify_event("work/!b", "Standup"));
-        let snapshot = serde_json::json!({ "type": "snapshot", "snapshot": view.snapshot() });
         for event in &events {
             assert!(event["type"].is_string(), "{event}");
         }
@@ -2937,12 +3050,12 @@ mod tests {
             room: "work/!b".into(),
         });
         view.take_events();
-        assert!(view.act_in(url(), "!a", None).is_empty());
+        assert!(view.act_in(url(), &place("!a", None)).is_empty());
         assert!(view.take_events().is_empty());
         // In the room shown it is asked anew (also from a thread of it):
         // what was asked about is each room's own.
         assert!(matches!(
-            &view.act_in(url(), "work/!b", Some("$root"))[..],
+            &view.act_in(url(), &place("work/!b", Some("$root")))[..],
             [Command::PreviewLink { room_id, .. }] if room_id == "work/!b"
         ));
     }
@@ -3161,6 +3274,30 @@ mod tests {
     }
 
     #[test]
+    fn only_what_goes_into_the_conversation_is_bound_to_it() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        // Shown nowhere (the app had no chat open then): not into this one.
+        assert!(view.act_in(send("hi"), &Place::default()).is_empty());
+        // What does not write into the conversation goes, wherever begun.
+        assert!(matches!(
+            &view.act_in(
+                Action::Delete {
+                    event_id: "$x".into()
+                },
+                &place("work/!b", None)
+            )[..],
+            [Command::Delete { .. }]
+        ));
+        // The app sends where it is with every action.
+        let action = r#"{"type": "send", "text": "hi", "mentions": [], "in_room": "!a"}"#;
+        assert_eq!(
+            serde_json::from_str::<Place>(action).unwrap(),
+            place("!a", None)
+        );
+    }
+
+    #[test]
     fn what_was_begun_in_one_conversation_is_not_sent_into_another() {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
@@ -3171,22 +3308,22 @@ mod tests {
             multiple: false,
             hidden: false,
         };
-        assert_eq!(view.act_in(poll(), "!a", None).len(), 1);
+        assert_eq!(view.act_in(poll(), &place("!a", None)).len(), 1);
         // A thread of the room was entered meanwhile.
         view.act(Action::OpenThread {
             event_id: "$root".into(),
         });
-        assert!(view.act_in(poll(), "!a", None).is_empty());
-        assert!(view.act_in(send("hi"), "!a", None).is_empty());
+        assert!(view.act_in(poll(), &place("!a", None)).is_empty());
+        assert!(view.act_in(send("hi"), &place("!a", None)).is_empty());
         assert!(matches!(
-            &view.act_in(send("hi"), "!a", Some("$root"))[..],
+            &view.act_in(send("hi"), &place("!a", Some("$root")))[..],
             [Command::Send { thread: Some(thread), .. }, ..] if thread == "$root"
         ));
         // Another room was opened meanwhile (a notification tapped).
         view.take_events();
         view.notification_clicked("work/!b".into());
-        assert!(view.act_in(poll(), "!a", Some("$root")).is_empty());
-        assert!(view.act_in(send("hi"), "!a", None).is_empty());
+        assert!(view.act_in(poll(), &place("!a", Some("$root"))).is_empty());
+        assert!(view.act_in(send("hi"), &place("!a", None)).is_empty());
         let events = view.take_events();
         assert!(events.iter().any(|event| matches!(
             event, Event::Notice { text } if text.starts_with("Not sent")
@@ -3226,7 +3363,7 @@ mod tests {
             waveform: Vec::new(),
         };
         assert!(matches!(
-            &view.act_in(voice, "work/!b", None)[..],
+            &view.act_in(voice, &place("work/!b", None))[..],
             [Command::SendVoice { room_id, thread: None, .. }] if room_id == "work/!b"
         ));
         let file = Action::Upload {
@@ -3234,7 +3371,7 @@ mod tests {
             data: String::new(),
             caption: None,
         };
-        view.act_in(file, "work/!b", None);
+        view.act_in(file, &place("work/!b", None));
         assert!(matches!(
             &view.take_effects()[..],
             [Effect::Upload { room_id, thread: None, .. }] if room_id == "work/!b"

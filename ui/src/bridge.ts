@@ -446,14 +446,13 @@ export function pickAvatar(target: { room: string } | { account: number }) {
 
 // -- What the user does -----------------------------------------------------
 
-/** What goes into "the open room": Rust is told which room and thread
- * that was here, and does not send into another it opened meanwhile. */
-const intoTheOpenRoom = new Set(["send", "reply", "upload", "send_voice", "create_poll", "preview_link", "pick"]);
-
+/** Something the user did. Rust is told which room and thread were shown
+ * with every action, and decides which of them it binds: what goes into
+ * the conversation is not sent into another it opened meanwhile. */
 export function act(type: string, fields: Record<string, unknown> = {}) {
   const action: Record<string, unknown> = { ...fields, type };
   const room = openRoom();
-  if (intoTheOpenRoom.has(type) && room) {
+  if (room) {
     action.in_room = room;
     const thread = openThread();
     if (thread) action.in_thread = thread;

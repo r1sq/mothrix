@@ -3,7 +3,7 @@
 //! mothrix-core for the iOS app, through UniFFI. The interface is small on
 //! purpose: the app starts a [`Mothrix`] on its folder, sends what the user
 //! does as JSON actions ([`view::Action`]) and gets what changed as JSON
-//! events ([`view::Event`], plus `snapshot` and `notify`) through its
+//! events ([`view::Event`]) through its
 //! [`Listener`]. All state is kept here, in [`view::View`], and tested
 //! on plain data; the Swift side draws and asks.
 //!
@@ -219,18 +219,10 @@ impl Mothrix {
                 .unwrap_or_default();
             tracing::warn!("action {kind}");
         }
-        // The room (and the thread in it) the app showed when this was
-        // begun, for what is sent into "the open room": Rust may have
-        // opened another meanwhile.
-        let meant_for = serde_json::from_str::<serde_json::Value>(&json)
-            .ok()
-            .and_then(|value| {
-                Some(Conversation {
-                    room: value["in_room"].as_str()?.to_owned(),
-                    thread: value["in_thread"].as_str().map(str::to_owned),
-                })
-            });
-        self.requests.ask(Request::Act(action, meant_for));
+        // Where the app was when this was begun, for what goes into the
+        // conversation: Rust may have opened another meanwhile.
+        let place: view::Place = serde_json::from_str(&json).unwrap_or_default();
+        self.requests.ask(Request::Act(action, place));
         Ok(())
     }
 
@@ -517,18 +509,11 @@ fn init_logging(folder: &Path, holder: &str) {
     });
 }
 
-/// A room (its key) and the thread shown in it, if one is.
-struct Conversation {
-    room: String,
-    thread: Option<String>,
-}
-
 /// What reaches the accounts' task.
 enum Request {
     Snapshot,
-    /// An action, and the conversation it was meant for if it goes into
-    /// "the open room".
-    Act(Action, Option<Conversation>),
+    /// An action, and the conversation shown when it was begun.
+    Act(Action, view::Place),
     /// The app came to the front or went to the background.
     Focus(bool),
     /// The app goes to the background: the accounts stop syncing, and
@@ -658,19 +643,12 @@ async fn run(
                 let Some(request) = request else { break };
                 let commands = match request {
                     Request::Snapshot => {
-                        emit(&*listener, &serde_json::json!({
-                            "type": "snapshot",
-                            "snapshot": view.snapshot(),
-                        }));
+                        emit(&*listener, &view::Event::Snapshot {
+                            snapshot: Box::new(view.snapshot()),
+                        });
                         Vec::new()
                     }
-                    Request::Act(action, meant_for) => match meant_for {
-                        // Not into a chat the user did not see it go to.
-                        Some(Conversation { room, thread }) => {
-                            view.act_in(action, &room, thread.as_deref())
-                        }
-                        None => view.act(action),
-                    },
+                    Request::Act(action, place) => view.act_in(action, &place),
                     Request::Focus(focused) => {
                         tracing::info!(focused, "the app is in the front, or not");
                         if focused {
@@ -746,7 +724,7 @@ fn carry_out(
         }
         // The app decides: in the foreground a banner, in the background
         // the push does it.
-        Effect::Notify { room, title } => emit(listener, &view::notify_event(&room, &title)),
+        Effect::Notify { room, title } => emit(listener, &view::Event::Notify { room, title }),
         Effect::SignIn(request) => {
             let requests = requests.clone();
             // Browser sign-in (SSO) is not there yet in the app: always

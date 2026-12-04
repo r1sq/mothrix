@@ -257,7 +257,11 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   settings) comes first, then the rest. When another conversation is
   shown, `opened` comes first and its whole timeline right after it
   (empty until the account sends one); a screen switches rooms only on
-  `opened` and drops a timeline of another conversation.
+  `opened` and drops a timeline of another conversation. Every action
+  the screens send carries the conversation they showed (`in_room`,
+  `in_thread`: `view::Place`); `Action::writes_into_conversation` (it
+  lists every action) says which are refused where that is no longer the
+  one open, so a new action has to say.
 - **Two sync loops.** The SDK's `SyncService` runs the room list and
   encryption on separate connections. Answers the crypto layer queues
   after a message that arrived in a room (verification with another
