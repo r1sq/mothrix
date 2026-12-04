@@ -7,8 +7,9 @@
 // the accounts for the GUI, and talks to the screens in lines: each line
 // on stdin is an action (`{"type": "send", …}`, as the iPhone app sends
 // them), `refresh` (everything again, as a snapshot), `focus true|false`
-// (the window's), `clicked <room>` (its notification was), or a `pick`
-// (see `pick`); each event goes out on stdout (see `frame`). When stdin ends (the GUI closed), so does
+// (the window's), `clicked <room>` (its notification was), `notify
+// {"room", "title", "body"}` (Linux: see `notify`), or a `pick` (see
+// `pick`); each event goes out on stdout (see `frame`). When stdin ends (the GUI closed), so does
 // it. Nothing else may write to stdout: logs go to mothrix-gui.log.
 
 use std::io::{BufRead, Write};
@@ -192,6 +193,50 @@ fn unpack(dir: &Path) -> std::io::Result<()> {
     }
 }
 
+/// A notification about a room, through the desktop's notification
+/// service; a click opens the room and asks the screens to bring the
+/// window forward (`{"type": "raise"}`). A room's next one replaces it.
+#[cfg(target_os = "linux")]
+fn notify(mothrix: Arc<Mothrix>, listener: Arc<Stdout>, asked: serde_json::Value) {
+    use std::collections::HashMap;
+    static SHOWN: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+    let room = asked["room"].as_str().unwrap_or_default().to_owned();
+    let mut notification = notify_rust::Notification::new();
+    notification
+        .appname("mothrix")
+        .summary(asked["title"].as_str().unwrap_or("mothrix"))
+        .body(asked["body"].as_str().unwrap_or_default())
+        .action("default", "Open");
+    if let Some(id) = SHOWN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get_or_insert_default()
+        .get(&room)
+    {
+        notification.id(*id);
+    }
+    std::thread::spawn(move || {
+        let Ok(handle) = notification.show() else {
+            return;
+        };
+        SHOWN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert_default()
+            .insert(room.clone(), handle.id());
+        handle.wait_for_action(|action| {
+            if action == "default" {
+                mothrix.open_from_notification(room.clone());
+                listener.on_event(r#"{"type":"raise"}"#.to_owned());
+            }
+        });
+    });
+}
+
+/// Elsewhere the screens show notifications themselves.
+#[cfg(not(target_os = "linux"))]
+fn notify(_: Arc<Mothrix>, _: Arc<Stdout>, _: serde_json::Value) {}
+
 #[cfg(unix)]
 fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
@@ -225,6 +270,10 @@ fn engine() {
             mothrix.focus(focused == "true");
         } else if let Some(room) = line.strip_prefix("clicked ") {
             mothrix.open_from_notification(room.to_owned());
+        } else if let Some(asked) = line.strip_prefix("notify ") {
+            if let Ok(asked) = serde_json::from_str(asked) {
+                notify(mothrix.clone(), listener.clone(), asked);
+            }
         } else if line.contains(r#""pick""#)
             && let Ok(asked) = serde_json::from_str::<serde_json::Value>(line)
             && asked["type"] == "pick"

@@ -377,6 +377,9 @@ function handle(event: Event) {
     case "notify":
       transport.notify?.(event.room, event.title);
       break;
+    case "raise":
+      transport.raise?.();
+      break;
     case "media_kept":
       // Saved, not opened (a kind iOS does not show): the share sheet; on
       // the desktop, where it is.
@@ -402,6 +405,8 @@ export interface Transport {
   /** A room has news to notify (Rust decided: not the one being read).
    * The iPhone's push does it there. */
   notify?(room: string, title: string): void;
+  /** Bring the window to the front (a notification of the engine's was clicked). */
+  raise?(): void;
 }
 
 /** The iPhone's: the Swift host (ios/App/NshHost.swift). */

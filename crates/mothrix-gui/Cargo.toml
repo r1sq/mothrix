@@ -25,3 +25,9 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # Unpacking the runner and the screens.
 flate2 = "1"
 tar = "0.4"
+
+# Notifications on Linux, shown by the engine through the desktop's
+# notification service: a click comes back here, without activating the
+# GUI's GTK app (nsh's host opened an empty window then).
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4"

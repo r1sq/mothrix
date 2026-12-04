@@ -10,7 +10,8 @@
 #   dev/gui-shot.sh wait:20 shot:list click:200,300 wait:3 shot:room
 #
 # Steps: wait:<seconds>, shot:<name>, click:<x>,<y>, rclick:<x>,<y> (the
-# right button), key:<xdotool key>, type:<text>.
+# right button), key:<xdotool key>, type:<text>, windows:<label> (the
+# visible windows' names into target/dev/gui-windows.log).
 # MOTHRIX_GUI=target/release/mothrix-gui: that one program (dev/gui-build.sh)
 # instead of nsh's development host.
 set -eu
@@ -39,7 +40,9 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
 fi
 Xvfb :8 -screen 0 1400x900x24 >/dev/null 2>&1 &
 sleep 1
-DISPLAY=:8 dunst >/dev/null 2>&1 &
+# A left click on a notification invokes it (as a desktop's does).
+mkdir -p /tmp/dunst && printf '[global]\nmouse_left_click = do_action, close_current\n[urgency_normal]\ntimeout = 0\n' > /tmp/dunst/dunstrc
+DISPLAY=:8 dunst -config /tmp/dunst/dunstrc >/dev/null 2>&1 &
 # What runs as root here goes back to its owner.
 trap 'chown -R "$OWNER" /mothrix/target/dev /home/me/.nsh 2>/dev/null' EXIT
 export DISPLAY=:8 LANG=C.UTF-8 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
@@ -57,6 +60,11 @@ for step in "$@"; do
     wait:*) sleep "${step#wait:}" ;;
     click:*) xy=${step#click:}; xdotool mousemove "${xy%,*}" "${xy#*,}" click 1 ;;
     rclick:*) xy=${step#rclick:}; xdotool mousemove "${xy%,*}" "${xy#*,}" click 3 ;;
+    windows:*) { echo "== ${step#windows:}"
+        for w in $(xdotool search --onlyvisible --name '' 2>/dev/null); do
+          echo "$(xdotool getwindowname "$w") pid=$(xdotool getwindowpid "$w" 2>/dev/null)"
+        done
+        ps -eo pid,ppid,args | grep -v "grep\|ps -eo" | grep -i "mothrix" | cut -c1-150; } >> /mothrix/target/dev/gui-windows.log ;;
     key:*) xdotool key --clearmodifiers "${step#key:}" ;;
     type:*) xdotool type --delay 40 "${step#type:}" ;;
   esac

@@ -9,8 +9,8 @@
 
 import { effect, mount, Notifications, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
-import { currentWindow } from "nsh/desktop";
-import { spawn } from "process";
+import { Application, currentWindow } from "nsh/desktop";
+import { platform, spawn } from "process";
 import { act, accounts, notice, openRoom, openThread, room as roomOf, start, started, useTransport } from "../ui/src/bridge";
 import { plain } from "../ui/src/format";
 import { Conversation, type Subpage } from "../ui/src/Conversation";
@@ -48,8 +48,10 @@ useTransport({
     // The first snapshot comes by itself; this one is for a reload.
     engine.write("refresh\n");
     // A notification pressed opens its room (the window comes to the front).
-    Notifications.on("press", ({ id }) => engine?.write(`clicked ${id}\n`));
-    void Notifications.requestPermission().catch(() => {});
+    if (platform !== "linux") {
+      Notifications.on("press", ({ id }) => engine?.write(`clicked ${id}\n`));
+      void Notifications.requestPermission().catch(() => {});
+    }
   },
   // The room's name, and its newest message as the text: read a moment
   // later, as the room list with it comes just after the news.
@@ -60,15 +62,18 @@ useTransport({
       // A sender not known by name yet: the name part of the id.
       const name = latest?.sender.startsWith("@") ? latest.sender.slice(1).split(":")[0] : latest?.sender;
       const sender = latest && !entry?.is_dm ? `${name}: ` : "";
-      void Notifications.show({
-        id: room,
-        title,
-        body: latest ? `${sender}${plain(latest.text)}` : "New messages",
-      }).catch(() => {});
+      const body = latest ? `${sender}${plain(latest.text)}` : "New messages";
+      // On Linux the engine shows it (a click there does not activate
+      // the GTK app, whose host opened an empty window for that).
+      if (platform === "linux") engine?.write(`notify ${JSON.stringify({ room, title, body })}\n`);
+      else void Notifications.show({ id: room, title, body }).catch(() => {});
     }, 300);
   },
+  raise: () => raise?.(),
 });
 let engine: ReturnType<typeof spawn> | null = null;
+/** Brings the main window forward (set once it is there). */
+let raise: (() => void) | null = null;
 
 type Detail =
   | { name: "none" }
@@ -85,6 +90,14 @@ function Desktop() {
   // brought the app to the front.
   const window = currentWindow();
   window.setBounds({ size: { width: 1180, height: 780 } });
+  // The system asks the app to show itself (a notification pressed): this
+  // window comes to the front. Without a listener nsh's host opened an
+  // empty window of its own for it.
+  raise = () => {
+    window.show();
+    window.focus();
+  };
+  Application.on("reopen", raise);
   // Whether the room shown is being read: news of it is not notified then.
   window.on("focusChange", ({ focused }) => engine?.write(`focus ${focused}\n`));
   const detail = createNavStack<Detail>([{ name: "none" }]);

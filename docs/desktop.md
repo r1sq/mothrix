@@ -30,8 +30,14 @@ client stays as it is; this is a second way to use the same accounts.
   (`upload_path`, `set_avatar` with `path`).
 - Notifications: the View decides as everywhere (a room with news that
   is not the one being read; `focus true|false` from the window), the
-  screens show them with nsh's `Notifications` (the room's name, its
-  newest message), and a press opens the room (`clicked <room>`).
+  screens compose them (the room's name, its newest message). On Linux
+  the engine shows them through the desktop's notification service
+  (`notify-rust`, `notify {…}` lines) and hears the click itself: it opens
+  the room and asks the screens to bring the window forward (`raise`).
+  With nsh's own notifications a click activated the GTK app, and nsh's
+  host then opened an empty window of its own (one the app cannot see or
+  close). Elsewhere nsh's `Notifications`, a press reported as `clicked
+  <room>`.
 - Not on the desktop (yet): the camera, voice messages, the classic
   screens.
 
