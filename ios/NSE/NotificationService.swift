@@ -3,7 +3,8 @@
 // The notification extension: iOS starts it for every push (they carry
 // `mutable-content`). Pushes hold only ids (`event_id_only`); this fetches
 // the message, decrypts it in the app's shared store, and shows who wrote
-// what. If that fails or takes too long, it says "New message" and no more.
+// what. If that fails or takes too long, it says "New message" and no more;
+// a message the account's push rules do not announce is not announced.
 
 import Foundation
 import UserNotifications
@@ -53,6 +54,7 @@ final class NotificationService: UNNotificationServiceExtension {
         content.threadIdentifier = ""
         content.userInfo.removeValue(forKey: "mothrix_room")
         content.userInfo.removeValue(forKey: "mothrix_thread")
+        content.userInfo.removeValue(forKey: NotificationMark.field)
         begin(handler, content)
         guard Badge.isProfile(profile) else { return finish() }
         let folder = FileManager.default
@@ -60,11 +62,25 @@ final class NotificationService: UNNotificationServiceExtension {
         // `notification` blocks while it fetches and decrypts.
         DispatchQueue.global(qos: .userInitiated).async {
             StoreKey.handOver()
-            // Failed or nothing found: "New message" stays.
-            let found = try? notification(
-                folder: folder, profile: profile, roomId: roomId, eventId: eventId)
+            let found: NotificationContent?
+            do {
+                found = try notification(
+                    folder: folder, profile: profile, roomId: roomId, eventId: eventId)
+            } catch {
+                // It could not be fetched or read: "New message" stays,
+                // since there is one.
+                return self.finish()
+            }
             self.finish { content in
-                guard let found else { return }
+                guard let found else {
+                    // Nothing to show: the account's rules do not announce
+                    // this message (a muted room, say), or it is gone.
+                    // Without words and sound iOS shows nothing; the
+                    // icon's number is still told.
+                    content.body = ""
+                    content.sound = nil
+                    return
+                }
                 content.title = found.title
                 content.subtitle = found.subtitle
                 if !found.body.isEmpty { content.body = found.body }
@@ -73,10 +89,17 @@ final class NotificationService: UNNotificationServiceExtension {
                 if let thread = found.threadRoot {
                     content.userInfo["mothrix_thread"] = thread
                 }
+                // That this notification is the extension's own, about
+                // this room: the app acts on Reply and Mark as read only
+                // with it.
+                let mark = NotificationMark.make(
+                    room: found.room, thread: found.threadRoot, request: request.identifier)
+                if let mark { content.userInfo[NotificationMark.field] = mark }
                 // Reply and Mark as read (the app registers them). Not
                 // on an invitation: there is no message to answer, and
-                // nothing to read in a room not joined.
-                content.categoryIdentifier = found.invitation ? "" : "message"
+                // nothing to read in a room not joined. Not without the
+                // mark either: the app would refuse them.
+                content.categoryIdentifier = (found.invitation || mark == nil) ? "" : "message"
                 content.sound = found.noisy ? .default : nil
             }
         }

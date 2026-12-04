@@ -48,6 +48,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertTrue(events.contains { if case .verify(.some(.emojis(let pairs))) = $0 { return pairs.count == 2 }; return false })
         // Written in a room's own conversation: no thread.
         XCTAssertTrue(events.contains { if case .notSent(_, let thread, _) = $0 { return thread == nil }; return false })
+        XCTAssertTrue(events.contains { if case .avatar(let room, let url) = $0 { return room == "!a" && url.hasPrefix("data:") }; return false })
         XCTAssertTrue(events.contains { if case .mediaKept(_, _, let name) = $0 { return name == "invoice.html" }; return false })
     }
 

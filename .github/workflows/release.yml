@@ -6,8 +6,9 @@
 # (crates/mothrix-core/src/update.rs) and published. Every installed copy
 # will offer it, so signing runs in the "release" environment: add required
 # reviewers there (Settings > Environments) to make publishing take an
-# approval. The iPhone app goes to TestFlight from the Mac
-# (.forgejo/workflows/ios.yml).
+# approval. Nothing is built in the job that signs: the files and the
+# signing tool come to it finished, from jobs without secrets. The iPhone
+# app goes to TestFlight from the Mac (.forgejo/workflows/ios.yml).
 name: release
 
 on:
@@ -69,33 +70,55 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # The signing tool (dev/release), in a job of its own with no secrets
+  # and no environment: the build scripts and macros of its dependencies
+  # run where there is no key, and not on the machine that will hold it
+  # (a build there could leave something behind for the signing step).
+  # It carries the public key of this tag's tree, and refuses a signing
+  # key that is not that one's. On the system the signing job runs on.
+  signer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Build the signing tool
+        run: cargo build --release --locked -p mothrix-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signer
+          path: target/release/mothrix-release
+          if-no-files-found: error
+
+  # Holds the key, and runs only what the two jobs before it made: no
+  # checkout, no compiler.
   release:
-    needs: build
+    needs: [build, signer]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
     permissions:
       contents: write # to create the release, and nothing else
     steps:
-      # For dev/release, which checks the signature against the public key
-      # of this tag's tree.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Rust (rust-toolchain.toml)
-        run: rustup toolchain install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
-      # Built before the key is in the environment: the build scripts and
-      # macros of the signing tool's dependencies never see it.
-      - name: Build the signing tool
-        run: cargo build --release --locked -p mothrix-release
+      # Beside dist, not in it: all of dist is signed and published.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signer
+          path: signer
       - name: Sign
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: target/release/mothrix-release sign "${GITHUB_REF_NAME#v}" dist
+        # (An artifact's files come back without their executable bit.)
+        run: |
+          chmod +x signer/mothrix-release
+          signer/mothrix-release sign "${GITHUB_REF_NAME#v}" dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

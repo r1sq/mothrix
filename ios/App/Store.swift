@@ -31,7 +31,8 @@ func sharedFolder() -> URL {
 /// while the phone is locked, so not "only while unlocked"): new files
 /// take this from their folder. What holds the accounts, their keys and
 /// fetched attachments stays out of backups: restored onto another phone
-/// it would be this device a second time.
+/// it would be this device a second time. So do the logs (they name
+/// rooms and people), and what the app keeps of its own (`OnThisPhone`).
 func protectSharedFolder() {
     let files = FileManager.default
     let root = sharedFolder()
@@ -48,6 +49,47 @@ func protectSharedFolder() {
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
     }
+    _ = OnThisPhone.folder()
+    // Rust writes its logs into the shared folder itself and only ever
+    // appends to them, so a mark on the file stays. They are made here
+    // where they are not there yet: one that an extension makes later
+    // would go unmarked until the next start.
+    for part in logParts {
+        var log = root.appendingPathComponent("mothrix-\(part).log")
+        if !files.fileExists(atPath: log.path) {
+            files.createFile(atPath: log.path, contents: nil, attributes: afterFirstUnlock)
+        }
+        OnThisPhone.leaveOutOfBackups(&log)
+    }
+}
+
+/// Who writes a log into the shared folder (`mothrix-<part>.log`): the
+/// app, the notification extension, a notification's action, the share
+/// extension.
+private let logParts = ["app", "nse", "action", "share"]
+
+/// The drafts as kept on this phone: unsent text by room (and thread).
+/// They were in the app group's settings once, which go into backups:
+/// from there they move into the file, and the settings forget them.
+private func keptDrafts() -> [String: String] {
+    let file = OnThisPhone.file("drafts.json")
+    if let data = try? Data(contentsOf: file),
+       let drafts = try? JSONDecoder().decode([String: String].self, from: data)
+    {
+        return drafts
+    }
+    let settings = UserDefaults(suiteName: appGroup)
+    guard let before = settings?.dictionary(forKey: "drafts") as? [String: String] else { return [:] }
+    // Forgotten there only once they are kept here.
+    if keep(drafts: before) { settings?.removeObject(forKey: "drafts") }
+    return before
+}
+
+/// Write the drafts; whether that worked.
+@discardableResult
+private func keep(drafts: [String: String]) -> Bool {
+    guard let data = try? JSONEncoder().encode(drafts) else { return false }
+    return (try? data.write(to: OnThisPhone.file("drafts.json"), options: .atomic)) != nil
 }
 
 /// Hands Rust's events to the store. Decoding (JSON, pictures) happens
@@ -127,8 +169,7 @@ final class Store: ObservableObject {
     @Published var previews: [String: (title: String, description: String)] = [:]
     private var askedPreviews = Set<String>()
     /// Unsent text per room (and thread), kept over restarts.
-    private var drafts: [String: String] =
-        (UserDefaults(suiteName: appGroup)?.dictionary(forKey: "drafts") as? [String: String]) ?? [:]
+    private var drafts: [String: String] = keptDrafts()
     /// Who is in the open room, for @-mentions.
     @Published var members: [Member] = []
     @Published var signIn = SignInState()
@@ -181,10 +222,23 @@ final class Store: ObservableObject {
         self.thread = thread
     }
 
+    /// Something the app itself has to say (Rust's notices come as its
+    /// events). The nsh screens show notices themselves and cover the
+    /// app's own line for them, so while they are up they are handed
+    /// this one as Rust would have sent it.
+    func tell(_ text: String) {
+        notice = text
+        guard nshShown,
+              let data = try? JSONSerialization.data(withJSONObject: ["type": "notice", "text": text]),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        NshBridge.shared.forward(json)
+    }
+
     func couldNotRead(_ error: Error) {
         print("mothrix: an event could not be read: \(error)")
         #if DEBUG
-        notice = "event not understood: \(error)"
+        tell("event not understood: \(error)")
         #endif
     }
 
@@ -194,7 +248,7 @@ final class Store: ObservableObject {
         guard count > 0 else { return }
         print("mothrix: \(count) message(s) could not be read")
         #if DEBUG
-        notice = "\(count) message(s) not understood"
+        tell("\(count) message(s) not understood")
         #endif
     }
 
@@ -238,6 +292,7 @@ final class Store: ObservableObject {
             items = list
             leftOut(dropped)
         case .picture: break  // Decoded by the sink, off the main thread.
+        case .avatar: break  // The nsh screens draw the rooms' pictures; these do not.
         case .typing(let room, let names):
             if room == openRoom { typing = names }
         case .notice(let text): notice = text
@@ -323,7 +378,7 @@ final class Store: ObservableObject {
         do {
             try mothrix?.act(json: json)
         } catch {
-            notice = "\(error)"
+            tell("\(error)")
         }
     }
 
@@ -398,7 +453,7 @@ final class Store: ObservableObject {
     func draft(_ key: String) -> String { drafts[key] ?? "" }
     func keepDraft(_ key: String, _ text: String) {
         if text.isEmpty { drafts.removeValue(forKey: key) } else { drafts[key] = text }
-        UserDefaults(suiteName: appGroup)?.set(drafts, forKey: "drafts")
+        keep(drafts: drafts)
     }
 
     // The room list.
@@ -485,7 +540,7 @@ final class Store: ObservableObject {
         do {
             try mothrix?.act(json: json)
         } catch {
-            notice = "\(error)"
+            tell("\(error)")
         }
     }
 
@@ -574,7 +629,7 @@ final class Store: ObservableObject {
     nonisolated private static func writeLog(head: String) -> URL? {
         let folder = sharedFolder()
         var all = head
-        for part in ["app", "nse", "action", "share"] {
+        for part in logParts {
             guard let tail = lastPart(of: folder.appendingPathComponent("mothrix-\(part).log"), bytes: 400_000)
             else { continue }
             all += "\n===== mothrix-\(part).log =====\n" + String(decoding: tail, as: UTF8.self)
@@ -636,7 +691,9 @@ final class Store: ObservableObject {
     private var shareList = Data()
 
     /// The rooms (and colours) for the share extension, which does not sync
-    /// itself: `share-rooms.json` in the shared folder, when it changed.
+    /// itself: `share-rooms.json` among what stays on this phone
+    /// (`OnThisPhone`), when it changed. It was in the shared folder
+    /// itself once, where backups took it: that one goes.
     private func writeShareList() {
         let list: [String: Any] = [
             // What something can be sent to: no invitations, no spaces.
@@ -652,8 +709,10 @@ final class Store: ObservableObject {
         guard let data = try? JSONSerialization.data(withJSONObject: list, options: [.sortedKeys]),
               data != shareList
         else { return }
+        guard (try? data.write(to: OnThisPhone.file("share-rooms.json"), options: .atomic)) != nil
+        else { return }
         shareList = data
-        try? data.write(to: sharedFolder().appendingPathComponent("share-rooms.json"), options: .atomic)
+        try? FileManager.default.removeItem(at: sharedFolder().appendingPathComponent("share-rooms.json"))
     }
 
     /// Take the notifications of these rooms off the lock screen and out of

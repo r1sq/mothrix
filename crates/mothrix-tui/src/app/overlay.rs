@@ -447,7 +447,8 @@ mod tests {
         )));
         assert!(matches!(
             commands.as_slice(),
-            [Command::ResetIdentity { password }] if password == "hunter2"
+            [Command::To { command, .. }]
+                if matches!(&**command, Command::ResetIdentity { password } if password == "hunter2")
         ));
         assert!(app.composer.is_empty());
     }

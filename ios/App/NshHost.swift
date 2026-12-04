@@ -58,7 +58,7 @@ final class NshBridge {
             self.recorder.start()
             self.whenRecording(tries: 600) { started in
                 if !started, let problem = self.recorder.problem {
-                    store.notice = problem
+                    store.tell(problem)
                     self.recorder.problem = nil
                 }
                 reply.resolve(started)
@@ -117,7 +117,7 @@ final class NshBridge {
 
     private func takePhoto(for store: Store, in place: Conversation) {
         guard CameraPicker.available else {
-            store.notice = "This device has no camera."
+            store.tell("This device has no camera.")
             return
         }
         let picker = UIImagePickerController()
@@ -147,6 +147,7 @@ final class NshBridge {
         let delegate = PickerDelegate { [weak store] data, name in
             store?.sendFile(data, name: name, in: place)
         }
+        delegate.problem = { [weak store] text in store?.tell(text) }
         pickerDelegate = delegate
         picker.delegate = delegate
         present(picker)
@@ -244,9 +245,12 @@ struct NshScreen: UIViewRepresentable {
 }
 
 /// Hands what a picker chose (its bytes and name) to `send`, on the main
-/// thread.
+/// thread. A photo of the library is drawn anew as JPEG first; a film, and
+/// what the file picker chose, goes as the file it is.
 final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
     private let send: @MainActor (Data, String) -> Void
+    /// Told why nothing was sent, where there is something to say.
+    var problem: (@MainActor (String) -> Void)?
     /// Set for a picture taken as an image (an avatar), not as a file.
     private var image: (@MainActor (UIImage) -> Void)?
 
@@ -273,9 +277,22 @@ final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocument
         let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) })
             ?? .image
         provider.loadFileRepresentation(for: type) { url, _, _ in
+            // (The file is gone when this returns: read here.)
             guard let url, let data = try? Data(contentsOf: url) else { return }
-            let name = url.lastPathComponent
-            Task { @MainActor in self.send(data, name) }
+            guard type.conforms(to: .image) else {
+                let name = url.lastPathComponent
+                Task { @MainActor in self.send(data, name) }
+                return
+            }
+            // Drawn anew as JPEG, as the other ways a photo is sent: no
+            // location or other metadata of it goes out, and every client
+            // can show it (not HEIC). One that cannot be drawn is not
+            // sent as it is: the file would carry all of that.
+            guard let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) else {
+                Task { @MainActor in self.problem?("Not sent: the picture could not be read.") }
+                return
+            }
+            Task { @MainActor in self.send(jpeg, "picture.jpg") }
         }
     }
 

@@ -106,8 +106,10 @@ pub fn parse(line: &str) -> Option<Input> {
     if let Some(focused) = line.strip_prefix("focus ") {
         return Some(Input::Focus(focused == "true"));
     }
+    // The room's key as JSON: a server names its rooms, and a line break
+    // in a bare key would be the next line, read as an action.
     if let Some(room) = line.strip_prefix("clicked ") {
-        return Some(Input::Clicked(room.to_owned()));
+        return serde_json::from_str(room).ok().map(Input::Clicked);
     }
     if let Some(asked) = line.strip_prefix("notify ") {
         return serde_json::from_str(asked).ok().map(Input::Notify);
@@ -148,7 +150,7 @@ mod tests {
         assert_eq!(parse("focus true"), Some(Input::Focus(true)));
         assert_eq!(parse("focus false"), Some(Input::Focus(false)));
         assert_eq!(
-            parse("clicked work/!b"),
+            parse(r#"clicked "work/!b""#),
             Some(Input::Clicked("work/!b".into()))
         );
         assert_eq!(

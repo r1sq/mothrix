@@ -49,7 +49,9 @@ useTransport({
     engine.write("refresh\n");
     // A notification pressed opens its room (the window comes to the front).
     if (!engineNotifies) {
-      Notifications.on("press", ({ id }) => engine?.write(`clicked ${id}\n`));
+      // As JSON: a room's key is a server's word, and a line break in it
+      // would start a line of its own.
+      Notifications.on("press", ({ id }) => engine?.write(`clicked ${JSON.stringify(id)}\n`));
       void Notifications.requestPermission().catch(() => {});
     }
   },

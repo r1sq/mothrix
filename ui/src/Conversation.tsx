@@ -39,6 +39,7 @@ import {
   settings,
   typing,
   unsent,
+  type Unsent,
   type Block,
   type Member,
   type Message,
@@ -83,13 +84,14 @@ function react(m: Message, key: string) {
   act("react", { event_id: m.event_id, key });
 }
 
-/** The first link of a message (its runs' links, else an address in the text). */
+/** The first link of a message: only what Rust made a link of (its rules
+ * say which addresses are one). */
 function firstLink(m: Message): string | null {
   for (const block of m.blocks) {
     if (block.type !== "text") continue;
     for (const run of block.runs) if (run.link?.startsWith("http")) return run.link;
   }
-  return m.body.match(/https?:\/\/[^\s<>"]+/)?.[0] ?? null;
+  return null;
 }
 
 /** Links whose preview was asked for (Rust asks the server once too). */
@@ -270,7 +272,7 @@ function Bubble(props: {
     else if (id === "reactions") showReactions(m);
     else if (id === "edit") props.onMode({ edit: m });
     else if (id === "thread") act("open_thread", { event_id: m.event_id });
-    else if (id === "copy") void Clipboard.writeText(m.body);
+    else if (id === "copy") void Clipboard.writeText(m.copy);
     else if (id === "open") act("open_media", { event_id: m.event_id });
     else if (id === "pin") act("toggle_pin", { event_id: m.event_id });
     else if (id === "delete") void confirmDelete(m);
@@ -515,7 +517,14 @@ function mentionQuery(text: string): string | null {
   return match ? match[1] : null;
 }
 
-function Composer(props: { mode: () => Mode; done: () => void; sent: () => void; onPage: (page: Subpage) => void }) {
+function Composer(props: {
+  room: string;
+  thread: string | null;
+  mode: () => Mode;
+  done: () => void;
+  sent: () => void;
+  onPage: (page: Subpage) => void;
+}) {
   // The box keeps its own text (a round trip per key would lose keys);
   // this follows it, and the ref empties or fills it.
   const text = signal("");
@@ -562,13 +571,26 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void;
       act("typing", { active: now });
     }
   };
-  // A message Rust gave back unsent comes back into the box.
+  // A message Rust gave back unsent comes back into the box it was
+  // written in (this room's, this thread's), after what was typed since:
+  // those words are not lost for it. An edit that was refused comes back
+  // the same way, as a text to send.
+  const takeBack = () => {
+    const mine = (back: Unsent) => back.room === props.room && back.thread === props.thread;
+    const all = untracked(unsent);
+    if (!all.some(mine)) return;
+    // The box is not there yet (the page is just being made): a moment later.
+    if (!box) return void setTimeout(takeBack, 100);
+    const typed = untracked(text) + untracked(composing);
+    const texts = all.filter(mine).map((back) => back.text);
+    const end = typed.length;
+    box.setSelection(end, end);
+    box.insertText((typed ? "\n" : "") + texts.join("\n"));
+    unsent.set(all.filter((back) => !mine(back)));
+  };
   effect(() => {
-    const back = unsent();
-    if (back) {
-      replaceText(back.text);
-      unsent.set(null);
-    }
+    unsent();
+    takeBack();
   });
   // Editing starts with the message's words in the box (once, as the
   // mode changes).
@@ -862,6 +884,8 @@ export function Conversation(props: {
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
         {pinnedView ? null : (
           <Composer
+            room={props.room}
+            thread={props.thread ?? null}
             mode={mode}
             onPage={props.onPage}
             done={() => mode.set(null)}

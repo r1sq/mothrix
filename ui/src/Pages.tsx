@@ -4,9 +4,9 @@
 // another room, every emoji for a reaction, and a new poll. Rust checks
 // what is sent (a poll's answers, where a message may go).
 
-import { computed, Scroll, signal, Text, View, windowSize } from "nsh";
+import { computed, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { AlertDialog, Input, Switch } from "nsh/base";
-import { accounts, act, emojiGroups, favourites, rooms, type Room } from "./bridge";
+import { accounts, act, emojiGroups, favourites, place, rooms, type Room } from "./bridge";
 import { Page } from "./Page";
 import { Group, Row } from "./Settings";
 import { header } from "./theme";
@@ -133,9 +133,12 @@ export function PollPage(props: { onDone: () => void }) {
   const count = signal(2);
   const multiple = signal(false);
   const hidden = signal(false);
+  // Where the poll was begun: it goes there, or nowhere (another chat, or
+  // the room instead of its thread, may be shown by the time it is sent).
+  const begunIn = untracked(place);
   const create = () => {
     const filled = texts.map((answer) => answer.trim()).filter(Boolean);
-    act("create_poll", { question: question().trim(), answers: filled, multiple: multiple(), hidden: hidden() });
+    act("create_poll", { question: question().trim(), answers: filled, multiple: multiple(), hidden: hidden() }, begunIn);
     props.onDone();
   };
   const toggle = (label: string, value: () => boolean, set: (v: boolean) => void, last: boolean) => (

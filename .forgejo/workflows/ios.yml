@@ -17,6 +17,9 @@ on:
     paths:
       - "crates/**"
       - "ios/**"
+      # The screens in the app, and what they share with the desktop's.
+      - "ui/**"
+      - "desktop/**"
       - "Cargo.lock"
       - ".forgejo/workflows/ios.yml"
   workflow_dispatch:

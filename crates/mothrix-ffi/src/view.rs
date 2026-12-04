@@ -533,6 +533,7 @@ impl Action {
         match self {
             Self::Send { .. }
             | Self::Reply { .. }
+            | Self::Edit { .. }
             | Self::SendVoice { .. }
             | Self::Upload { .. }
             | Self::UploadPath { .. }
@@ -540,7 +541,6 @@ impl Action {
             | Self::PreviewLink { .. } => true,
             Self::Open { .. }
             | Self::AcceptInvitation { .. }
-            | Self::Edit { .. }
             | Self::Delete { .. }
             | Self::React { .. }
             | Self::Vote { .. }
@@ -924,9 +924,12 @@ impl View {
         if !same {
             self.notice("Not sent: another chat was opened meanwhile.");
             // The app emptied its message box when it sent this: the
-            // text goes back to it (an answer's too, as a message).
-            if let (Action::Send { text, .. } | Action::Reply { text, .. }, Some(room)) =
-                (action, place.room.clone())
+            // text goes back to it (an answer's and a changed message's
+            // too, as a message).
+            if let (
+                Action::Send { text, .. } | Action::Reply { text, .. } | Action::Edit { text, .. },
+                Some(room),
+            ) = (action, place.room.clone())
             {
                 self.events.push(Event::NotSent {
                     room,

@@ -113,6 +113,8 @@ export interface Message {
   ts_ms: number;
   kind: Kind;
   body: string;
+  /** What Copy takes: the text as Rust made it fit for a clipboard. */
+  copy: string;
   blocks: Block[];
   caption: string;
   image: boolean;
@@ -253,8 +255,15 @@ export const roomDetails = signal<RoomDetails | null>(null);
 export const recoveryKey = signal<string | null>(null);
 /** A message to scroll to (a search hit, a reply's original). */
 export const reveal = signal<string | null>(null);
-/** A message that came back unsent: its text, for the composer. */
-export const unsent = signal<{ room: string; text: string } | null>(null);
+/** A message that came back unsent, and where it was written. */
+export interface Unsent {
+  room: string;
+  thread: string | null;
+  text: string;
+}
+/** The messages that came back unsent, each until the message box of its
+ * conversation took its text. */
+export const unsent = signal<Unsent[]>([]);
 export const problems = signal<Problem[]>([]);
 /** The open room's members (for @-mentions). */
 export const members = signal<Member[]>([]);
@@ -305,6 +314,12 @@ function handle(event: Event) {
       break;
     case "opened":
       batch(() => {
+        // Another room: what was known of the last one goes (who can be
+        // mentioned, its pictures), as it does in Rust.
+        if (event.room !== openRoom()) {
+          members.set([]);
+          pictures.set({});
+        }
         openRoom.set(event.room);
         openThread.set(event.thread);
         typing.set([]);
@@ -347,9 +362,18 @@ function handle(event: Event) {
     case "notice":
       notice.set(event.text);
       break;
-    case "not_sent":
-      unsent.set({ room: event.room, text: event.text });
+    case "not_sent": {
+      // Back into the message box it was written in, if that conversation
+      // is on the screen (the room's box stays under an open thread);
+      // else it is said, so that the words are not lost unseen.
+      const thread: string | null = event.thread ?? null;
+      if (event.room === openRoom() && (thread === null || thread === openThread())) {
+        unsent.update((all) => [...all, { room: event.room, thread, text: event.text }]);
+      } else {
+        notice.set(`Not sent: ${event.text}`);
+      }
       break;
+    }
     case "search_results":
       searchHits.set({ query: event.query, hits: event.hits });
       break;
@@ -446,16 +470,27 @@ export function pickAvatar(target: { room: string } | { account: number }) {
 
 // -- What the user does -----------------------------------------------------
 
+/** A conversation: a room (its key) and the thread shown in it, if one is. */
+export interface Place {
+  room: string | null;
+  thread: string | null;
+}
+
+/** The conversation shown now. */
+export function place(): Place {
+  return { room: openRoom(), thread: openThread() };
+}
+
 /** Something the user did. Rust is told which room and thread were shown
  * with every action, and decides which of them it binds: what goes into
- * the conversation is not sent into another it opened meanwhile. */
-export function act(type: string, fields: Record<string, unknown> = {}) {
+ * the conversation is not sent into another it opened meanwhile. `where`:
+ * the conversation this was begun in, for what takes its time (a page
+ * filled in); without, the one shown now. */
+export function act(type: string, fields: Record<string, unknown> = {}, where: Place = place()) {
   const action: Record<string, unknown> = { ...fields, type };
-  const room = openRoom();
-  if (room) {
-    action.in_room = room;
-    const thread = openThread();
-    if (thread) action.in_thread = thread;
+  if (where.room) {
+    action.in_room = where.room;
+    if (where.thread) action.in_thread = where.thread;
   }
   transport.send(JSON.stringify(action));
 }

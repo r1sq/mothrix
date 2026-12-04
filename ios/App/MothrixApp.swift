@@ -25,6 +25,12 @@ struct MothrixApp: App {
                     if let room = delegate.takeWaiting() {
                         store.openFromNotification(room)
                     }
+                    // Started by iOS in the background (for a notification's
+                    // Reply, say): the phase never changes to it, so it is
+                    // paused here, as an app that went there is.
+                    if UIApplication.shared.applicationState == .background {
+                        store.pause()
+                    }
                 }
                 .onChange(of: phase) { _, phase in
                     store.focus(phase == .active)
@@ -82,7 +88,7 @@ struct Root: View {
 }
 
 extension View {
-    /// Rust's notices at the bottom: on the main view and on every sheet
+    /// The notices at the bottom: on the main view and on every sheet
     /// (a sheet would cover the main view's).
     func notices() -> some View { modifier(Notices()) }
 }
@@ -92,7 +98,8 @@ struct Notices: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            // The nsh screens show Rust's notices themselves.
+            // The nsh screens show the notices themselves: Rust's as its
+            // events, the app's own as `Store.tell` hands them over.
             if let notice = store.notice, !store.nshShown {
                 Text(notice)
                     .font(.mono(.footnote))
@@ -184,19 +191,37 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// A tap opens the room the extension wrote into the notification;
     /// "Reply" and "Mark as read" do their work without opening the app.
+    /// Those two only for a notification that carries the extension's
+    /// mark: a push the extension never saw can name any room, and what
+    /// is typed into its Reply would go there.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        let info = response.notification.request.content.userInfo
+        let request = response.notification.request
+        let info = request.content.userInfo
         guard let room = info["mothrix_room"] as? String else { return }
         // The thread the message is in: an answer goes there too.
         let thread = info["mothrix_thread"] as? String
         switch response.actionIdentifier {
-        case "reply":
-            let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""
-            await Self.answer(room: room, text: text, thread: thread)
-        case "read":
-            await Self.answer(room: room, text: nil, thread: nil)
+        case "reply", "read":
+            guard NotificationMark.holds(in: info, request: request.identifier) else {
+                if response.actionIdentifier == "reply" {
+                    await Self.say("Not sent", "This notification was not made by mothrix: your answer was not sent.")
+                }
+                return
+            }
+            if response.actionIdentifier == "reply" {
+                let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+                await Self.answer(room: room, text: text, thread: thread)
+            } else {
+                await Self.answer(room: room, text: nil, thread: nil)
+            }
+            // Nothing may hold the store when iOS suspends the app again.
+            await MainActor.run {
+                if UIApplication.shared.applicationState == .background {
+                    self.store?.pause()
+                }
+            }
         case UNNotificationDefaultActionIdentifier:
             await MainActor.run {
                 if let store = self.store {
@@ -233,16 +258,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Store.clearNotifications(of: [room])
         if let failed, text != nil {
             // Say so: the answer did not go out.
-            let note = UNMutableNotificationContent()
-            note.title = "Not sent"
-            note.body = "Your answer could not be sent: \(failed)"
-            note.threadIdentifier = room
-            note.userInfo["mothrix_room"] = room
-            // Shown also while the app is in front (`willPresent`).
-            note.userInfo["mothrix_problem"] = true
-            try? await UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: UUID().uuidString, content: note, trigger: nil))
+            await say("Not sent", "Your answer could not be sent: \(failed)", room: room)
         }
         await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+    }
+
+    /// A notification of the app's own: that an answer did not go out. A
+    /// tap opens `room`, if one is named.
+    private static func say(_ title: String, _ body: String, room: String? = nil) async {
+        let note = UNMutableNotificationContent()
+        note.title = title
+        note.body = body
+        if let room {
+            note.threadIdentifier = room
+            note.userInfo["mothrix_room"] = room
+        }
+        // Shown also while the app is in front (`willPresent`).
+        note.userInfo["mothrix_problem"] = true
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: UUID().uuidString, content: note, trigger: nil))
     }
 }

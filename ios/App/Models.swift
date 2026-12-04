@@ -26,6 +26,9 @@ enum MothrixEvent: Decodable {
     /// `dropped`: how many of its messages could not be read.
     case timeline(room: String, thread: String?, items: [Message], dropped: Int)
     case picture(eventId: String, url: String)
+    /// A room's picture (under a user id, an account's own) as a `data:`
+    /// address; empty: it has none. The nsh screens show them.
+    case avatar(room: String, url: String)
     case typing(room: String, names: [String])
     case notice(String)
     case settings(Settings)
@@ -77,6 +80,10 @@ enum MothrixEvent: Decodable {
             self = .picture(
                 eventId: try c.decode(String.self, forKey: .eventId),
                 url: try c.decode(String.self, forKey: .url))
+        case "avatar":
+            self = .avatar(
+                room: try c.decode(String.self, forKey: .room),
+                url: try c.decodeIfPresent(String.self, forKey: .url) ?? "")
         case "typing":
             self = .typing(
                 room: try c.decode(String.self, forKey: .room),

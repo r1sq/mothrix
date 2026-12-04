@@ -159,6 +159,22 @@ pub fn sweep(dir: &Path, age: std::time::Duration) {
     }
 }
 
+/// Where a file an app hands over waits until it is sent: a copy made
+/// for sending, of what may be meant for an encrypted room.
+pub fn uploads() -> PathBuf {
+    cache().unwrap_or_else(std::env::temp_dir).join("uploads")
+}
+
+/// A file was handed to the send queue (or could not be): a copy that
+/// waited in [`uploads`] goes, with the folder made for it. Any other
+/// file is the user's own and stays.
+pub fn sent(path: &Path) {
+    let Some(folder) = path.parent() else { return };
+    if folder.parent() == Some(uploads().as_path()) {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

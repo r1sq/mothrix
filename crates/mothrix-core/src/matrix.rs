@@ -2589,11 +2589,13 @@ impl Session {
                 let timeline = written_into(open, &room_id, &thread)?;
                 let file = Attachment::prepare(&path, caption).await?;
                 let _ = tx.send(Update::Notice(format!("Sending {}…", file.name)));
-                timeline
+                // The queue has read the file when this returns.
+                let queued = timeline
                     .send_attachment(AttachmentSource::File(file.path), file.mime, file.config)
                     .use_send_queue()
-                    .await
-                    .with_context(|| format!("could not send {}", file.name))?;
+                    .await;
+                crate::folders::sent(Path::new(&path));
+                queued.with_context(|| format!("could not send {}", file.name))?;
             }
             Command::SendVoice {
                 room_id,

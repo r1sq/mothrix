@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // The share extension: "mothrix" in the share sheet of other apps. It shows
-// the rooms the app last wrote into the shared folder (`share-rooms.json`;
-// the extension does not sync), and sends what was shared — pictures,
-// files, links, text — through Rust's short-lived client on the shared
-// store (`share`), once the tapped room is confirmed (a mistap sends
-// nothing).
+// the rooms the app last wrote for it (`share-rooms.json`, among what
+// stays on this phone: `OnThisPhone`; the extension does not sync), and
+// sends what was shared — pictures, files, links, text — through Rust's
+// short-lived client on the shared store (`share`), once the tapped room
+// is confirmed (a mistap sends nothing).
 
 import SwiftUI
 import UIKit
@@ -65,7 +65,11 @@ final class ShareModel: ObservableObject {
     }
 
     func load() {
-        if let data = try? Data(contentsOf: folder.appendingPathComponent("share-rooms.json")) {
+        // (In the shared folder itself: where the app wrote it before, and
+        // still the newest until the app has run again.)
+        if let data = (try? Data(contentsOf: OnThisPhone.file("share-rooms.json")))
+            ?? (try? Data(contentsOf: folder.appendingPathComponent("share-rooms.json")))
+        {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             list = try? decoder.decode(ShareList.self, from: data)

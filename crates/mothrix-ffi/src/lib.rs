@@ -585,13 +585,6 @@ fn config_file() -> Option<PathBuf> {
         .map(|paths| paths.config_file)
 }
 
-/// Where files to send wait until they are sent.
-fn upload_dir() -> PathBuf {
-    folders::cache()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("uploads")
-}
-
 /// The accounts' task: start them, then hand updates to the view and
 /// the app's requests to the accounts, until the app goes.
 async fn run(
@@ -602,7 +595,7 @@ async fn run(
     let config = config_file()
         .map(|file| Config::load(&file))
         .unwrap_or_default();
-    let _ = std::fs::remove_dir_all(upload_dir());
+    let _ = std::fs::remove_dir_all(folders::uploads());
     // Not while a short-lived client of this process is on the stores (a
     // notification's Reply still being sent when the app is opened): the
     // accounts wait for its turn to end, and `respond` looks for them
@@ -679,7 +672,10 @@ async fn run(
                             // In a task: the server may take its time.
                             Some((client, room_id)) => {
                                 tokio::spawn(async move {
-                                    let _ = done.send(answer_in(&client, &room_id, text, thread).await);
+                                    // Within the time `respond` has: who asked
+                                    // waits for this, with iOS counting.
+                                    let answered = within(TURN, answer_in(&client, &room_id, text, thread));
+                                    let _ = done.send(answered.await);
                                 });
                             }
                             None => {
@@ -789,16 +785,16 @@ fn keep_upload(name: &str, data: &str) -> anyhow::Result<PathBuf> {
         name => name.to_owned(),
     };
     // A folder per upload: two files of the same name do not meet.
-    let dir = upload_dir().join(format!(
+    let dir = folders::uploads().join(format!(
         "{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|time| time.as_nanos())
             .unwrap_or_default()
     ));
-    std::fs::create_dir_all(&dir)?;
+    folders::private_dir(&dir)?;
     let path = dir.join(name);
-    std::fs::write(&path, bytes)?;
+    folders::write_private(&path, &bytes)?;
     Ok(path)
 }
 

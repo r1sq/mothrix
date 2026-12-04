@@ -6,10 +6,20 @@
 # a bundle) in ~/nsh-sdk/VERSION/nsh, and its iOS SDK, of which one
 # framework is copied to ios/build/NativeShell.xcframework:
 # NativeShellDev (dev: connects to `nsh dev` for live reload) or
-# NativeShell (release). Downloads are checked against the release's
-# sha256 files and kept, so a second run only copies.
+# NativeShell (release). Downloads are checked against the sha256 values
+# written here and kept, so a second run only copies. The values are this
+# version's files as they were when it was taken up: a release whose files
+# are changed later (and its own sha256 files with them) does not get in.
+# With another version, write its files' values here.
 set -euo pipefail
 version=v0.8.0
+sha256_of() {
+  case $1 in
+    nsh-macos-arm64.tar.gz) echo b1e2c66a6bc33ccfc46d32fddf1ff7c28afa4cb77634524b5e614a0cbb6d2dd9 ;;
+    nsh-embed-ios.zip) echo 5a8bb1eaa257a5eaf6ad227092b60bd53b359b9f4d61db777774bdb5063032ec ;;
+    *) echo "no sha256 known for $1" >&2; exit 1 ;;
+  esac
+}
 flavour=${1:-release}
 cd "$(dirname "$0")"
 sdk=$HOME/nsh-sdk/${version#v}
@@ -19,10 +29,9 @@ base=https://github.com/longbridge/nsh/releases/download/$version
 fetch() {
   local name=$1
   [ -f "$sdk/$name" ] && return
-  curl -fsSL -o "$sdk/$name.part" "$base/$name"
-  curl -fsSL -o "$sdk/$name.sha256" "$base/$name.sha256"
   local want got
-  want=$(cut -d' ' -f1 "$sdk/$name.sha256")
+  want=$(sha256_of "$name")
+  curl -fsSL -o "$sdk/$name.part" "$base/$name"
   got=$(shasum -a 256 "$sdk/$name.part" | cut -d' ' -f1)
   [ "$want" = "$got" ] || { echo "$name: checksum mismatch" >&2; rm -f "$sdk/$name.part"; exit 1; }
   mv "$sdk/$name.part" "$sdk/$name"
