@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 [workspace]
 resolver = "3"
-members = ["crates/mothrix-core", "crates/mothrix-tui", "crates/mothrix-ffi", "dev/release"]
+members = ["crates/mothrix-core", "crates/mothrix-tui", "crates/mothrix-ffi", "crates/mothrix-gui", "dev/release"]
 
 [workspace.package]
 version = "0.4.0"

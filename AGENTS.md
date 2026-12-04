@@ -41,7 +41,9 @@ or reads keys (except the password prompt of `mothrix login`).
 `mothrix-tui` is the terminal client; its binary is `mothrix`. `mothrix-ffi`
 is mothrix-core for the iOS app (UniFFI; see [docs/ios.md](docs/ios.md)):
 its `view.rs` keeps what the app shows and turns the app's actions into
-commands, so that the SwiftUI side only draws.
+commands, so that the SwiftUI side only draws. `mothrix-gui` is the desktop GUI's
+engine (`mothrix-engine`): mothrix-ffi's view over stdin and stdout, for
+the nsh screens in `desktop/` (see [docs/desktop.md](docs/desktop.md)).
 
 The backend sends plain data ([`Update`]) and receives [`Command`]s over
 channels. All state and input handling of the TUI is free of matrix-sdk,

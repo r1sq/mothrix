@@ -23,14 +23,16 @@ import {
   type ScrollEvent,
   type ScrollRef,
 } from "nsh";
-import { AlertDialog, ContextMenu, Input, NavPage } from "nsh/base";
+import { AlertDialog, Input } from "nsh/base";
 import {
   act,
   favourites,
   items,
   linkPreviews,
   members,
+  onDesktop,
   opened,
+  pickToSend,
   pictures,
   reveal,
   room as roomOf,
@@ -43,6 +45,8 @@ import {
   type Poll,
   type Reaction,
 } from "./bridge";
+import { ItemMenu } from "./Menu";
+import { Page } from "./Page";
 import { clock, day } from "./format";
 import { colorOf, header } from "./theme";
 
@@ -67,7 +71,11 @@ function continues(list: Message[], index: number): boolean {
 }
 
 /** A page the conversation opens above itself. */
-export type Page = { name: "forward"; event_id: string } | { name: "emoji"; event_id: string } | { name: "poll" };
+export type Subpage = { name: "forward"; event_id: string } | { name: "emoji"; event_id: string } | { name: "poll" };
+
+/** How wide the conversation is (its pane on the desktop, the window on
+ * the iPhone), for the bubbles' widths. */
+const paneWidth = signal(windowSize().width);
 
 /** A reaction given: counted among the emoji taken most. */
 function react(m: Message, key: string) {
@@ -225,7 +233,7 @@ function Bubble(props: {
   picture?: string;
   marked: boolean;
   onMode: (mode: Mode) => void;
-  onPage: (page: Page) => void;
+  onPage: (page: Subpage) => void;
 }) {
   const m = props.message;
   const own = m.is_own;
@@ -272,7 +280,7 @@ function Bubble(props: {
     : "bg-card rounded-[20px] rounded-bl-md border border-border";
   const textClass = own ? "text-primary-foreground" : "text-foreground";
   const faint = own ? "text-primary-foreground/70" : "text-muted-foreground";
-  const width = Math.round(windowSize().width * 0.78);
+  const width = Math.round(Math.min(paneWidth(), 900) * 0.78);
   const picture = m.image && props.picture;
   return (
     <View class={`px-3 ${props.first ? "pt-2.5" : "pt-0.5"} ${own ? "items-end" : "items-start"}`}>
@@ -281,7 +289,7 @@ function Bubble(props: {
           {m.sender_name}
         </Text>
       ) : null}
-      <ContextMenu
+      <ItemMenu
         items={menu()}
         onSelect={choose}
         trigger={
@@ -440,7 +448,7 @@ function Row(props: {
   picture?: string;
   marked: boolean;
   onMode: (mode: Mode) => void;
-  onPage: (page: Page) => void;
+  onPage: (page: Subpage) => void;
 }) {
   const m = props.message;
   if (typeof m.kind === "object") return <PollCard message={m} />;
@@ -507,7 +515,7 @@ function mentionQuery(text: string): string | null {
   return match ? match[1] : null;
 }
 
-function Composer(props: { mode: () => Mode; done: () => void; sent: () => void; onPage: (page: Page) => void }) {
+function Composer(props: { mode: () => Mode; done: () => void; sent: () => void; onPage: (page: Subpage) => void }) {
   // The box keeps its own text (a round trip per key would lose keys);
   // this follows it, and the ref empties or fills it.
   const text = signal("");
@@ -606,18 +614,23 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void;
   const attach = async () => {
     const answer = await AlertDialog.show({
       presentation: "actionSheet",
+      // No camera or voice messages on the desktop (yet).
       actions: [
         { id: "photo", label: "Photo or video" },
-        { id: "camera", label: "Take a photo" },
-        { id: "voice", label: "Voice message" },
+        ...(onDesktop()
+          ? []
+          : [
+              { id: "camera", label: "Take a photo" },
+              { id: "voice", label: "Voice message" },
+            ]),
         { id: "file", label: "File" },
         { id: "poll", label: "Poll" },
-        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "cancel", label: "Cancel", role: "cancel" as const },
       ],
     });
-    if (answer.action === "photo") void host.call("pickPhoto").catch(() => {});
+    if (answer.action === "photo") pickToSend("photo");
     if (answer.action === "camera") void host.call("camera").catch(() => {});
-    if (answer.action === "file") void host.call("pickFile").catch(() => {});
+    if (answer.action === "file") pickToSend("file");
     if (answer.action === "poll") props.onPage({ name: "poll" });
     if (answer.action === "voice") {
       // The host answers once the microphone records (or says why not).
@@ -674,7 +687,10 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void;
           ref={(ref: InputRef) => (box = ref)}
           multiline
           placeholder="Message"
-          submitBehavior="newline"
+          // On the desktop Enter sends (Shift+Enter: a new line); on the
+          // iPhone return is a new line, the button sends.
+          submitBehavior={onDesktop() ? "submit" : "newline"}
+          onSubmit={() => send()}
           onChange={({ value }: { value: string }) => {
             text.set(value);
             tellWriting(value.length > 0);
@@ -706,7 +722,7 @@ export function Conversation(props: {
   room: string;
   thread?: string | null;
   onInfo?: () => void;
-  onPage: (page: Page) => void;
+  onPage: (page: Subpage) => void;
 }) {
   const mode = signal<Mode>(null);
   const pinnedView = props.thread === "pinned";
@@ -752,6 +768,9 @@ export function Conversation(props: {
       if (untracked(reveal)) return;
       atEnd = true;
       setTimeout(() => scroller?.scrollToEnd({ animated: false }), 50);
+      // Again once the rows settled (pictures, polls: the desktop lays
+      // them out later).
+      setTimeout(() => atEnd && scroller?.scrollToEnd({ animated: false }), 500);
     }
   });
   // Where each message is in the scroll view (its rows' layout), to jump to.
@@ -784,7 +803,7 @@ export function Conversation(props: {
     return () => timer && clearTimeout(timer);
   });
   return (
-    <NavPage
+    <Page
       headerStyle={header()}
       title={title()}
       headerBackTitle=""
@@ -797,7 +816,10 @@ export function Conversation(props: {
         ) : undefined
       }
     >
-      <View class="flex-1 bg-background pb-[env(keyboard-inset-height)]">
+      <View
+        class="flex-1 bg-background pb-[env(keyboard-inset-height)]"
+        onLayout={({ bounds }) => paneWidth.set(bounds.size.width)}
+      >
         {/* All messages in a plain scroll view, in reading order: nsh 0.8's
             recycling List showed reused cells with old messages (wrong order,
             missing ones) once older messages came in. A conversation holds a
@@ -850,6 +872,6 @@ export function Conversation(props: {
           />
         )}
       </View>
-    </NavPage>
+    </Page>
   );
 }

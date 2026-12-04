@@ -5,8 +5,9 @@
 // what is sent (a poll's answers, where a message may go).
 
 import { computed, Scroll, signal, Text, View, windowSize } from "nsh";
-import { AlertDialog, Input, NavPage, Switch } from "nsh/base";
+import { AlertDialog, Input, Switch } from "nsh/base";
 import { accounts, act, emojiGroups, favourites, rooms, type Room } from "./bridge";
+import { Page } from "./Page";
 import { Group, Row } from "./Settings";
 import { header } from "./theme";
 
@@ -40,7 +41,7 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
     props.onDone();
   };
   return (
-    <NavPage headerStyle={header()} title="Forward to" headerBackTitle="">
+    <Page headerStyle={header()} title="Forward to" headerBackTitle="">
       <View class="flex-1 bg-background">
         <View class="px-4 pt-3 pb-1">
           <Input
@@ -61,7 +62,7 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
           )}
         </Scroll>
       </View>
-    </NavPage>
+    </Page>
   );
 }
 
@@ -84,7 +85,7 @@ export function EmojiPage(props: { onPick: (emoji: string) => void }) {
     ];
   });
   return (
-    <NavPage headerStyle={header()} title="Reaction" headerBackTitle="">
+    <Page headerStyle={header()} title="Reaction" headerBackTitle="">
       <View class="flex-1 bg-background">
         <View class="px-4 pt-3 pb-1">
           <Input
@@ -120,7 +121,7 @@ export function EmojiPage(props: { onPick: (emoji: string) => void }) {
           }
         </Scroll>
       </View>
-    </NavPage>
+    </Page>
   );
 }
 
@@ -150,7 +151,7 @@ export function PollPage(props: { onDone: () => void }) {
     </Row>
   );
   return (
-    <NavPage
+    <Page
       headerStyle={header()}
       title="New poll"
       headerBackTitle=""
@@ -191,6 +192,6 @@ export function PollPage(props: { onDone: () => void }) {
           {() => toggle("Results only when it ends", hidden, (v) => hidden.set(v), true)}
         </Group>
       </Scroll>
-    </NavPage>
+    </Page>
   );
 }

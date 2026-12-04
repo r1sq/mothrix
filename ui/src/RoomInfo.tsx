@@ -4,9 +4,10 @@
 // (notifications, pinned messages, inviting, renaming, leaving). Rust
 // says what the user may do (`can_*`); this only offers it.
 
-import { effect, host, Scroll, Text, View } from "nsh";
-import { AlertDialog, Avatar, NavPage } from "nsh/base";
-import { act, avatars, room as roomOf, roomDetails, type RoomMember } from "./bridge";
+import { effect, Scroll, Text, View } from "nsh";
+import { AlertDialog, Avatar } from "nsh/base";
+import { act, avatars, pickAvatar, room as roomOf, roomDetails, type RoomMember } from "./bridge";
+import { Page } from "./Page";
 import { Group, Row } from "./Settings";
 import { colorOf, header } from "./theme";
 
@@ -89,9 +90,9 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
     }
   };
   const again = () => act("room_details", { room: props.room });
-  const changePicture = () => void host.call("pickAvatar", { room: props.room }).catch(() => {});
+  const changePicture = () => pickAvatar({ room: props.room });
   return (
-    <NavPage headerStyle={header()} title="Info" headerBackTitle="">
+    <Page headerStyle={header()} title="Info" headerBackTitle="">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
         {() => {
           const details = roomDetails();
@@ -201,6 +202,6 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
           );
         }}
       </Scroll>
-    </NavPage>
+    </Page>
   );
 }

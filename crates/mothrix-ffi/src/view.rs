@@ -324,6 +324,13 @@ pub enum Action {
         data: String,
         caption: Option<String>,
     },
+    /// A file on this computer, sent as it is (the desktop GUI's engine
+    /// picks it with the system's dialog).
+    UploadPath {
+        path: String,
+        #[serde(default)]
+        caption: Option<String>,
+    },
 
     // The room list.
     Fold {
@@ -399,7 +406,12 @@ pub enum Action {
         account: usize,
         #[serde(default)]
         room: Option<String>,
+        #[serde(default)]
         data: String,
+        /// Instead of `data`: a picture file on this computer (the
+        /// desktop GUI's engine).
+        #[serde(default)]
+        path: Option<String>,
     },
     StartDm {
         account: usize,
@@ -1049,6 +1061,17 @@ impl View {
                 }),
                 None => self.notice("Open a room first."),
             },
+            Action::UploadPath { path, caption } => match self.state.conversation() {
+                Some((room_id, thread)) => {
+                    return vec![Command::SendFile {
+                        room_id,
+                        thread,
+                        path,
+                        caption,
+                    }];
+                }
+                None => self.notice("Open a room first."),
+            },
 
             Action::Fold { key } => {
                 self.state.folded.toggle(&key);
@@ -1127,8 +1150,13 @@ impl View {
                 account,
                 room,
                 data,
+                path,
             } => {
-                let Some((data, mime)) = picture_of(&data) else {
+                let picture = match path {
+                    Some(path) => std::fs::read(&path).ok().and_then(picture_in),
+                    None => picture_of(&data),
+                };
+                let Some((data, mime)) = picture else {
                     self.notice("That is not a picture (PNG or JPEG).");
                     return Vec::new();
                 };
@@ -1602,9 +1630,15 @@ impl Frontend for View {
 
 /// A picture the app sent (base64), with its type: PNG and JPEG only.
 fn picture_of(data: &str) -> Option<(Vec<u8>, String)> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data)
-        .ok()?;
+    picture_in(
+        base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .ok()?,
+    )
+}
+
+/// A picture's bytes with their type: PNG and JPEG only.
+fn picture_in(bytes: Vec<u8>) -> Option<(Vec<u8>, String)> {
     let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -2672,6 +2706,45 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn the_desktop_sends_a_file_and_sets_a_picture_by_path() {
+        let mut view = view();
+        // No room open: nothing is sent.
+        assert!(
+            act(
+                &mut view,
+                serde_json::json!({"type": "upload_path", "path": "/tmp/a.pdf"})
+            )
+            .is_empty()
+        );
+        view.on_update(Update::Rooms(vec![room("!a", 0)]));
+        act(&mut view, serde_json::json!({"type": "open", "room": "!a"}));
+        assert!(matches!(
+            act(&mut view, serde_json::json!({"type": "upload_path", "path": "/tmp/a.pdf", "caption": "the plan"})).as_slice(),
+            [Command::SendFile { room_id, path, caption: Some(caption), .. }]
+                if room_id == "!a" && path == "/tmp/a.pdf" && caption == "the plan"
+        ));
+
+        let dir = std::env::temp_dir().join(format!("mothrix-view-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("me.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\n....").unwrap();
+        assert!(matches!(
+            act(&mut view, serde_json::json!({"type": "set_avatar", "account": 0, "path": png})).as_slice(),
+            [Command::SetOwnAvatar { mime, .. }] if mime == "image/png"
+        ));
+        let text = dir.join("me.txt");
+        std::fs::write(&text, b"hello").unwrap();
+        assert!(
+            act(
+                &mut view,
+                serde_json::json!({"type": "set_avatar", "path": text})
+            )
+            .is_empty()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

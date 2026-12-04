@@ -154,6 +154,29 @@ impl Mothrix {
     #[uniffi::constructor]
     pub fn new(folder: String, listener: Arc<dyn Listener>) -> Result<Arc<Self>, MothrixError> {
         let runtime = start(Path::new(&folder), "app")?;
+        Ok(Self::running(runtime, listener))
+    }
+}
+
+impl Mothrix {
+    /// For a desktop front end (`mothrix-engine`, which the nsh screens of
+    /// mothrix-gui start): the terminal client's folders, config, keyring
+    /// and account locks (one process per account, as there), and
+    /// attachments opened with the desktop's own viewer. Not for Swift.
+    pub fn desktop(listener: Arc<dyn Listener>) -> Result<Arc<Self>, MothrixError> {
+        if let Some(data) = folders::data() {
+            init_logging(&data, "gui");
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(anyhow::Error::from)?;
+        Ok(Self::running(runtime, listener))
+    }
+
+    /// The accounts' task started on `runtime`, telling `listener`.
+    fn running(runtime: tokio::runtime::Runtime, listener: Arc<dyn Listener>) -> Arc<Self> {
         let (sender, incoming) = mpsc::unbounded_channel();
         *RUNNING
             .lock()
@@ -161,12 +184,15 @@ impl Mothrix {
         let requests = Requests(sender);
         runtime.spawn(run(listener, requests.clone(), incoming));
         requests.ask(Request::Snapshot);
-        Ok(Arc::new(Self {
+        Arc::new(Self {
             requests,
             _runtime: runtime,
-        }))
+        })
     }
+}
 
+#[uniffi::export]
+impl Mothrix {
     /// Something the user did, as a JSON action (`{"type": "send", …}`).
     pub fn act(&self, json: String) -> Result<(), MothrixError> {
         let action: Action = serde_json::from_str(&json).map_err(|error| MothrixError::Failed {

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //
-// The screens' side of mothrix: Rust's events come in through the Swift
-// host as JSON strings (`host.on("event")`), what the user does goes out as
-// actions (`host.post("act")`). All decisions are Rust's (mothrix-ffi's
-// `view.rs`); this only keeps what the events say, as signals.
+// The screens' side of mothrix: Rust's events come in as JSON strings,
+// what the user does goes out as actions. On the iPhone through the Swift
+// host (`host.on("event")`, `host.post("act")`); on the desktop through
+// mothrix-engine, a child process (desktop/App.tsx sets that `Transport`).
+// All decisions are Rust's (mothrix-ffi's `view.rs`); this only keeps what
+// the events say, as signals.
 
 import { batch, host, signal } from "nsh";
 
@@ -373,8 +375,10 @@ function handle(event: Event) {
       verify.set(event.state ?? null);
       break;
     case "media_kept":
-      // Saved, not opened (a kind iOS does not show): the share sheet.
-      void host.call("share", event.path).catch(() => {});
+      // Saved, not opened (a kind iOS does not show): the share sheet; on
+      // the desktop, where it is.
+      if (onDesktop()) notice.set(`Saved: ${event.path}`);
+      else void host.call("share", event.path).catch(() => {});
       break;
     default:
       // Not shown on these screens yet.
@@ -382,11 +386,58 @@ function handle(event: Event) {
   }
 }
 
+// -- How it reaches Rust ------------------------------------------------------
+
+/** How actions reach Rust and its events come back. */
+export interface Transport {
+  /** Where it runs: what the platform can do differs (a camera, the classic screens). */
+  platform: "ios" | "desktop";
+  /** One action, as JSON. */
+  send(json: string): void;
+  /** Calls `handle` with each event, as JSON; then asks for everything (a snapshot). */
+  start(handle: (json: string) => void): void;
+}
+
+/** The iPhone's: the Swift host (ios/App/NshHost.swift). */
+const swiftHost: Transport = {
+  platform: "ios",
+  send: (json) => host.post("act", json),
+  start(handle) {
+    host.on<string>("event", handle);
+    // The host answers with a fresh snapshot.
+    host.post("ready");
+  },
+};
+
+let transport: Transport = swiftHost;
+
+/** Use another transport than the Swift host's (before `start`). */
+export function useTransport(other: Transport) {
+  transport = other;
+}
+
+/** Running on the desktop (no camera, no voice messages, no classic screens). */
+export function onDesktop(): boolean {
+  return transport.platform === "desktop";
+}
+
+/** A file or picture to send into the open room. */
+export function pickToSend(what: "photo" | "file") {
+  if (onDesktop()) act("pick", { what });
+  else void host.call(what === "photo" ? "pickPhoto" : "pickFile").catch(() => {});
+}
+
+/** A new picture for a room, or for the account. */
+export function pickAvatar(target: { room: string } | { account: number }) {
+  if (onDesktop()) act("pick", { what: "avatar", ...target });
+  else void host.call("pickAvatar", target).catch(() => {});
+}
+
 // -- What the user does -----------------------------------------------------
 
 /** What goes into "the open room": Rust is told which room and thread
  * that was here, and does not send into another it opened meanwhile. */
-const intoTheOpenRoom = new Set(["send", "reply", "upload", "send_voice", "create_poll", "preview_link"]);
+const intoTheOpenRoom = new Set(["send", "reply", "upload", "send_voice", "create_poll", "preview_link", "pick"]);
 
 export function act(type: string, fields: Record<string, unknown> = {}) {
   const action: Record<string, unknown> = { ...fields, type };
@@ -396,17 +447,15 @@ export function act(type: string, fields: Record<string, unknown> = {}) {
     const thread = openThread();
     if (thread) action.in_thread = thread;
   }
-  host.post("act", JSON.stringify(action));
+  transport.send(JSON.stringify(action));
 }
 
 export function start() {
-  host.on<string>("event", (json) => {
+  transport.start((json) => {
     try {
       handle(JSON.parse(json));
     } catch (error) {
       notice.set(`could not read an event: ${error}`);
     }
   });
-  // The host answers with a fresh snapshot.
-  host.post("ready");
 }

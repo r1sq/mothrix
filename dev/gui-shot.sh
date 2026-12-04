@@ -1,0 +1,49 @@
+#!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
+# Screenshots of the desktop GUI (desktop/, nsh's GTK runner) against the
+# test server, for a machine without GTK or a screen: it runs in a docker
+# container (image mothrix-gui-shot, made once) with a virtual screen and
+# software rendering, the test account's folders (target/dev) and
+# target/debug/mothrix-engine. Needs dev/server.sh up, `cargo build -p
+# mothrix-gui`, and nsh in ~/.nsh. Pictures land in target/dev/shots.
+#
+#   dev/gui-shot.sh wait:20 shot:list click:200,300 wait:3 shot:room
+#
+# Steps: wait:<seconds>, shot:<name>, click:<x>,<y>, rclick:<x>,<y> (the
+# right button), key:<xdotool key>, type:<text>.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target/dev/shots
+image=mothrix-gui-shot
+if [ "${1:-}" != --inside ]; then
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    docker build -q -t "$image" - <<'DOCKERFILE' >/dev/null
+FROM debian:trixie
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    libgtk-4-1 libwebkitgtk-6.0-4 libgraphene-1.0-0 xvfb xdotool imagemagick \
+    fonts-dejavu-core fonts-noto-color-emoji ca-certificates libgl1-mesa-dri dbus-x11 \
+    && rm -rf /var/lib/apt/lists/*
+DOCKERFILE
+  fi
+  exec docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/home/me \
+    -v "$PWD:/mothrix" -v "$HOME/.nsh:/home/me/.nsh" -w /mothrix "$image" \
+    dev/gui-shot.sh --inside "$@"
+fi
+shift
+Xvfb :8 -screen 0 1400x900x24 >/dev/null 2>&1 &
+sleep 1
+export DISPLAY=:8 LANG=C.UTF-8 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
+export XDG_CONFIG_HOME=/mothrix/target/dev/config XDG_DATA_HOME=/mothrix/target/dev/data XDG_CACHE_HOME=/mothrix/target/dev/cache
+export PATH="/mothrix/target/debug:$PATH"
+cd desktop
+"$HOME/.nsh/bin/nsh" run --target linux --port 8795 App.tsx > /mothrix/target/dev/gui-run.log 2>&1 &
+for step in "$@"; do
+  case "$step" in
+    shot:*) import -window root "/mothrix/target/dev/shots/gui-${step#shot:}.png" ;;
+    wait:*) sleep "${step#wait:}" ;;
+    click:*) xy=${step#click:}; xdotool mousemove "${xy%,*}" "${xy#*,}" click 1 ;;
+    rclick:*) xy=${step#rclick:}; xdotool mousemove "${xy%,*}" "${xy#*,}" click 3 ;;
+    key:*) xdotool key --clearmodifiers "${step#key:}" ;;
+    type:*) xdotool type --delay 40 "${step#type:}" ;;
+  esac
+done

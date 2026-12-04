@@ -5,8 +5,10 @@
 // it sits in a bar at the bottom, where the thumb is.
 
 import { Canvas, computed, List, Path2D, safeAreaInsets, Text, View } from "nsh";
-import { AlertDialog, Avatar, ContextMenu, NavPage } from "nsh/base";
-import { act, accounts, avatars, lines, rooms, settings, type Line } from "./bridge";
+import { AlertDialog, Avatar } from "nsh/base";
+import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line } from "./bridge";
+import { ItemMenu } from "./Menu";
+import { Page } from "./Page";
 import { plain, when } from "./format";
 import { colorOf } from "./theme";
 
@@ -112,7 +114,7 @@ function RoomRow(props: { line: Line }) {
     if (answer.action === "decline") act("leave", { room: room.id });
   };
   return (
-    <ContextMenu
+    <ItemMenu
       items={menu()}
       title={props.line.label}
       onSelect={choose}
@@ -323,7 +325,9 @@ function BottomBar(props: { onSettings: () => void; onSearch: () => void }) {
         bottom: Math.max(insets().bottom, 12) + 4,
         glassEffect: "regular",
         backdropFilter: "blur(20px)",
-        backgroundColor: `${settings()?.theme.background ?? "#000000"}cc`,
+        // See-through where the system blurs what is behind (iOS), not
+        // on the desktop, where it would not.
+        backgroundColor: `${settings()?.theme.background ?? "#000000"}${onDesktop() ? "" : "cc"}`,
         boxShadow: [{ x: 0, y: 6, blur: 20, color: "#00000040" }],
       }}
     >
@@ -369,7 +373,7 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
   });
   const unreadOnly = () => settings()?.unread_only ?? false;
   return (
-    <NavPage title="mothrix" headerLargeTitle>
+    <Page title="mothrix" headerLargeTitle root>
       <View class="flex-1 bg-background">
       <List
         each={shown()}
@@ -415,6 +419,6 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
       </List>
       <BottomBar onSettings={props.onSettings} onSearch={props.onSearch} />
       </View>
-    </NavPage>
+    </Page>
   );
 }

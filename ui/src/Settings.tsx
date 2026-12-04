@@ -4,8 +4,9 @@
 // switches. Rust keeps every preference; this page only shows and asks.
 
 import { Clipboard, effect, host, Scroll, signal, Text, View, type JSX } from "nsh";
-import { AlertDialog, Avatar, Input, NavPage, Switch } from "nsh/base";
-import { act, accounts, avatars, problems, recoveryKey, settings, signIn, type Account, type Problem } from "./bridge";
+import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
+import { act, accounts, avatars, onDesktop, pickAvatar, problems, recoveryKey, settings, signIn, type Account, type Problem } from "./bridge";
+import { Page } from "./Page";
 import { colorOf, header } from "./theme";
 
 export function Group(props: { title: string; footer?: string; children: JSX.Element }) {
@@ -54,7 +55,7 @@ async function accountActions(account: Account, index: number) {
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
-  if (answer.action === "picture") void host.call("pickAvatar", { account: index }).catch(() => {});
+  if (answer.action === "picture") pickAvatar({ account: index });
   if (answer.action === "verify") act("verify_device", { account: index });
   if (answer.action === "backup") act("backup", { account: index, renew: false });
   if (answer.action === "renew") act("backup", { account: index, renew: true });
@@ -265,10 +266,10 @@ export function SettingsPage() {
     if (current) act("prefs", { prefs: { ...current, [key]: !current[key] } });
   };
   return (
-    <NavPage headerStyle={header()} title="Settings" headerBackTitle="mothrix">
+    <Page headerStyle={header()} title="Settings" headerBackTitle="mothrix">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
         <NewRecoveryKey />
-        <Group title="Accounts" footer="Tap an account for your picture and its keys: verifying this device, key backup, the recovery key.">
+        <Group title="Accounts" footer={`${onDesktop() ? "Click" : "Tap"} an account for your picture and its keys: verifying this device, key backup, the recovery key.`}>
           {() =>
             accounts().map((account, index) => (
               <AccountRow account={account} index={index} last={index === accounts().length - 1 && !adding()} />
@@ -294,7 +295,7 @@ export function SettingsPage() {
           if (!sections.length) return null;
           const kept = settings()?.prefs.unread_sections ?? [];
           return (
-            <Group title="Own sections" footer="● also in the unread view. Rooms go into a section from their menu in the list (long press).">
+            <Group title="Own sections" footer={`● also in the unread view. Rooms go into a section from their menu in the list (${onDesktop() ? "right click" : "long press"}).`}>
               {sections.map((name, index) => (
                 <Row
                   label={`${kept.includes(name) ? "● " : ""}${name}`}
@@ -348,11 +349,13 @@ export function SettingsPage() {
             ))
           }
         </Group>
-        <Group title="Look" footer="The SwiftUI screens of mothrix 0.4, in the terminal's style.">
-          <Row label="Classic screens" onPress={() => host.post("classic")} last />
-        </Group>
+        {onDesktop() ? null : (
+          <Group title="Look" footer="The SwiftUI screens of mothrix 0.4, in the terminal's style.">
+            <Row label="Classic screens" onPress={() => host.post("classic")} last />
+          </Group>
+        )}
       </Scroll>
-    </NavPage>
+    </Page>
   );
 }
 

@@ -4,8 +4,9 @@
 // room, scrolled to it (Rust's `show_hit`, then `reveal`).
 
 import { List, signal, Text, View } from "nsh";
-import { Input, NavPage } from "nsh/base";
+import { Input } from "nsh/base";
 import { act, openRoom, room as roomOf, searchHits } from "./bridge";
+import { Page } from "./Page";
 import { plain, when } from "./format";
 import { header } from "./theme";
 
@@ -30,7 +31,7 @@ export function SearchPage(props: { everywhere: boolean }) {
     </View>
   );
   return (
-    <NavPage headerStyle={header()} title="Search" headerBackTitle="">
+    <Page headerStyle={header()} title="Search" headerBackTitle="">
       <View class="flex-1 bg-background">
         <View class="gap-2 px-4 pt-3 pb-2">
           <Input
@@ -83,6 +84,6 @@ export function SearchPage(props: { everywhere: boolean }) {
           )}
         </List>
       </View>
-    </NavPage>
+    </Page>
   );
 }

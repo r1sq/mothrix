@@ -1,0 +1,37 @@
+{
+  "name": "mothrix",
+  "id": "de.tmrk.mothrix.desktop",
+  "version": "0.4.0",
+  "build": 1,
+  "capabilities": {
+    "process": {
+      "execute": [
+        "mothrix-engine"
+      ],
+      "env": [
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+        "APPDATA",
+        "LOCALAPPDATA"
+      ]
+    },
+    "clipboard": true,
+    "openUrl": true,
+    "windows": true
+  }
+}

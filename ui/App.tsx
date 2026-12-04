@@ -7,7 +7,7 @@
 import { effect, mount, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { accounts, act, notice, openRoom, openThread, recoveryKey, start, started } from "./src/bridge";
-import { Conversation, type Page } from "./src/Conversation";
+import { Conversation, type Subpage } from "./src/Conversation";
 import { EmojiPage, ForwardPage, PollPage } from "./src/Pages";
 import { VerifySheet } from "./src/Verify";
 import { RoomInfo } from "./src/RoomInfo";
@@ -23,7 +23,7 @@ type Route =
   | { name: "info"; room: string }
   | { name: "search"; everywhere: boolean }
   | { name: "settings" }
-  | Page;
+  | Subpage;
 
 function App() {
   const nav = createNavStack<Route>([{ name: "rooms" }]);
