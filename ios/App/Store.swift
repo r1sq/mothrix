@@ -232,9 +232,9 @@ final class Store: ObservableObject {
             show(room: room, thread: thread)
             if let room { Self.clearNotifications(of: [room]) }
         case .timeline(let room, let thread, let list, let dropped):
-            // Rust only sends the open room or thread, and may do so
-            // before the `opened` event that says which it is.
-            show(room: room, thread: thread)
+            // The conversation `opened` named, which comes before its
+            // timeline; one of another is from before that.
+            guard room == openRoom, thread == self.thread else { break }
             items = list
             leftOut(dropped)
         case .picture: break  // Decoded by the sink, off the main thread.

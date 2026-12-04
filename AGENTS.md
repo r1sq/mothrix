@@ -252,6 +252,12 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   (`matrix::written_into`): after a thread failed to open it follows
   the room. A refused message's text comes back (`Update::NotSent`). A
   new command of this kind does the same.
+- **What the app's screens are told** (`View::take_events`): what
+  differs from what they were told (accounts, room list, what is open,
+  settings) comes first, then the rest. When another conversation is
+  shown, `opened` comes first and its whole timeline right after it
+  (empty until the account sends one); a screen switches rooms only on
+  `opened` and drops a timeline of another conversation.
 - **Two sync loops.** The SDK's `SyncService` runs the room list and
   encryption on separate connections. Answers the crypto layer queues
   after a message that arrived in a room (verification with another

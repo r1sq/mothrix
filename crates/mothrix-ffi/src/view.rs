@@ -694,33 +694,51 @@ impl View {
         self.state.rooms.iter().find(|room| room.id == *open)
     }
 
-    /// What changed since the last call, in order.
+    /// What changed since the last call, in order: first what differs
+    /// from what the app was told (the accounts, the room list, what is
+    /// open, the settings), then the rest as it came.
+    ///
+    /// When another conversation is shown (a room, a thread of it, none),
+    /// `opened` says so first, and its timeline follows right after it
+    /// (empty while the account has sent none): a screen switches only on
+    /// `opened` and takes the timeline after it as the whole
+    /// conversation. Timelines that came before it in this round are
+    /// left out: they were of the conversation shown before, or older
+    /// than the one told.
     pub fn take_events(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
         if self.state.accounts != self.told.accounts {
             self.told.accounts = self.state.accounts.clone();
-            self.events.push(Event::Accounts {
+            events.push(Event::Accounts {
                 accounts: self.state.accounts.clone(),
             });
         }
         let lines = self.lines();
         if lines != self.told.lines {
             self.told.lines = lines.clone();
-            self.events.push(Event::Sidebar { lines });
+            events.push(Event::Sidebar { lines });
         }
         let opened = (self.state.open_room.clone(), self.state.open_thread.clone());
-        if opened != self.told.opened {
+        let switched = opened != self.told.opened;
+        if switched {
             self.told.opened = opened.clone();
-            self.events.push(Event::Opened {
+            events.push(Event::Opened {
                 room: opened.0,
                 thread: opened.1,
             });
+            events.extend(self.timeline());
         }
         let settings = self.settings();
         if self.told.settings.as_ref() != Some(&settings) {
             self.told.settings = Some(settings.clone());
-            self.events.push(Event::Settings(Box::new(settings)));
+            events.push(Event::Settings(Box::new(settings)));
         }
-        std::mem::take(&mut self.events)
+        events.extend(
+            std::mem::take(&mut self.events)
+                .into_iter()
+                .filter(|event| !(switched && matches!(event, Event::Timeline { .. }))),
+        );
+        events
     }
 
     /// Commands for the accounts that came up outside an action.
@@ -842,7 +860,7 @@ impl View {
             Action::Open { room } => return self.open(room),
             Action::AcceptInvitation { room } => {
                 let opening = self.state.accept(&room);
-                return self.opened(room, opening);
+                return self.opened(opening);
             }
             Action::Send { text, mentions } => {
                 let text = text.trim();
@@ -1315,7 +1333,7 @@ impl View {
     fn open(&mut self, room: String) -> Vec<Command> {
         // Again: out of a thread, back to the room.
         let opening = self.state.open(&room);
-        self.opened(room, opening)
+        self.opened(opening)
     }
 
     /// Show a room nobody tapped just now (one the account says to go
@@ -1323,11 +1341,11 @@ impl View {
     /// this way.
     fn show(&mut self, room: String) -> Vec<Command> {
         let opening = self.state.show(&room);
-        self.opened(room, opening)
+        self.opened(opening)
     }
 
-    /// What follows from opening `room` here.
-    fn opened(&mut self, room: String, opening: Opening) -> Vec<Command> {
+    /// What follows from opening a room here.
+    fn opened(&mut self, opening: Opening) -> Vec<Command> {
         // An invitation is not joined by one tap (on the list, or on the
         // notification "X invited you"): the second one joins.
         if let Opening::Invitation { name } = &opening {
@@ -1335,13 +1353,9 @@ impl View {
                 "{name} is an invitation: open it again to join it."
             ));
         }
+        // Its (still empty) timeline follows `opened` (`take_events`).
         if let Opening::Opened { .. } = opening {
             self.pictures.clear();
-            self.events.push(Event::Timeline {
-                room,
-                thread: None,
-                items: Vec::new(),
-            });
         }
         opening.commands()
     }
@@ -1360,17 +1374,22 @@ impl View {
 
     /// The conversation shown, to the app.
     fn tell_items(&mut self) {
-        if let Some(room) = self.state.open_room.clone() {
-            self.events.push(Event::Timeline {
-                room,
-                thread: self.state.open_thread.clone(),
-                items: Message::of(
-                    &self.state.items,
-                    self.state.open_thread.is_some(),
-                    &self.theme,
-                ),
-            });
-        }
+        let timeline = self.timeline();
+        self.events.extend(timeline);
+    }
+
+    /// The conversation shown, as the app gets it; none without an open
+    /// room.
+    fn timeline(&self) -> Option<Event> {
+        Some(Event::Timeline {
+            room: self.state.open_room.clone()?,
+            thread: self.state.open_thread.clone(),
+            items: Message::of(
+                &self.state.items,
+                self.state.open_thread.is_some(),
+                &self.theme,
+            ),
+        })
     }
 
     /// A click on a notification about this room.
@@ -1745,20 +1764,15 @@ mod tests {
             .into_iter()
             .filter(|event| matches!(event, Event::Timeline { .. }))
             .collect();
+        // Told once, as it is now: the earlier ones of this round are
+        // older than it.
         assert_eq!(
             timelines,
-            [
-                Event::Timeline {
-                    room: "work/!b".into(),
-                    thread: None,
-                    items: Vec::new()
-                },
-                Event::Timeline {
-                    room: "work/!b".into(),
-                    thread: None,
-                    items: Message::of(&[item("hi")], false, &theme::default_palette())
-                },
-            ]
+            [Event::Timeline {
+                room: "work/!b".into(),
+                thread: None,
+                items: Message::of(&[item("hi")], false, &theme::default_palette())
+            }]
         );
         assert_eq!(
             view.snapshot().items,
@@ -1777,6 +1791,93 @@ mod tests {
             room: Some("!a".into()),
             thread: None
         }));
+    }
+
+    /// Where `opened` is in the events and the timeline after it.
+    fn opened_then(events: &[Event]) -> Option<(&Event, Option<&Event>)> {
+        let at = events
+            .iter()
+            .position(|event| matches!(event, Event::Opened { .. }))?;
+        Some((&events[at], events.get(at + 1)))
+    }
+
+    #[test]
+    fn opened_comes_first_and_its_timeline_right_after_it() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.on_update(Update::Timeline {
+            room_id: "!a".into(),
+            items: vec![item("in a")],
+        });
+        view.take_events();
+        // Another room: none of the first room's messages under its name.
+        view.act(Action::Open {
+            room: "work/!b".into(),
+        });
+        let events = view.take_events();
+        let Some((opened, Some(timeline))) = opened_then(&events) else {
+            panic!("no timeline after opened: {events:?}");
+        };
+        assert_eq!(
+            opened,
+            &Event::Opened {
+                room: Some("work/!b".into()),
+                thread: None
+            }
+        );
+        assert_eq!(
+            timeline,
+            &Event::Timeline {
+                room: "work/!b".into(),
+                thread: None,
+                items: Vec::new()
+            }
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, Event::Timeline { .. }))
+                .count(),
+            1
+        );
+        // A thread of it: an empty conversation until the thread comes,
+        // not the room's.
+        view.on_update(Update::Timeline {
+            room_id: "work/!b".into(),
+            items: vec![item("in b")],
+        });
+        view.take_events();
+        view.act(Action::OpenThread {
+            event_id: "$root".into(),
+        });
+        let events = view.take_events();
+        assert_eq!(
+            opened_then(&events),
+            Some((
+                &Event::Opened {
+                    room: Some("work/!b".into()),
+                    thread: Some("$root".into())
+                },
+                Some(&Event::Timeline {
+                    room: "work/!b".into(),
+                    thread: Some("$root".into()),
+                    items: Vec::new()
+                })
+            ))
+        );
+        // Closed: no timeline, there is no conversation.
+        view.act(Action::Close);
+        let events = view.take_events();
+        assert_eq!(
+            opened_then(&events),
+            Some((
+                &Event::Opened {
+                    room: None,
+                    thread: None
+                },
+                None
+            ))
+        );
     }
 
     #[test]
