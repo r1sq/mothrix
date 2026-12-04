@@ -3281,6 +3281,7 @@ dependencies = [
  "flate2",
  "mothrix-ffi",
  "rfd",
+ "serde",
  "serde_json",
  "tar",
  "zbus",

@@ -4,13 +4,13 @@
 // it unpacks the nsh runner and screens packed into it (once per build,
 // into the cache folder) and runs them (`launch`). They start it again as
 // `mothrix-engine` (a link to it beside them, found on PATH): then it is
-// the accounts for the GUI, and talks to the screens in lines: each line
-// on stdin is an action (`{"type": "send", …}`, as the iPhone app sends
-// them), `refresh` (everything again, as a snapshot), `focus true|false`
-// (the window's), `clicked <room>` (its notification was), `notify
-// {"room", "title", "body"}` (Linux: see `notify`), or a `pick` (see
-// `pick`); each event goes out on stdout (see `frame`). When stdin ends (the GUI closed), so does
-// it. Nothing else may write to stdout: logs go to mothrix-gui.log.
+// the accounts for the GUI, and talks to the screens in lines (`lines`):
+// each line on stdin is an action (as the iPhone app sends them) or one of
+// the engine's own; each event goes out on stdout (see `frame`). When
+// stdin ends (the GUI closed), so does it. Nothing else may write to
+// stdout: logs go to mothrix-gui.log.
+
+mod lines;
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -57,47 +57,28 @@ impl Listener for Stdout {
     }
 }
 
-/// `{"type": "pick", "what": …}`: the system's file dialog, then what was
-/// picked goes where it was meant: `file` and `photo` into the
-/// conversation the screens showed (`in_room`, `in_thread`), `avatar` as
-/// the picture of the room (`room`) or else of the account (`account`).
-/// The dialog runs on a thread of its own; nothing picked, nothing done.
-fn pick(mothrix: Arc<Mothrix>, asked: serde_json::Value) {
+/// The system's file dialog, then what was picked goes where it was
+/// meant ([`lines::Pick::action`]). The dialog runs on a thread of its
+/// own; nothing picked, nothing done.
+fn pick(mothrix: Arc<Mothrix>, asked: lines::Pick) {
     std::thread::spawn(move || {
-        let what = asked["what"].as_str().unwrap_or("file");
-        let mut dialog = rfd::FileDialog::new();
-        dialog = match what {
-            "photo" => dialog.set_title("Send a picture").add_filter(
+        let dialog = rfd::FileDialog::new();
+        let dialog = match asked.what {
+            lines::What::Photo => dialog.set_title("Send a picture").add_filter(
                 "Pictures and videos",
                 &[
                     "jpg", "jpeg", "png", "gif", "webp", "heic", "mp4", "mov", "webm",
                 ],
             ),
-            "avatar" => dialog
+            lines::What::Avatar => dialog
                 .set_title("New picture")
                 .add_filter("Pictures", &["jpg", "jpeg", "png"]),
-            _ => dialog.set_title("Send a file"),
+            lines::What::File => dialog.set_title("Send a file"),
         };
         let Some(path) = dialog.pick_file() else {
             return;
         };
-        let path = path.display().to_string();
-        let action = if what == "avatar" {
-            serde_json::json!({
-                "type": "set_avatar",
-                "account": asked["account"].as_u64().unwrap_or(0),
-                "room": asked["room"],
-                "path": path,
-            })
-        } else {
-            serde_json::json!({
-                "type": "upload_path",
-                "path": path,
-                "in_room": asked["in_room"],
-                "in_thread": asked["in_thread"],
-            })
-        };
-        let _ = mothrix.act(action.to_string());
+        let _ = mothrix.act(asked.action(&path.display().to_string()));
     });
 }
 
@@ -197,21 +178,19 @@ fn unpack(dir: &Path) -> std::io::Result<()> {
 /// service; a click opens the room and brings the GUI's window forward
 /// (`{"type": "raise"}`, and niri's IPC). A room's next one replaces it.
 #[cfg(target_os = "linux")]
-fn notify(mothrix: Arc<Mothrix>, listener: Arc<Stdout>, asked: serde_json::Value) {
+fn notify(mothrix: Arc<Mothrix>, listener: Arc<Stdout>, asked: lines::Notification) {
     let Some(notifier) = Notifier::get(mothrix, listener) else {
         return;
     };
-    let room = asked["room"].as_str().unwrap_or_default().to_owned();
+    let lines::Notification { room, title, body } = asked;
     // As nsh sends its own: a click on the notification itself is the
     // "default" action, without a label (with one, shells such as
     // Noctalia show a button instead); the app's desktop entry; the text
     // without markup.
-    let body = asked["body"].as_str().unwrap_or_default();
     let body = body
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let title = asked["title"].as_str().unwrap_or("mothrix");
     let replaces = notifier
         .ids
         .lock()
@@ -229,7 +208,7 @@ fn notify(mothrix: Arc<Mothrix>, listener: Arc<Stdout>, asked: serde_json::Value
             "mothrix",
             replaces,
             "",
-            title,
+            title.as_str(),
             body.as_str(),
             vec!["default", ""],
             hints,
@@ -299,7 +278,7 @@ impl Notifier {
                 ));
                 if let (Some(room), "default") = (room, action.as_str()) {
                     mothrix.open_from_notification(room);
-                    listener.on_event(r#"{"type":"raise"}"#.to_owned());
+                    listener.on_event(lines::Output::Raise.json());
                     niri_focus_gui();
                 }
             }
@@ -347,7 +326,7 @@ fn niri_focus_gui() {
 
 /// Elsewhere the screens show notifications themselves.
 #[cfg(not(target_os = "linux"))]
-fn notify(_: Arc<Mothrix>, _: Arc<Stdout>, _: serde_json::Value) {}
+fn notify(_: Arc<Mothrix>, _: Arc<Stdout>, _: lines::Notification) {}
 
 #[cfg(unix)]
 fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
@@ -363,39 +342,30 @@ fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
 /// The accounts for the screens: actions in on stdin, events out on stdout.
 fn engine() {
     let listener = Arc::new(Stdout(Mutex::new(std::io::stdout())));
+    let notice = |text: String| listener.on_event(lines::Output::Notice { text }.json());
     let mothrix = match Mothrix::desktop(listener.clone()) {
         Ok(mothrix) => mothrix,
         Err(error) => {
-            let notice = serde_json::json!({"type": "notice", "text": format!("mothrix did not start: {error}")});
-            listener.on_event(notice.to_string());
+            notice(format!("mothrix did not start: {error}"));
             std::process::exit(1);
         }
     };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let line = line.trim();
-        if line == "refresh" {
-            mothrix.refresh();
-        } else if let Some(focused) = line.strip_prefix("focus ") {
-            // The window gained or lost the focus: whether a room's news
-            // is notified (not the one being read).
-            mothrix.focus(focused == "true");
-        } else if let Some(room) = line.strip_prefix("clicked ") {
-            mothrix.open_from_notification(room.to_owned());
-        } else if let Some(asked) = line.strip_prefix("notify ") {
-            if let Ok(asked) = serde_json::from_str(asked) {
-                notify(mothrix.clone(), listener.clone(), asked);
+        let Some(input) = lines::parse(&line) else {
+            continue;
+        };
+        match input {
+            lines::Input::Refresh => mothrix.refresh(),
+            lines::Input::Focus(focused) => mothrix.focus(focused),
+            lines::Input::Clicked(room) => mothrix.open_from_notification(room),
+            lines::Input::Notify(asked) => notify(mothrix.clone(), listener.clone(), asked),
+            lines::Input::Pick(asked) => pick(mothrix.clone(), asked),
+            lines::Input::Act(json) => {
+                if let Err(error) = mothrix.act(json) {
+                    notice(error.to_string());
+                }
             }
-        } else if line.contains(r#""pick""#)
-            && let Ok(asked) = serde_json::from_str::<serde_json::Value>(line)
-            && asked["type"] == "pick"
-        {
-            pick(mothrix.clone(), asked);
-        } else if !line.is_empty()
-            && let Err(error) = mothrix.act(line.to_owned())
-        {
-            let notice = serde_json::json!({"type": "notice", "text": error.to_string()});
-            listener.on_event(notice.to_string());
         }
     }
 }

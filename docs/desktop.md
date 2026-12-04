@@ -19,7 +19,10 @@ client stays as it is; this is a second way to use the same accounts.
   `XDG_*`, D-Bus, the display, proxies). Actions go to its stdin, events
   come back on stdout, both as JSON lines, the same JSON as the iPhone
   app's (`mothrix-ffi`'s `view.rs`); a long event comes in pieces
-  (`+…` lines, then `=…`). It ends when the window closes (stdin ends).
+  (`+…` lines, then `=…`). The engine's own lines (`refresh`, `focus`,
+  `clicked`, `notify`, `pick` in; `notice`, `raise` out) are read and
+  written in `crates/mothrix-gui/src/lines.rs`. It ends when the window
+  closes (stdin ends).
 - `Mothrix::desktop` (`mothrix-ffi`) starts the core the terminal's way:
   its folders, config, keyring and account locks. So the GUI and the
   terminal client share accounts and settings, but not at the same time
