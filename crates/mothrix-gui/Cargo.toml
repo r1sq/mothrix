@@ -27,7 +27,7 @@ flate2 = "1"
 tar = "0.4"
 
 # Notifications on Linux, shown by the engine through the desktop's
-# notification service: a click comes back here, without activating the
-# GUI's GTK app (nsh's host opened an empty window then).
+# notification service on one D-Bus connection, where their clicks come
+# back (nsh's own presented its host's empty window on a click).
 [target.'cfg(target_os = "linux")'.dependencies]
-notify-rust = "4"
+zbus = "5"

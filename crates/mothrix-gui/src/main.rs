@@ -194,58 +194,118 @@ fn unpack(dir: &Path) -> std::io::Result<()> {
 }
 
 /// A notification about a room, through the desktop's notification
-/// service; a click opens the room and asks the screens to bring the
-/// window forward (`{"type": "raise"}`). A room's next one replaces it.
+/// service; a click opens the room and brings the GUI's window forward
+/// (`{"type": "raise"}`, and niri's IPC). A room's next one replaces it.
 #[cfg(target_os = "linux")]
 fn notify(mothrix: Arc<Mothrix>, listener: Arc<Stdout>, asked: serde_json::Value) {
-    use std::collections::HashMap;
-    static SHOWN: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+    let Some(notifier) = Notifier::get(mothrix, listener) else {
+        return;
+    };
     let room = asked["room"].as_str().unwrap_or_default().to_owned();
     // As nsh sends its own: a click on the notification itself is the
     // "default" action, without a label (with one, shells such as
-    // Noctalia show a button instead and a click on the notification does
-    // nothing); the app's desktop entry; the text without markup.
+    // Noctalia show a button instead); the app's desktop entry; the text
+    // without markup.
     let body = asked["body"].as_str().unwrap_or_default();
     let body = body
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let mut notification = notify_rust::Notification::new();
-    notification
-        .appname("mothrix")
-        .summary(asked["title"].as_str().unwrap_or("mothrix"))
-        .body(&body)
-        .hint(notify_rust::Hint::DesktopEntry(
-            "de.tmrk.mothrix.desktop".to_owned(),
-        ))
-        .action("default", "");
-    if let Some(id) = SHOWN
+    let title = asked["title"].as_str().unwrap_or("mothrix");
+    let replaces = notifier
+        .ids
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .get_or_insert_default()
-        .get(&room)
-    {
-        notification.id(*id);
+        .iter()
+        .find(|(_, r)| **r == room)
+        .map_or(0, |(id, _)| *id);
+    let hints = std::collections::HashMap::from([(
+        "desktop-entry",
+        zbus::zvariant::Value::from("de.tmrk.mothrix.desktop"),
+    )]);
+    let shown: zbus::Result<u32> = notifier.proxy.call(
+        "Notify",
+        &(
+            "mothrix",
+            replaces,
+            "",
+            title,
+            body.as_str(),
+            vec!["default", ""],
+            hints,
+            -1i32,
+        ),
+    );
+    match shown {
+        Ok(id) => {
+            mothrix_ffi::log_warning(&format!("notification {id} shown for {room}"));
+            let mut ids = notifier.ids.lock().unwrap_or_else(|p| p.into_inner());
+            ids.retain(|_, r| *r != room);
+            ids.insert(id, room);
+        }
+        Err(error) => mothrix_ffi::log_warning(&format!("no notification: {error}")),
     }
-    std::thread::spawn(move || {
-        let Ok(handle) = notification.show() else {
-            return;
-        };
-        SHOWN
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get_or_insert_default()
-            .insert(room.clone(), handle.id());
-        mothrix_ffi::log_warning(&format!("notification {} shown for {room}", handle.id()));
-        handle.wait_for_action(|action| {
-            mothrix_ffi::log_warning(&format!("notification for {room}: {action}"));
-            if action == "default" {
-                mothrix.open_from_notification(room.clone());
-                listener.on_event(r#"{"type":"raise"}"#.to_owned());
-                niri_focus_gui();
+}
+
+/// One connection to the notification service, for showing and for the
+/// clicks: some services (Noctalia's) send `ActionInvoked` only to the
+/// connection that showed the notification.
+#[cfg(target_os = "linux")]
+struct Notifier {
+    proxy: zbus::blocking::Proxy<'static>,
+    /// The notifications shown, by the service's id: their rooms.
+    ids: Arc<Mutex<std::collections::HashMap<u32, String>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl Notifier {
+    fn get(mothrix: Arc<Mothrix>, listener: Arc<Stdout>) -> Option<&'static Notifier> {
+        static NOTIFIER: std::sync::OnceLock<Option<Notifier>> = std::sync::OnceLock::new();
+        NOTIFIER
+            .get_or_init(|| match Notifier::connect(mothrix, listener) {
+                Ok(notifier) => Some(notifier),
+                Err(error) => {
+                    mothrix_ffi::log_warning(&format!("no notification service: {error}"));
+                    None
+                }
+            })
+            .as_ref()
+    }
+
+    fn connect(mothrix: Arc<Mothrix>, listener: Arc<Stdout>) -> zbus::Result<Notifier> {
+        let connection = zbus::blocking::Connection::session()?;
+        let proxy = zbus::blocking::Proxy::new(
+            &connection,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+        )?;
+        // Listened to before the first one shows, on this connection.
+        let clicks = proxy.receive_signal("ActionInvoked")?;
+        let ids: Arc<Mutex<std::collections::HashMap<u32, String>>> = Arc::default();
+        let rooms = ids.clone();
+        std::thread::spawn(move || {
+            for click in clicks {
+                let Ok((id, action)) = click.body().deserialize::<(u32, String)>() else {
+                    continue;
+                };
+                let room = rooms
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get(&id)
+                    .cloned();
+                mothrix_ffi::log_warning(&format!(
+                    "notification {id} clicked ({action}): {room:?}"
+                ));
+                if let (Some(room), "default") = (room, action.as_str()) {
+                    mothrix.open_from_notification(room);
+                    listener.on_event(r#"{"type":"raise"}"#.to_owned());
+                    niri_focus_gui();
+                }
             }
         });
-    });
+        Ok(Notifier { proxy, ids })
+    }
 }
 
 /// Under niri, focus the GUI's window through niri's IPC: on Wayland a
