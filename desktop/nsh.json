@@ -28,7 +28,8 @@
         "no_proxy",
         "APPDATA",
         "LOCALAPPDATA",
-        "MOTHRIX_NSH_NOTIFICATIONS"
+        "MOTHRIX_NSH_NOTIFICATIONS",
+        "NIRI_SOCKET"
       ]
     },
     "clipboard": true,

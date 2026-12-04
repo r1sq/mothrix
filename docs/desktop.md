@@ -36,7 +36,10 @@ client stays as it is; this is a second way to use the same accounts.
   the room and asks the screens to bring the window forward (`raise`).
   With nsh's own notifications a click activated the GTK app, and nsh's
   host then opened an empty window of its own (one the app cannot see or
-  close). Elsewhere nsh's `Notifications`, a press reported as `clicked
+  close). On Wayland the click's activation token goes to the engine,
+  so the GUI's window cannot come forward by itself; under niri the engine
+  focuses it through niri's IPC (`$NIRI_SOCKET`: the window whose pid is
+  its parent's, nsh's runner). Elsewhere nsh's `Notifications`, a press reported as `clicked
   <room>`.
 - Not on the desktop (yet): the camera, voice messages, the classic
   screens.

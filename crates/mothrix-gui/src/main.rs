@@ -228,9 +228,46 @@ fn notify(mothrix: Arc<Mothrix>, listener: Arc<Stdout>, asked: serde_json::Value
             if action == "default" {
                 mothrix.open_from_notification(room.clone());
                 listener.on_event(r#"{"type":"raise"}"#.to_owned());
+                niri_focus_gui();
             }
         });
     });
+}
+
+/// Under niri, focus the GUI's window through niri's IPC: on Wayland a
+/// window only comes forward with an activation token, which the click
+/// gave to this process, not to the GUI. The GUI is the window of this
+/// process's parent (nsh's runner). Elsewhere nothing happens.
+#[cfg(target_os = "linux")]
+fn niri_focus_gui() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    let Some(socket) = std::env::var_os("NIRI_SOCKET") else {
+        return;
+    };
+    let ask = |request: &serde_json::Value| -> Option<serde_json::Value> {
+        let mut stream = UnixStream::connect(&socket).ok()?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .ok()?;
+        writeln!(stream, "{request}").ok()?;
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).ok()?;
+        serde_json::from_str(&reply).ok()
+    };
+    let gui = std::os::unix::process::parent_id();
+    let Some(reply) = ask(&serde_json::json!("Windows")) else {
+        return;
+    };
+    let window = reply["Ok"]["Windows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|window| window["pid"].as_u64() == Some(u64::from(gui)))
+        .and_then(|window| window["id"].as_u64());
+    if let Some(id) = window {
+        let _ = ask(&serde_json::json!({"Action": {"FocusWindow": {"id": id}}}));
+    }
 }
 
 /// Elsewhere the screens show notifications themselves.
