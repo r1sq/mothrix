@@ -73,7 +73,8 @@ struct Root: View {
         .background(store.theme.bg)
         .foregroundStyle(store.theme.text)
         .preferredColorScheme(.dark)
-        .sheet(isPresented: Binding(get: { store.verify != nil }, set: { _ in })) {
+        // The nsh screens show verification themselves (Verify.tsx).
+        .sheet(isPresented: Binding(get: { store.verify != nil && !store.nshShown }, set: { _ in })) {
             VerifyView().environmentObject(store)
         }
         .notices()

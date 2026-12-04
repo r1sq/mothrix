@@ -191,6 +191,33 @@ export interface RoomDetails {
   can_set_avatar: boolean;
 }
 
+/** An account that is on this phone but did not start. */
+export interface Problem {
+  profile: string;
+  text: string;
+}
+
+/** Someone in the open room, for @-mentions. */
+export interface Member {
+  user_id: string;
+  name: string;
+}
+
+export interface EmojiGroup {
+  title: string;
+  /** The emoji and the words it is found by. */
+  emoji: [string, string][];
+}
+
+/** Emoji verification as Rust tells it. */
+export type Verify =
+  | { Incoming: { device: string } }
+  | "Waiting"
+  | { Emojis: [string, string][] }
+  | "Confirming"
+  | "Done"
+  | { Failed: string };
+
 export interface SignIn {
   busy: boolean;
   error: string | null;
@@ -226,6 +253,13 @@ export const recoveryKey = signal<string | null>(null);
 export const reveal = signal<string | null>(null);
 /** A message that came back unsent: its text, for the composer. */
 export const unsent = signal<{ room: string; text: string } | null>(null);
+export const problems = signal<Problem[]>([]);
+/** The open room's members (for @-mentions). */
+export const members = signal<Member[]>([]);
+/** Link previews by address: (title, description). */
+export const linkPreviews = signal<Record<string, [string, string]>>({});
+export const emojiGroups = signal<EmojiGroup[]>([]);
+export const verify = signal<Verify | null>(null);
 
 export function room(key: string | null): Room | undefined {
   return key ? rooms().find((room) => room.id === key) : undefined;
@@ -250,6 +284,11 @@ function handle(event: Event) {
         settings.set(s.settings);
         signIn.set(s.sign_in);
         favourites.set(s.favourites);
+        problems.set(s.problems ?? []);
+        members.set(s.members ?? []);
+        linkPreviews.set(s.link_previews ?? {});
+        emojiGroups.set(s.emoji ?? []);
+        verify.set(s.verify ?? null);
       });
       break;
     }
@@ -320,6 +359,18 @@ function handle(event: Event) {
       break;
     case "reveal":
       reveal.set(event.event_id);
+      break;
+    case "problems":
+      problems.set(event.problems);
+      break;
+    case "members":
+      if (event.room === openRoom()) members.set(event.members);
+      break;
+    case "link_preview":
+      linkPreviews.update((all) => ({ ...all, [event.url]: [event.title, event.description] }));
+      break;
+    case "verify":
+      verify.set(event.state ?? null);
       break;
     case "media_kept":
       // Saved, not opened (a kind iOS does not show): the share sheet.

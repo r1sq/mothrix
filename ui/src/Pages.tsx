@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MPL-2.0
+//
+// Pages a conversation opens above itself: forwarding a message into
+// another room, every emoji for a reaction, and a new poll. Rust checks
+// what is sent (a poll's answers, where a message may go).
+
+import { computed, Scroll, signal, Text, View, windowSize } from "nsh";
+import { AlertDialog, Input, NavPage, Switch } from "nsh/base";
+import { act, emojiGroups, favourites, rooms, type Room } from "./bridge";
+import { Group, Row } from "./Settings";
+import { header } from "./theme";
+
+const field = "h-11 rounded-xl bg-muted px-3 text-[17px] text-foreground";
+
+/** Rooms a message can go to: joined ones, no spaces, found by name. */
+export function ForwardPage(props: { event_id: string; onDone: () => void }) {
+  const query = signal("");
+  const found = computed(() => {
+    const q = query().trim().toLowerCase();
+    return rooms()
+      .filter((room) => !room.is_space && !room.is_invite)
+      .filter((room) => !q || room.name.toLowerCase().includes(q))
+      .slice(0, 80);
+  });
+  const send = async (room: Room) => {
+    const answer = await AlertDialog.show({
+      title: `Forward to ${room.name}?`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "ok", label: "Forward", role: "default" },
+      ],
+    });
+    if (answer.action !== "ok") return;
+    act("forward", { event_id: props.event_id, room: room.id });
+    props.onDone();
+  };
+  return (
+    <NavPage headerStyle={header()} title="Forward to" headerBackTitle="">
+      <View class="flex-1 bg-background">
+        <View class="px-4 pt-3 pb-1">
+          <Input
+            class={field}
+            placeholder="Room or person"
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChange={({ value }: { value: string }) => query.set(value)}
+          />
+        </View>
+        <Scroll class="flex-1" contentClass="pb-12">
+          {() => (
+            <Group title="Rooms">
+              {found().map((room, index) => (
+                <Row label={room.name} value={room.is_dm ? "direct" : ""} onPress={() => void send(room)} last={index === found().length - 1} />
+              ))}
+            </Group>
+          )}
+        </Scroll>
+      </View>
+    </NavPage>
+  );
+}
+
+/** Every emoji by group, found by its words; the favourites first. */
+export function EmojiPage(props: { onPick: (emoji: string) => void }) {
+  const query = signal("");
+  const cell = Math.floor((windowSize().width - 24) / 8);
+  const shown = computed(() => {
+    const q = query().trim().toLowerCase();
+    if (q) {
+      const hits = emojiGroups()
+        .flatMap((group) => group.emoji)
+        .filter(([, words]) => words.includes(q))
+        .map(([emoji]) => emoji);
+      return [{ title: "Found", emoji: hits.slice(0, 120) }];
+    }
+    return [
+      { title: "Taken most", emoji: favourites() },
+      ...emojiGroups().map((group) => ({ title: group.title, emoji: group.emoji.map(([emoji]) => emoji) })),
+    ];
+  });
+  return (
+    <NavPage headerStyle={header()} title="Reaction" headerBackTitle="">
+      <View class="flex-1 bg-background">
+        <View class="px-4 pt-3 pb-1">
+          <Input
+            class={field}
+            placeholder="Find an emoji"
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChange={({ value }: { value: string }) => query.set(value)}
+          />
+        </View>
+        <Scroll class="flex-1" contentClass="px-3 pb-12">
+          {() =>
+            shown().map((group) =>
+              group.emoji.length ? (
+                <View class="pt-3">
+                  <Text class="px-1 pb-1 text-[13px] text-muted-foreground">{group.title.toUpperCase()}</Text>
+                  <View class="flex-row flex-wrap">
+                    {group.emoji.map((emoji) => (
+                      <View
+                        role="button"
+                        accessibilityLabel={emoji}
+                        onPress={() => props.onPick(emoji)}
+                        class="items-center justify-center rounded-lg active:bg-accent"
+                        style={{ width: cell, height: cell }}
+                      >
+                        <Text class="text-[28px]">{emoji}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : null,
+            )
+          }
+        </Scroll>
+      </View>
+    </NavPage>
+  );
+}
+
+/** A new poll: the question, its answers, one or several, results now or at the end. */
+export function PollPage(props: { onDone: () => void }) {
+  const question = signal("");
+  // The fields keep their own text (drawn again only when one is added).
+  const texts: string[] = ["", ""];
+  const count = signal(2);
+  const multiple = signal(false);
+  const hidden = signal(false);
+  const create = () => {
+    const filled = texts.map((answer) => answer.trim()).filter(Boolean);
+    act("create_poll", { question: question().trim(), answers: filled, multiple: multiple(), hidden: hidden() });
+    props.onDone();
+  };
+  const toggle = (label: string, value: () => boolean, set: (v: boolean) => void, last: boolean) => (
+    <Row label={label} last={last}>
+      <Switch
+        checked={value()}
+        onChange={() => set(!value())}
+        accessibilityLabel={label}
+        hitSlop={8}
+        trackClass="w-[51px] h-[31px] rounded-full p-[2px] bg-muted checked:bg-primary transition-colors duration-200"
+        thumbClass="w-[27px] h-[27px] rounded-full bg-white shadow-sm checked:translate-x-5 transition-transform duration-200"
+      />
+    </Row>
+  );
+  return (
+    <NavPage
+      headerStyle={header()}
+      title="New poll"
+      headerBackTitle=""
+      headerRight={
+        <View role="button" onPress={create}>
+          <Text class="text-primary font-semibold">Create</Text>
+        </View>
+      }
+    >
+      <Scroll class="flex-1 bg-background" contentClass="pb-12" keyboardDismissMode="interactive">
+        <View class="gap-2 px-4 pt-4">
+          <Text class="px-1 text-[13px] text-muted-foreground">QUESTION</Text>
+          <Input class={field} placeholder="What do you ask?" onChange={({ value }: { value: string }) => question.set(value)} />
+          <Text class="px-1 pt-3 text-[13px] text-muted-foreground">ANSWERS</Text>
+          {() =>
+            Array.from({ length: count() }, (_, index) => (
+              <Input
+                class={field}
+                placeholder={`Answer ${index + 1}`}
+                defaultValue={texts[index]}
+                onChange={({ value }: { value: string }) => (texts[index] = value)}
+              />
+            ))
+          }
+          <View
+            role="button"
+            onPress={() => {
+              texts.push("");
+              count.set(texts.length);
+            }}
+            class="px-1 py-2"
+          >
+            <Text class="text-primary text-[16px]">+ Another answer</Text>
+          </View>
+        </View>
+        <Group title="How">
+          {() => toggle("Several answers", multiple, (v) => multiple.set(v), false)}
+          {() => toggle("Results only when it ends", hidden, (v) => hidden.set(v), true)}
+        </Group>
+      </Scroll>
+    </NavPage>
+  );
+}

@@ -16,7 +16,8 @@ longbridge/nsh: TSX screens drawn with UIKit, Android views, AppKit, GTK
   (`host.post("act")`). The store, push, the notification and share
   extensions, the Keychain and pausing in the background are unchanged
   Swift. What the screens cannot do themselves is a host call:
-  `pickPhoto`, `pickFile`, `share`, `classic`.
+  `pickPhoto`, `pickFile`, `pickAvatar`, `camera`, `voiceStart`,
+  `voiceSend`, `voiceCancel`, `share`, `classic`.
 - `ios/fetch-nsh.sh dev|release` fetches nsh 0.8.0 on the Mac (the CLI
   and the iOS SDK, checksums checked), copies one framework into
   `ios/build/` and builds `ui/` into the app (`build/nsh`). The iOS
@@ -53,20 +54,27 @@ there. `nsh check` in `ui/` type checks (no Node needed).
 
 ## What works (seen in the simulator, against the test server)
 
-Room list (titled mothrix; sections with their subsections indented, pictures or
-initials or nothing beside each room, newest message and time, badges,
-long press: pin, read, low priority; a bar at the bottom, in reach of the
-thumb: settings, the unread filter, search, new chat or room, joining), conversations (bubbles grouped by sender, Rust's styled
-text, code blocks, replies, reactions (a long press on one, or "Who
-reacted" in a message's menu, says who), "read by" under a message
-(unless read receipts are off), polls with vote bars, who voted, and ending,
-pictures, files, threads, the pinned messages, editing, deleting,
-sending photos and files), room info (notifications, rename, topic,
-invite, members, leave, the room's picture), search in a room or everywhere, settings
-(accounts: adding, signing out, your picture, verifying, key backup, recovery key;
-themes; the switches), a welcome page that signs in.
-
-Verification is still the SwiftUI sheet, over the nsh screens.
+Room list (titled mothrix; sections with their subsections indented,
+pictures or initials or nothing beside each room, newest message and
+time, badges; long press: pin, read, low priority, move to an own
+section; a bar at the bottom, in reach of the thumb: settings, the
+unread filter, search, new chat or room, joining; with several accounts,
+one account's rooms or all; an invitation asks to join or decline),
+conversations (bubbles grouped by sender, Rust's styled text, code
+blocks, replies, reactions (a long press on one, or "Who reacted" in a
+message's menu, says who; "More reactions…" has every emoji, found by
+name), "read by" under a message (unless read receipts are off), link
+previews, polls with vote bars, who voted, and ending, pictures, files,
+threads, the pinned messages, editing, deleting, forwarding, @-mentions
+from the room's members; sending photos, a photo taken now, files, voice
+messages and new polls), room info (notifications, rename, topic, the
+room's picture, invite, members, leave), search in a room or everywhere,
+a search hit or a reply's original scrolled to and marked, settings
+(accounts: adding, signing out, your picture, verifying, key backup,
+recovery key; accounts that did not start, and removing them; own
+sections: also in the unread view, moving, renaming, removing; themes;
+the switches), emoji verification as a sheet of its own, a welcome page
+that signs in.
 
 ## What nsh 0.8 did that we worked around
 
@@ -90,14 +98,9 @@ Verification is still the SwiftUI sheet, over the nsh screens.
 
 ## Open
 
-- Written while the Mac could not be reached, never run: setting your own
-  or a room's picture, the accounts' pictures in Settings, "read by",
-  who reacted and who voted (the Rust side has tests).
+- Pictures beside messages and members (the core fetches rooms' and
+  accounts' own pictures only), and who is writing in the room list.
 - Never run on a phone but through TestFlight builds of the branch; how
   nsh behaves while iOS suspends the app is not documented and not seen.
-- Jumping to a message (a search hit, a reply's original) opens its room
-  but does not scroll to it: the `Scroll` keeps no row positions.
-- Voice messages, the camera, link previews, typing indicators in the
-  list, and sending into a thread from the room's menu are SwiftUI only.
 - The SwiftUI screens and the nsh ones both stay in the app; one of them
   would go before this could be merged.

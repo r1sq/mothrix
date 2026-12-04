@@ -5,7 +5,7 @@
 
 import { Clipboard, effect, host, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, NavPage, Switch } from "nsh/base";
-import { act, accounts, avatars, recoveryKey, settings, signIn, type Account } from "./bridge";
+import { act, accounts, avatars, problems, recoveryKey, settings, signIn, type Account, type Problem } from "./bridge";
 import { colorOf, header } from "./theme";
 
 export function Group(props: { title: string; footer?: string; children: JSX.Element }) {
@@ -137,6 +137,76 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
   );
 }
 
+/** An account on this phone that did not start: why, and removing it. */
+function ProblemRow(props: { problem: Problem; last: boolean }) {
+  const remove = async () => {
+    const answer = await AlertDialog.show({
+      title: `Remove ${props.problem.profile}?`,
+      description: "This phone forgets the account and its keys, and signs the device out where the server can be told.",
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "remove", label: "Remove", role: "destructive" },
+      ],
+    });
+    if (answer.action === "remove") act("remove_account", { profile: props.problem.profile });
+  };
+  return (
+    <View class={`flex-row items-center gap-3 px-4 py-2.5 ${props.last ? "" : "border-b border-border/60"}`}>
+      <Text class="flex-1 text-[14px] text-destructive">{props.problem.text}</Text>
+      <View role="button" onPress={remove} class="px-2 py-1">
+        <Text class="text-[15px] text-destructive">Remove</Text>
+      </View>
+    </View>
+  );
+}
+
+/** One own section: kept in the unread view or not, moved, renamed, removed. */
+async function sectionActions(name: string, index: number, count: number) {
+  const prefs = settings()?.prefs;
+  const kept = prefs?.unread_sections.includes(name) ?? false;
+  const answer = await AlertDialog.show({
+    title: name,
+    presentation: "actionSheet",
+    actions: [
+      { id: "unread", label: kept ? "Not in the unread view" : "Also in the unread view" },
+      ...(index > 0 ? [{ id: "up", label: "Move up" }] : []),
+      ...(index < count - 1 ? [{ id: "down", label: "Move down" }] : []),
+      { id: "rename", label: "Rename…" },
+      { id: "remove", label: "Remove", role: "destructive" as const },
+      { id: "cancel", label: "Cancel", role: "cancel" as const },
+    ],
+  });
+  if (answer.action === "unread" && prefs) {
+    const sections = kept ? prefs.unread_sections.filter((s) => s !== name) : [...prefs.unread_sections, name];
+    act("prefs", { prefs: { ...prefs, unread_sections: sections } });
+  }
+  if (answer.action === "up") act("move_section", { name, down: false });
+  if (answer.action === "down") act("move_section", { name, down: true });
+  if (answer.action === "rename") {
+    const typed = await AlertDialog.show({
+      title: "Rename section",
+      input: { placeholder: "Its name", defaultValue: name, required: true },
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "ok", label: "Rename", role: "default" },
+      ],
+    });
+    const to = typed.value?.trim();
+    if (typed.action === "ok" && to && to !== name) act("rename_section", { from: name, to });
+  }
+  if (answer.action === "remove") {
+    const sure = await AlertDialog.show({
+      title: `Remove ${name}?`,
+      description: "Its rooms go back to where they were listed before.",
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "remove", label: "Remove", role: "destructive" },
+      ],
+    });
+    if (sure.action === "remove") act("remove_section", { name });
+  }
+}
+
 export function AddAccount() {
   const server = signal("");
   const user = signal("");
@@ -205,6 +275,11 @@ export function SettingsPage() {
             ))
           }
           {() =>
+            problems().map((problem, index) => (
+              <ProblemRow problem={problem} last={false} />
+            ))
+          }
+          {() =>
             adding() ? (
               <AddAccount />
             ) : (
@@ -214,6 +289,24 @@ export function SettingsPage() {
             )
           }
         </Group>
+        {() => {
+          const sections = settings()?.sections ?? [];
+          if (!sections.length) return null;
+          const kept = settings()?.prefs.unread_sections ?? [];
+          return (
+            <Group title="Own sections" footer="● also in the unread view. Rooms go into a section from their menu in the list (long press).">
+              {sections.map((name, index) => (
+                <Row
+                  label={`${kept.includes(name) ? "● " : ""}${name}`}
+                  onPress={() => void sectionActions(name, index, sections.length)}
+                  last={index === sections.length - 1}
+                >
+                  <Text class="text-muted-foreground text-[17px]">›</Text>
+                </Row>
+              ))}
+            </Group>
+          );
+        }}
         <Group title="Theme">
           {() =>
             (settings()?.themes ?? []).map((name, index, all) => (

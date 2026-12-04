@@ -28,6 +28,8 @@ import {
   act,
   favourites,
   items,
+  linkPreviews,
+  members,
   opened,
   pictures,
   reveal,
@@ -36,6 +38,7 @@ import {
   typing,
   unsent,
   type Block,
+  type Member,
   type Message,
   type Poll,
   type Reaction,
@@ -61,6 +64,57 @@ function continues(list: Message[], index: number): boolean {
     ["Text", "Emote", "Notice", "Media"].includes(before.kind) &&
     message.ts_ms - before.ts_ms < 5 * 60 * 1000
   );
+}
+
+/** A page the conversation opens above itself. */
+export type Page = { name: "forward"; event_id: string } | { name: "emoji"; event_id: string } | { name: "poll" };
+
+/** A reaction given: counted among the emoji taken most. */
+function react(m: Message, key: string) {
+  act("react", { event_id: m.event_id, key });
+  act("used_emoji", { emoji: key });
+}
+
+/** The first link of a message (its runs' links, else an address in the text). */
+function firstLink(m: Message): string | null {
+  for (const block of m.blocks) {
+    if (block.type !== "text") continue;
+    for (const run of block.runs) if (run.link?.startsWith("http")) return run.link;
+  }
+  return m.body.match(/https?:\/\/[^\s<>"]+/)?.[0] ?? null;
+}
+
+/** Links whose preview was asked for (Rust asks the server once too). */
+const previewsAsked = new Set<string>();
+
+function LinkCard(props: { url: string; own: boolean }) {
+  if (settings()?.prefs.link_previews === false) return null;
+  if (!previewsAsked.has(props.url)) {
+    previewsAsked.add(props.url);
+    act("preview_link", { url: props.url });
+  }
+  return () => {
+    const preview = linkPreviews()[props.url];
+    if (!preview || !(preview[0] || preview[1])) return null;
+    return (
+      <View
+        role="button"
+        onPress={() => openUrl(props.url)}
+        class={`mt-1.5 border-l-2 pl-2 ${props.own ? "border-primary-foreground/60" : "border-primary"}`}
+      >
+        {preview[0] ? (
+          <Text class={`line-clamp-2 text-[14px] font-semibold ${props.own ? "text-primary-foreground" : "text-foreground"}`}>
+            {preview[0]}
+          </Text>
+        ) : null}
+        {preview[1] ? (
+          <Text class={`line-clamp-3 text-[13px] ${props.own ? "text-primary-foreground/80" : "text-muted-foreground"}`}>
+            {preview[1]}
+          </Text>
+        ) : null}
+      </View>
+    );
+  };
 }
 
 /** What the message box is doing besides writing a new message. */
@@ -133,7 +187,7 @@ function Reactions(props: { message: Message; own: boolean }) {
       {props.message.reactions.map((reaction) => (
         <View
           role="button"
-          onPress={() => act("react", { event_id: props.message.event_id, key: reaction.key })}
+          onPress={() => react(props.message, reaction.key)}
           onLongPress={() => showReactions(props.message)}
           accessibilityLabel={`${reaction.key} from ${whoReacted(reaction)}`}
           class={`flex-row items-center gap-1 rounded-full px-2 py-0.5 border ${
@@ -165,7 +219,14 @@ async function confirmDelete(m: Message) {
   if (answer.action === "delete") act("delete", { event_id: m.event_id });
 }
 
-function Bubble(props: { message: Message; first: boolean; picture?: string; onMode: (mode: Mode) => void }) {
+function Bubble(props: {
+  message: Message;
+  first: boolean;
+  picture?: string;
+  marked: boolean;
+  onMode: (mode: Mode) => void;
+  onPage: (page: Page) => void;
+}) {
   const m = props.message;
   const own = m.is_own;
   const menu = () => {
@@ -180,19 +241,23 @@ function Bubble(props: { message: Message; first: boolean; picture?: string; onM
           .slice(0, 6)
           .map((emoji) => ({ id: `react:${emoji}`, label: emoji })),
       });
+      entries.push({ id: "emoji", label: "More reactions…", icon: "face.smiling" });
     }
     if (can.reply) entries.push({ id: "reply", label: "Reply", icon: "arrowshape.turn.up.left" });
     if (m.reactions.length) entries.push({ id: "reactions", label: "Who reacted", icon: "face.smiling" });
     if (can.thread) entries.push({ id: "thread", label: m.thread ? "Open thread" : "Reply in thread", icon: "bubble.left.and.bubble.right" });
     if (can.edit) entries.push({ id: "edit", label: "Edit", icon: "pencil" });
     if (can.copy) entries.push({ id: "copy", label: "Copy", icon: "doc.on.doc" });
+    if (can.forward) entries.push({ id: "forward", label: "Forward…", icon: "arrowshape.turn.up.right" });
     if (can.open_media) entries.push({ id: "open", label: "Open", icon: "arrow.up.forward.square" });
     if (can.pin) entries.push({ id: "pin", label: m.pinned ? "Unpin" : "Pin", icon: m.pinned ? "pin.slash" : "pin" });
     if (can.delete) entries.push({ id: "delete", label: "Delete", icon: "trash", destructive: true });
     return entries;
   };
   const choose = ({ id }: { id: string }) => {
-    if (id.startsWith("react:")) act("react", { event_id: m.event_id, key: id.slice(6) });
+    if (id.startsWith("react:")) react(m, id.slice(6));
+    else if (id === "emoji") props.onPage({ name: "emoji", event_id: m.event_id });
+    else if (id === "forward") props.onPage({ name: "forward", event_id: m.event_id });
     else if (id === "reply") props.onMode({ reply: m });
     else if (id === "reactions") showReactions(m);
     else if (id === "edit") props.onMode({ edit: m });
@@ -236,7 +301,7 @@ function Bubble(props: { message: Message; first: boolean; picture?: string; onM
             </View>
           ) : (
             <View
-              class={`px-3.5 py-2 ${bubbleClass} ${m.pending ? "opacity-60" : ""}`}
+              class={`px-3.5 py-2 ${bubbleClass} ${m.pending ? "opacity-60" : ""} ${props.marked ? "border-2 border-primary" : ""}`}
               style={{ maxWidth: width }}
             >
               {m.reply ? (
@@ -268,6 +333,10 @@ function Bubble(props: { message: Message; first: boolean; picture?: string; onM
               ) : (
                 <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
               )}
+              {(() => {
+                const url = m.kind === "Text" || m.kind === "Notice" ? firstLink(m) : null;
+                return url ? <LinkCard url={url} own={own} /> : null;
+              })()}
               <View class="flex-row justify-end items-center gap-1 mt-0.5">
                 {m.pinned ? <Text class={`text-[11px] ${faint}`}>📌</Text> : null}
                 {m.edited ? <Text class={`text-[11px] ${faint}`}>edited</Text> : null}
@@ -365,7 +434,14 @@ function PollCard(props: { message: Message }) {
   );
 }
 
-function Row(props: { message: Message; first: boolean; picture?: string; onMode: (mode: Mode) => void }) {
+function Row(props: {
+  message: Message;
+  first: boolean;
+  picture?: string;
+  marked: boolean;
+  onMode: (mode: Mode) => void;
+  onPage: (page: Page) => void;
+}) {
   const m = props.message;
   if (typeof m.kind === "object") return <PollCard message={m} />;
   switch (m.kind) {
@@ -386,11 +462,52 @@ function Row(props: { message: Message; first: boolean; picture?: string; onMode
     case "Undecryptable":
       return <Centered text={`${m.sender_name}: could not decrypt this message yet`} />;
     default:
-      return <Bubble message={m} first={props.first} picture={props.picture} onMode={props.onMode} />;
+      return (
+        <Bubble
+          message={m}
+          first={props.first}
+          picture={props.picture}
+          marked={props.marked}
+          onMode={props.onMode}
+          onPage={props.onPage}
+        />
+      );
   }
 }
 
-function Composer(props: { mode: () => Mode; done: () => void; sent: () => void }) {
+/** Recording a voice message: how long so far (the Swift host records). */
+function VoiceBar(props: { onDone: () => void }) {
+  const started = Date.now();
+  const seconds = signal(0);
+  const timer = setInterval(() => seconds.set(Math.floor((Date.now() - started) / 1000)), 250);
+  const end = (send: boolean) => {
+    clearInterval(timer);
+    void host.call(send ? "voiceSend" : "voiceCancel").catch(() => {});
+    props.onDone();
+  };
+  return (
+    <View class="flex-row items-center gap-3 px-4 py-3">
+      <View class="w-3 h-3 rounded-full bg-destructive" />
+      <Text class="flex-1 text-[16px] text-foreground">
+        {() => `${Math.floor(seconds() / 60)}:${String(seconds() % 60).padStart(2, "0")}`}
+      </Text>
+      <View role="button" onPress={() => end(false)} class="px-3 py-2">
+        <Text class="text-[16px] text-muted-foreground">Cancel</Text>
+      </View>
+      <View role="button" onPress={() => end(true)} class="px-4 py-2 rounded-full bg-primary">
+        <Text class="text-[16px] font-semibold text-primary-foreground">Send</Text>
+      </View>
+    </View>
+  );
+}
+
+/** The @-word being written at the end of the text, if any. */
+function mentionQuery(text: string): string | null {
+  const match = text.match(/(?:^|\s)@([^\s@]*)$/);
+  return match ? match[1] : null;
+}
+
+function Composer(props: { mode: () => Mode; done: () => void; sent: () => void; onPage: (page: Page) => void }) {
   // The box keeps its own text (a round trip per key would lose keys);
   // this follows it, and the ref empties or fills it.
   const text = signal("");
@@ -402,6 +519,23 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void 
     box?.insertText(value);
   };
   const height = signal(36);
+  // Who was completed with @: sent as mentioned while their name stays.
+  let mentioned: Member[] = [];
+  const recording = signal(false);
+  const suggestions = computed(() => {
+    const query = mentionQuery(text());
+    if (query === null) return [];
+    const q = query.toLowerCase();
+    return members()
+      .filter((member) => member.name.toLowerCase().includes(q) || member.user_id.toLowerCase().includes(q))
+      .slice(0, 5);
+  });
+  const mention = (member: Member) => {
+    const current = untracked(text);
+    const query = mentionQuery(current) ?? "";
+    replaceText(`${current.slice(0, current.length - query.length - 1)}@${member.name} `);
+    if (!mentioned.some((m) => m.user_id === member.user_id)) mentioned.push(member);
+  };
   // Others are told when writing starts and stops, not at every key.
   let writing = false;
   const tellWriting = (now: boolean) => {
@@ -435,9 +569,11 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void 
     const body = text().trim();
     if (!body) return;
     const mode = props.mode();
-    if (mode && "reply" in mode) act("reply", { event_id: mode.reply.event_id, text: body });
-    else if (mode && "edit" in mode) act("edit", { event_id: mode.edit.event_id, text: body });
-    else act("send", { text: body });
+    const mentions = mentioned;
+    mentioned = [];
+    if (mode && "reply" in mode) act("reply", { event_id: mode.reply.event_id, text: body, mentions });
+    else if (mode && "edit" in mode) act("edit", { event_id: mode.edit.event_id, text: body, mentions });
+    else act("send", { text: body, mentions });
     replaceText("");
     text.set("");
     props.done();
@@ -449,15 +585,37 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void 
       presentation: "actionSheet",
       actions: [
         { id: "photo", label: "Photo or video" },
+        { id: "camera", label: "Take a photo" },
+        { id: "voice", label: "Voice message" },
         { id: "file", label: "File" },
+        { id: "poll", label: "Poll" },
         { id: "cancel", label: "Cancel", role: "cancel" },
       ],
     });
     if (answer.action === "photo") void host.call("pickPhoto").catch(() => {});
+    if (answer.action === "camera") void host.call("camera").catch(() => {});
     if (answer.action === "file") void host.call("pickFile").catch(() => {});
+    if (answer.action === "poll") props.onPage({ name: "poll" });
+    if (answer.action === "voice") {
+      // The host answers once the microphone records (or says why not).
+      const started = await host.call<boolean>("voiceStart").catch(() => false);
+      if (started) recording.set(true);
+    }
   };
   return (
     <View class="border-t border-border bg-background pb-[env(safe-area-inset-bottom)]">
+      {() =>
+        suggestions().length ? (
+          <View class="px-3 pt-2 gap-1">
+            {suggestions().map((member) => (
+              <View role="button" onPress={() => mention(member)} class="flex-row items-center gap-2 px-2 py-1.5 rounded-lg active:bg-accent">
+                <Text class="text-[15px] font-semibold text-foreground">{member.name}</Text>
+                <Text class="flex-1 text-[13px] text-muted-foreground line-clamp-1">{member.user_id}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null
+      }
       {() => {
         const mode = props.mode();
         if (!mode) return null;
@@ -484,6 +642,7 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void 
           </View>
         );
       }}
+      {() => (recording() ? <VoiceBar onDone={() => recording.set(false)} /> : null)}
       <View class="flex-row items-end gap-2 px-3 py-2">
         <View role="button" onPress={attach} class="w-9 h-9 rounded-full items-center justify-center bg-muted">
           <Text class="text-[22px] leading-[24px] text-foreground">+</Text>
@@ -517,7 +676,12 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void 
   );
 }
 
-export function Conversation(props: { room: string; thread?: string | null; onInfo?: () => void }) {
+export function Conversation(props: {
+  room: string;
+  thread?: string | null;
+  onInfo?: () => void;
+  onPage: (page: Page) => void;
+}) {
   const mode = signal<Mode>(null);
   const pinnedView = props.thread === "pinned";
   const title = () =>
@@ -562,10 +726,26 @@ export function Conversation(props: { room: string; thread?: string | null; onIn
       setTimeout(() => scroller?.scrollToEnd({ animated: false }), 50);
     }
   });
-  // A message asked for (a search hit, a reply's original): marked for a
-  // moment; the scroll view keeps no positions of rows to jump to yet.
+  // Where each message is in the scroll view (its rows' layout), to jump to.
+  const rowTop = new Map<string, number>();
+  // A message asked for (a search hit, a reply's original): scrolled to and
+  // marked for a moment, once it is laid out (it may come with older ones).
   effect(() => {
-    if (reveal()) setTimeout(() => reveal.set(null), 2000);
+    const id = reveal();
+    if (!id) return;
+    let tries = 0;
+    const jump = () => {
+      const top = rowTop.get(id);
+      if (top !== undefined) {
+        atEnd = false;
+        scroller?.scrollTo({ y: Math.max(0, top - 120), animated: true });
+      } else if (tries++ < 10) {
+        setTimeout(jump, 200);
+      }
+    };
+    setTimeout(jump, 100);
+    const timer = setTimeout(() => reveal.set(null), 2500);
+    return () => clearTimeout(timer);
   });
   return (
     <NavPage
@@ -607,7 +787,16 @@ export function Conversation(props: { room: string; thread?: string | null; onIn
               </View>
             ) : (
               shown().map((m) => (
-                <Row message={m} first={firsts().has(keyOf(m))} picture={m.picture} onMode={(next) => mode.set(next)} />
+                <View onLayout={({ bounds }) => m.event_id && rowTop.set(m.event_id, bounds.origin.y)}>
+                  <Row
+                    message={m}
+                    first={firsts().has(keyOf(m))}
+                    picture={m.picture}
+                    marked={reveal() === m.event_id}
+                    onMode={(next) => mode.set(next)}
+                    onPage={props.onPage}
+                  />
+                </View>
               ))
             )
           }
@@ -616,6 +805,7 @@ export function Conversation(props: { room: string; thread?: string | null; onIn
         {pinnedView ? null : (
           <Composer
             mode={mode}
+            onPage={props.onPage}
             done={() => mode.set(null)}
             sent={() => {
               atEnd = true;

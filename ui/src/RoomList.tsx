@@ -84,6 +84,7 @@ function RoomRow(props: { line: Line }) {
       { id: "pin", label: room?.favourite ? "Unpin" : "Pin", icon: room?.favourite ? "pin.slash" : "pin" },
       { id: "read", label: "Mark as read", icon: "checkmark.message", disabled: !hasNews() },
       { id: "low", label: room?.low_priority ? "Not low priority" : "Low priority", icon: "arrow.down.to.line" },
+      { id: "section", label: "Move to section…", icon: "folder" },
     ];
   };
   const choose = ({ id }: { id: string }) => {
@@ -92,6 +93,23 @@ function RoomRow(props: { line: Line }) {
     if (id === "pin") act("favourite", { room: room.id, value: !room.favourite });
     if (id === "read") act("mark_read", { room: room.id });
     if (id === "low") act("low_priority", { room: room.id, value: !room.low_priority });
+    if (id === "section") void moveToSection(room.id, room.name);
+  };
+  // An invitation is asked about: joined, declined, or left as it is.
+  const open = async () => {
+    const room = entry();
+    if (!room?.is_invite) return act("open", { room: key() });
+    const answer = await AlertDialog.show({
+      title: `Join ${room.name}?`,
+      description: "You were invited.",
+      actions: [
+        { id: "join", label: "Join", role: "default" },
+        { id: "decline", label: "Decline", role: "destructive" },
+        { id: "cancel", label: "Not now", role: "cancel" },
+      ],
+    });
+    if (answer.action === "join") act("accept_invitation", { room: room.id });
+    if (answer.action === "decline") act("leave", { room: room.id });
   };
   return (
     <ContextMenu
@@ -101,7 +119,7 @@ function RoomRow(props: { line: Line }) {
       trigger={
         <View
           role="button"
-          onPress={() => act("open", { room: key() })}
+          onPress={() => void open()}
           class="flex-row items-center gap-3 px-4 pt-2 active:bg-accent"
           style={{ paddingLeft: props.line.indent ? 32 : 16 }}
         >
@@ -137,6 +155,56 @@ function RoomRow(props: { line: Line }) {
       }
     />
   );
+}
+
+/** Into one of the own sections, a new one, or out of them. */
+async function moveToSection(room: string, name: string) {
+  const sections = settings()?.sections ?? [];
+  const answer = await AlertDialog.show({
+    title: `Move ${name} to`,
+    presentation: "actionSheet",
+    actions: [
+      ...sections.map((section) => ({ id: `to:${section}`, label: section })),
+      { id: "new", label: "New section…" },
+      { id: "none", label: "No own section" },
+      { id: "cancel", label: "Cancel", role: "cancel" as const },
+    ],
+  });
+  if (answer.action?.startsWith("to:")) act("move_to_section", { room, section: answer.action.slice(3) });
+  if (answer.action === "none") act("move_to_section", { room, section: null });
+  if (answer.action === "new") {
+    const typed = await AlertDialog.show({
+      title: "New section",
+      description: "A subsection is named Parent/Child.",
+      input: { placeholder: "Its name", required: true },
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "ok", label: "Move", role: "default" },
+      ],
+    });
+    const section = typed.value?.trim();
+    if (typed.action === "ok" && section) act("move_to_section", { room, section });
+  }
+}
+
+/** With several accounts: one account's rooms, or all. */
+async function chooseAccount() {
+  const all = accounts();
+  const shown = settings()?.account_filter ?? null;
+  const answer = await AlertDialog.show({
+    title: "Show the rooms of",
+    presentation: "actionSheet",
+    actions: [
+      { id: "all", label: shown === null ? "✓ All accounts" : "All accounts" },
+      ...all.map((a, index) => {
+        const label = a.own_name ? `${a.own_name} (${a.label})` : a.label;
+        return { id: String(index), label: shown === index ? `✓ ${label}` : label };
+      }),
+      { id: "cancel", label: "Cancel", role: "cancel" as const },
+    ],
+  });
+  if (answer.action === "all") act("show_account", { account: null });
+  else if (answer.action && answer.action !== "cancel") act("show_account", { account: Number(answer.action) });
 }
 
 /** Starting something new: a chat with someone, a room, or joining one;
@@ -284,6 +352,20 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
   return (
     <NavPage title="mothrix" headerLargeTitle>
       <View class="flex-1 bg-background">
+      {() => {
+        // One account's rooms only: said, with the way back to all.
+        const shown = settings()?.account_filter;
+        const account = shown == null ? undefined : accounts()[shown];
+        if (accounts().length < 2) return null;
+        return (
+          <View role="button" onPress={() => void chooseAccount()} class="flex-row items-center gap-2 px-5 py-2">
+            <Text class="flex-1 text-[14px] text-muted-foreground">
+              {account ? `Only ${account.own_name ?? account.label}` : `All ${accounts().length} accounts`}
+            </Text>
+            <Text class="text-[14px] font-semibold text-primary">{account ? "Show all" : "Choose"}</Text>
+          </View>
+        );
+      }}
       <List
         each={shown()}
         class="flex-1 bg-background"
@@ -315,7 +397,7 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
               return <RoomRow line={l} />;
             case "account":
               return (
-                <View class="flex-row items-center gap-2 px-5 pt-6 pb-1">
+                <View role="button" onPress={() => void chooseAccount()} class="flex-row items-center gap-2 px-5 pt-6 pb-1">
                   <View class="w-2 h-2 rounded-full bg-primary" />
                   <Text class="text-[20px] font-bold text-foreground">{l.label}</Text>
                 </View>

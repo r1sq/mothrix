@@ -44,6 +44,36 @@ final class NshBridge {
             self?.pickFile(for: store, in: store.conversation)
             reply.resolve()
         }
+        // A photo taken now, into the conversation it was asked in.
+        view.handle("camera") { [weak self, weak store] _, reply in
+            guard let store else { return reply.resolve() }
+            self?.takePhoto(for: store, in: store.conversation)
+            reply.resolve()
+        }
+        // A voice message: started (answered with whether it records),
+        // then sent or thrown away.
+        view.handle("voiceStart") { [weak self, weak store] _, reply in
+            guard let self, let store else { return reply.resolve(false) }
+            self.voiceStartedIn = store.conversation
+            self.recorder.start()
+            self.whenRecording(tries: 600) { started in
+                if !started, let problem = self.recorder.problem {
+                    store.notice = problem
+                    self.recorder.problem = nil
+                }
+                reply.resolve(started)
+            }
+        }
+        view.handle("voiceSend") { [weak self, weak store] _, reply in
+            if let self, let store, let voice = self.recorder.finish() {
+                store.sendVoice(voice.url, durationMs: voice.durationMs, waveform: voice.waveform, in: self.voiceStartedIn)
+            }
+            reply.resolve()
+        }
+        view.handle("voiceCancel") { [weak self] _, reply in
+            self?.recorder.cancel()
+            reply.resolve()
+        }
         // A new picture for an account (`account`) or a room (`room`).
         view.handle("pickAvatar") { [weak self, weak store] data, reply in
             guard let store else { return reply.resolve() }
@@ -71,6 +101,37 @@ final class NshBridge {
     }
 
     private var pickerDelegate: PickerDelegate?
+    private var cameraDelegate: CameraDelegate?
+    private let recorder = VoiceRecorder()
+    private var voiceStartedIn: Conversation?
+
+    /// Calls `done` once the recorder records (true) or gave up (false):
+    /// it asks for the microphone first, which waits for the user.
+    private func whenRecording(tries: Int, _ done: @escaping (Bool) -> Void) {
+        if recorder.recording { return done(true) }
+        if recorder.problem != nil || tries <= 0 { return done(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.whenRecording(tries: tries - 1, done) ?? done(false)
+        }
+    }
+
+    private func takePhoto(for store: Store, in place: Conversation) {
+        guard CameraPicker.available else {
+            store.notice = "This device has no camera."
+            return
+        }
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        let delegate = CameraDelegate { [weak store] image in
+            // As JPEG, like a picked photo: no location goes out.
+            if let jpeg = image?.jpegData(compressionQuality: 0.85) {
+                store?.sendPicture(jpeg, name: "photo.jpg", in: place)
+            }
+        }
+        cameraDelegate = delegate
+        picker.delegate = delegate
+        present(picker)
+    }
 
     private func present(_ controller: UIViewController) {
         var top = view?.window?.rootViewController
@@ -222,5 +283,27 @@ final class PickerDelegate: NSObject, PHPickerViewControllerDelegate, UIDocument
         guard let url = urls.first, let data = try? Data(contentsOf: url) else { return }
         let name = url.lastPathComponent
         Task { @MainActor in self.send(data, name) }
+    }
+}
+
+/// Hands the camera's photo (or nothing, when cancelled) to `taken`.
+final class CameraDelegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    private let taken: @MainActor (UIImage?) -> Void
+
+    init(taken: @escaping @MainActor (UIImage?) -> Void) {
+        self.taken = taken
+    }
+
+    func imagePickerController(
+        _ picker: UIImagePickerController,
+        didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+    ) {
+        picker.dismiss(animated: true)
+        let image = info[.originalImage] as? UIImage
+        Task { @MainActor in self.taken(image) }
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
     }
 }
