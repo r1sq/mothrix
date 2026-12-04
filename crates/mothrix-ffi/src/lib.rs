@@ -138,6 +138,11 @@ fn running() -> Option<mpsc::UnboundedSender<Request>> {
         .and_then(mpsc::WeakUnboundedSender::upgrade)
 }
 
+/// Started by [`Mothrix::desktop`]: the store's passphrase goes into the
+/// system keyring there (the core says when there is none), not the
+/// iPhone's Keychain.
+static DESKTOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The accounts, running. One per app process.
 #[derive(uniffi::Object)]
 pub struct Mothrix {
@@ -164,6 +169,7 @@ impl Mothrix {
     /// and account locks (one process per account, as there), and
     /// attachments opened with the desktop's own viewer. Not for Swift.
     pub fn desktop(listener: Arc<dyn Listener>) -> Result<Arc<Self>, MothrixError> {
+        DESKTOP.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(data) = folders::data() {
             init_logging(&data, "gui");
         }
@@ -826,7 +832,10 @@ fn finish_sign_in(
             let signed_in = result.is_ok();
             view.sign_in_done(result.map(|client| accounts.signed_in(profile, label, client)));
             // The sign-in's own line about it goes away with the form.
-            if signed_in && mothrix_core::store_key::given().is_none() {
+            if signed_in
+                && mothrix_core::store_key::given().is_none()
+                && !DESKTOP.load(std::sync::atomic::Ordering::Relaxed)
+            {
                 view.say(
                     "Signed in, but the Keychain gave no passphrase: this account's \
                      encryption keys are kept without one on this phone.",

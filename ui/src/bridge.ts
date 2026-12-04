@@ -374,6 +374,9 @@ function handle(event: Event) {
     case "verify":
       verify.set(event.state ?? null);
       break;
+    case "notify":
+      transport.notify?.(event.room, event.title);
+      break;
     case "media_kept":
       // Saved, not opened (a kind iOS does not show): the share sheet; on
       // the desktop, where it is.
@@ -396,6 +399,9 @@ export interface Transport {
   send(json: string): void;
   /** Calls `handle` with each event, as JSON; then asks for everything (a snapshot). */
   start(handle: (json: string) => void): void;
+  /** A room has news to notify (Rust decided: not the one being read).
+   * The iPhone's push does it there. */
+  notify?(room: string, title: string): void;
 }
 
 /** The iPhone's: the Swift host (ios/App/NshHost.swift). */

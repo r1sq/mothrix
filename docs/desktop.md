@@ -28,8 +28,12 @@ client stays as it is; this is a second way to use the same accounts.
   are picked with the system's file dialog, which the engine opens
   (`rfd`, through the desktop portal on Linux) and sends by path
   (`upload_path`, `set_avatar` with `path`).
+- Notifications: the View decides as everywhere (a room with news that
+  is not the one being read; `focus true|false` from the window), the
+  screens show them with nsh's `Notifications` (the room's name, its
+  newest message), and a press opens the room (`clicked <room>`).
 - Not on the desktop (yet): the camera, voice messages, the classic
-  screens, notifications on the desktop.
+  screens.
 
 - `mothrix-gui` is one program: built by `dev/gui-build.sh`, it carries
   nsh's runner and the screens (`nsh package --target linux` of
@@ -67,7 +71,7 @@ dev/gui-shot.sh wait:25 shot:list click:200,395 wait:6 shot:room
 
 ## Seen working (in docker, GTK, against the test server)
 
-The room list with pictures and sections, opening a room, its messages,
+A notification of a new message (with dunst), the room list with pictures and sections, opening a room, its messages,
 polls and reactions, sending with Enter, the message menu (right click)
 and reacting from it, the "+" sheet, room info, settings, search, going
 back.

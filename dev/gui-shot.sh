@@ -16,7 +16,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p target/dev/shots
-image=mothrix-gui-shot
+image=mothrix-gui-shot2
 if [ "${1:-}" != --inside ]; then
   ln -sf mothrix-gui target/debug/mothrix-engine
   if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -24,17 +24,24 @@ if [ "${1:-}" != --inside ]; then
 FROM debian:trixie
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
     libgtk-4-1 libwebkitgtk-6.0-4 libgraphene-1.0-0 xvfb xdotool imagemagick \
-    fonts-dejavu-core fonts-noto-color-emoji ca-certificates libgl1-mesa-dri dbus-x11 \
+    fonts-dejavu-core fonts-noto-color-emoji ca-certificates libgl1-mesa-dri dbus-x11 dunst \
     && rm -rf /var/lib/apt/lists/*
 DOCKERFILE
   fi
-  exec docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/home/me -e MOTHRIX_GUI \
+  exec docker run --rm --network host -u 0 -e HOME=/home/me -e MOTHRIX_GUI -e OWNER="$(id -u):$(id -g)" \
     -v "$PWD:/mothrix" -v "$HOME/.nsh:/home/me/.nsh" -w /mothrix "$image" \
     dev/gui-shot.sh --inside "$@"
 fi
 shift
+# A session bus and a notification daemon, for the GUI's notifications.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  exec dbus-run-session -- "$0" --inside "$@"
+fi
 Xvfb :8 -screen 0 1400x900x24 >/dev/null 2>&1 &
 sleep 1
+DISPLAY=:8 dunst >/dev/null 2>&1 &
+# What runs as root here goes back to its owner.
+trap 'chown -R "$OWNER" /mothrix/target/dev /home/me/.nsh 2>/dev/null' EXIT
 export DISPLAY=:8 LANG=C.UTF-8 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
 export XDG_CONFIG_HOME=/mothrix/target/dev/config XDG_DATA_HOME=/mothrix/target/dev/data XDG_CACHE_HOME=/mothrix/target/dev/cache
 export PATH="/mothrix/target/debug:$PATH"

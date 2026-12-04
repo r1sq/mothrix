@@ -6,8 +6,9 @@
 // `mothrix-engine` (a link to it beside them, found on PATH): then it is
 // the accounts for the GUI, and talks to the screens in lines: each line
 // on stdin is an action (`{"type": "send", …}`, as the iPhone app sends
-// them), `refresh` (everything again, as a snapshot), or a `pick` (see
-// `pick`); each event goes out on stdout (see `frame`). When stdin ends (the GUI closed), so does
+// them), `refresh` (everything again, as a snapshot), `focus true|false`
+// (the window's), `clicked <room>` (its notification was), or a `pick`
+// (see `pick`); each event goes out on stdout (see `frame`). When stdin ends (the GUI closed), so does
 // it. Nothing else may write to stdout: logs go to mothrix-gui.log.
 
 use std::io::{BufRead, Write};
@@ -218,6 +219,12 @@ fn engine() {
         let line = line.trim();
         if line == "refresh" {
             mothrix.refresh();
+        } else if let Some(focused) = line.strip_prefix("focus ") {
+            // The window gained or lost the focus: whether a room's news
+            // is notified (not the one being read).
+            mothrix.focus(focused == "true");
+        } else if let Some(room) = line.strip_prefix("clicked ") {
+            mothrix.open_from_notification(room.to_owned());
         } else if line.contains(r#""pick""#)
             && let Ok(asked) = serde_json::from_str::<serde_json::Value>(line)
             && asked["type"] == "pick"

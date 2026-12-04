@@ -32,6 +32,7 @@
     },
     "clipboard": true,
     "openUrl": true,
-    "windows": true
+    "windows": true,
+    "notifications": true
   }
 }

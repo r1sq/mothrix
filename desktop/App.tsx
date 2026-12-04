@@ -7,11 +7,12 @@
 // as JSON lines, the same JSON as the iPhone app's. It ends with the
 // window (its stdin closes).
 
-import { effect, mount, Text, untracked, View } from "nsh";
+import { effect, mount, Notifications, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { spawn } from "process";
-import { act, accounts, notice, openRoom, openThread, start, started, useTransport } from "../ui/src/bridge";
+import { act, accounts, notice, openRoom, openThread, room as roomOf, start, started, useTransport } from "../ui/src/bridge";
+import { plain } from "../ui/src/format";
 import { Conversation, type Subpage } from "../ui/src/Conversation";
 import { EmojiPage, ForwardPage, PollPage } from "../ui/src/Pages";
 import { RoomInfo } from "../ui/src/RoomInfo";
@@ -46,6 +47,25 @@ useTransport({
     });
     // The first snapshot comes by itself; this one is for a reload.
     engine.write("refresh\n");
+    // A notification pressed opens its room (the window comes to the front).
+    Notifications.on("press", ({ id }) => engine?.write(`clicked ${id}\n`));
+    void Notifications.requestPermission().catch(() => {});
+  },
+  // The room's name, and its newest message as the text: read a moment
+  // later, as the room list with it comes just after the news.
+  notify(room, title) {
+    setTimeout(() => {
+      const entry = roomOf(room);
+      const latest = entry?.latest;
+      // A sender not known by name yet: the name part of the id.
+      const name = latest?.sender.startsWith("@") ? latest.sender.slice(1).split(":")[0] : latest?.sender;
+      const sender = latest && !entry?.is_dm ? `${name}: ` : "";
+      void Notifications.show({
+        id: room,
+        title,
+        body: latest ? `${sender}${plain(latest.text)}` : "New messages",
+      }).catch(() => {});
+    }, 300);
   },
 });
 let engine: ReturnType<typeof spawn> | null = null;
@@ -99,8 +119,13 @@ function Desktop() {
     desktopBack.set(top.name === "none" || top.name === "chat" ? null : () => detail.pop());
   });
 
-  // Settings and search open on the right, over what is there.
-  const show = (route: Detail) => detail.setRoutes([...untracked(detail.routes), route]);
+  // Settings and search open on the right, over what is there; asked
+  // again, the one already open comes back to the top (not another one).
+  const show = (route: Detail) => {
+    const routes = untracked(detail.routes);
+    const at = routes.findIndex((open) => open.name === route.name);
+    detail.setRoutes(at >= 0 ? routes.slice(0, at + 1) : [...routes, route]);
+  };
 
   return (
     <View class="flex-1 bg-background">
@@ -202,7 +227,12 @@ function Desktop() {
 }
 
 mount(() => (
-  <Window id="main" defaultSize={{ width: 1180, height: 780 }}>
+  <Window
+    id="main"
+    defaultSize={{ width: 1180, height: 780 }}
+    // Whether the room shown is being read: news of it is not notified then.
+    onFocusChange={({ focused }) => engine?.write(`focus ${focused}\n`)}
+  >
     {Desktop}
   </Window>
 ));
