@@ -98,6 +98,11 @@ that signs in.
 
 ## Open
 
+- Not tried, for want of a way to in the simulator or the test server:
+  the verification sheet, link previews (the test server makes none),
+  accounts that did not start, a photo from the camera (the simulator's
+  takes none), and renaming, moving or removing an own section (the
+  simulator's list also holds a real account's sections).
 - Pictures beside messages and members (the core fetches rooms' and
   accounts' own pictures only), and who is writing in the room list.
 - Never run on a phone but through TestFlight builds of the branch; how
