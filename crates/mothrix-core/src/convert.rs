@@ -35,8 +35,24 @@ pub fn name_for(user_id: &str, names: &Names) -> String {
     names
         .get(user_id)
         .filter(|name| !name.is_empty())
-        .cloned()
+        .map(|name| as_a_name(name))
         .unwrap_or_else(|| localpart(user_id))
+}
+
+/// The most of a display name that is shown.
+const NAME_CHARS: usize = 64;
+
+/// A display name as it stands in a line: people choose them, and one of
+/// two thousand characters or of several lines would fill the screen
+/// wherever its owner is mentioned.
+pub fn as_a_name(name: &str) -> String {
+    let line = name.lines().find(|line| !line.trim().is_empty());
+    let mut chars = line.unwrap_or_default().trim().chars();
+    let mut short: String = chars.by_ref().take(NAME_CHARS).collect();
+    if chars.next().is_some() {
+        short.push('…');
+    }
+    short
 }
 
 /// (sender name, first line) of a message shown inside another: the one
@@ -237,7 +253,9 @@ pub fn convert(
     let sender_name = match event.sender_profile() {
         TimelineDetails::Ready(profile) => profile
             .display_name
-            .clone()
+            .as_deref()
+            .map(as_a_name)
+            .filter(|name| !name.is_empty())
             .unwrap_or_else(|| name_for(&sender_id, names)),
         _ => name_for(&sender_id, names),
     };

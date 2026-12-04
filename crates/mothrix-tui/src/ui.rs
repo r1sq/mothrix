@@ -1220,14 +1220,14 @@ fn draw_mentions(frame: &mut Frame, app: &mut App, composer: Rect) {
         return;
     }
     let theme = app.theme;
-    let height = rows.len() as u16 + 2;
+    let height = rows_for(rows.len(), 2);
     let widest = rows
         .iter()
         .map(|(main, detail)| main.width() + detail.width() + 4)
         .max()
-        .unwrap_or(0) as u16;
-    let width = (widest + 2)
-        .max(title.width() as u16 + 2)
+        .unwrap_or(0);
+    let width = rows_for(widest, 2)
+        .max(rows_for(title.width(), 2))
         .clamp(24, composer.width.saturating_sub(4).max(24));
     if composer.y < height || composer.width < width + 2 {
         return;
@@ -1238,6 +1238,12 @@ fn draw_mentions(frame: &mut Frame, app: &mut App, composer: Rect) {
         width,
         height,
     };
+    // Its frame and title take the click too: under them is a message
+    // nobody can see.
+    app.hits.push(Hit {
+        rect,
+        action: HitAction::Blocked,
+    });
     put(frame, Clear, rect);
     let block = panel(&theme, true).title(Line::from(Span::styled(
         title,
@@ -1395,7 +1401,7 @@ fn draw_verify(frame: &mut Frame, app: &mut App, area: Rect, state: VerifyState)
     };
     lines.push(Line::default());
 
-    let height = (lines.len() as u16 + 3).min(area.height.saturating_sub(2));
+    let height = rows_for(lines.len(), 3).min(area.height.saturating_sub(2));
     if width < 30 || height < 6 {
         return unseen(frame, app, area);
     }
@@ -1647,16 +1653,22 @@ fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &Settin
     let label_width = 26usize;
     let editing = settings.edit.clone();
 
-    for (index, setting) in Setting::ALL.into_iter().enumerate() {
+    // Where there is no room for all of them, the rows around the cursor
+    // (a row that is not seen is not changed either), above the note
+    // and the help.
+    let roomy = inner.height >= rows + 5;
+    let shown = match roomy {
+        true => rows,
+        false => inner.height.saturating_sub(3).max(1),
+    } as usize;
+    let first = (settings.cursor + 1).saturating_sub(shown);
+    for (index, setting) in Setting::ALL.into_iter().enumerate().skip(first).take(shown) {
         let name = setting.label();
         let row = Rect {
-            y: inner.y + 1 + index as u16,
+            y: inner.y + 1 + (index - first) as u16,
             height: 1,
             ..inner
         };
-        if row.y >= inner.bottom() {
-            break;
-        }
         let selected = index == settings.cursor;
         let mut style = Style::new().fg(theme.fg);
         if selected {
@@ -1688,7 +1700,7 @@ fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &Settin
     }
 
     let note_text = Setting::at(settings.cursor).note().unwrap_or_default();
-    if !note_text.is_empty() && inner.height > rows + 3 {
+    if !note_text.is_empty() && inner.height >= 4 {
         let note = Rect {
             y: inner.bottom() - 2,
             height: 1,
@@ -1717,7 +1729,7 @@ fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &Settin
         height: 1,
         ..inner
     };
-    if version.y > inner.y + rows {
+    if roomy {
         put(
             frame,
             Paragraph::new(Span::styled(
@@ -1728,6 +1740,20 @@ fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &Settin
             version,
         );
     }
+}
+
+/// The height (or width) for `count` entries and `more` beside them. A
+/// server says how many people a room has, and a number past what a
+/// screen can have is just the most there is.
+fn rows_for(count: usize, more: u16) -> u16 {
+    u16::try_from(count)
+        .unwrap_or(u16::MAX)
+        .saturating_add(more)
+}
+
+/// `part` of `whole` parts of a side of the screen, however large.
+fn share(side: u16, part: u32, whole: u32) -> u16 {
+    (u32::from(side) * part / whole) as u16
 }
 
 /// A row of clickable buttons, left to right from `x`.
@@ -2105,7 +2131,7 @@ fn draw_format_menu(frame: &mut Frame, app: &mut App, area: Rect, menu: crate::a
         .max()
         .unwrap_or(0);
     let width = (rows[0].1.width() + example_width + 3) as u16;
-    let height = rows.len() as u16 + 2;
+    let height = rows_for(rows.len(), 2);
     if area.width < width || area.height < height {
         return unseen(frame, app, area);
     }
@@ -2244,7 +2270,7 @@ fn draw_forward(frame: &mut Frame, app: &mut App, area: Rect, forward: Forward) 
             (name, room.is_dm, room.id.clone())
         })
         .collect();
-    let height = (targets.len() as u16 + 6)
+    let height = rows_for(targets.len(), 6)
         .min(area.height.saturating_sub(2))
         .max(8);
     let Some(inner) = dialog(frame, app, area, "Forward to", 56, height) else {
@@ -2331,8 +2357,10 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
 
     let theme = app.theme;
     let dim = Style::new().fg(theme.dim);
-    let members = info.details.as_ref().map_or(0, |d| d.members.len()) as u16;
-    let height = (members + 11).min(area.height.saturating_sub(2)).max(12);
+    let members = info.details.as_ref().map_or(0, |d| d.members.len());
+    let height = rows_for(members, 11)
+        .min(area.height.saturating_sub(2))
+        .max(12);
     let Some(inner) = dialog(frame, app, area, "Room", 76, height) else {
         return;
     };
@@ -2550,7 +2578,7 @@ fn draw_sections(frame: &mut Frame, app: &mut App, area: Rect, picker: SectionPi
         .map(|room| room.name.clone())
         .unwrap_or_default();
     let title = format!("Section for {}", fit(&room, 30));
-    let Some(inner) = dialog(frame, app, area, &title, 60, rows.len() as u16 + 5) else {
+    let Some(inner) = dialog(frame, app, area, &title, 60, rows_for(rows.len(), 5)) else {
         return;
     };
     let dim = Style::new().fg(theme.dim);
@@ -2623,7 +2651,7 @@ fn draw_room_menu(frame: &mut Frame, app: &mut App, area: Rect, menu: RoomMenu) 
         .max()
         .unwrap_or(0) as u16
         + 4;
-    let height = rows.len() as u16 + 2;
+    let height = rows_for(rows.len(), 2);
     if area.width < width || area.height < height {
         return unseen(frame, app, area);
     }
@@ -2664,7 +2692,14 @@ fn draw_room_menu(frame: &mut Frame, app: &mut App, area: Rect, menu: RoomMenu) 
 fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: SectionManager) {
     let theme = app.theme;
     let sections = app.state.sections.clone();
-    let Some(inner) = dialog(frame, app, area, "Sections", 72, sections.len() as u16 + 5) else {
+    let Some(inner) = dialog(
+        frame,
+        app,
+        area,
+        "Sections",
+        72,
+        rows_for(sections.len(), 5),
+    ) else {
         return;
     };
     let dim = Style::new().fg(theme.dim);
@@ -2719,13 +2754,17 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
         let name = fit(&label, name_width);
         let mut spans = vec![
             Span::styled(format!(" {name:<name_width$}"), style),
-            Span::styled(count, style.fg(theme.dim)),
+            Span::styled(count.clone(), style.fg(theme.dim)),
         ];
         app.hits.push(Hit {
             rect: row,
             action: HitAction::SectionEdit(SectionEdit::Select(index)),
         });
-        let mut x = row.right().saturating_sub(buttons_width as u16);
+        // Where the buttons are drawn: after the name and the count,
+        // which on a narrow screen is further right than the row's end
+        // less their width.
+        let before = 1 + name.width().max(name_width) + count.width();
+        let mut x = row.x.saturating_add(before as u16);
         let kept = app.state.prefs.unread_keeps_section(&section.name);
         let picked = app.state.prefs.unread_sections.contains(&section.name);
         // A subsection is listed with its parent: shown, but not its own.
@@ -2735,23 +2774,27 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
             (false, false) => (" ○ in unread ", style.fg(theme.dim)),
         };
         spans.push(Span::styled(mark, mark_style));
-        app.hits.push(Hit {
-            rect: Rect {
-                x,
-                width: unread_width as u16,
-                ..row
-            },
-            action: HitAction::SectionEdit(SectionEdit::Unread(index)),
-        });
-        x += unread_width as u16;
+        // Only as far as the row goes: what is cut off is not clicked.
+        let mut button = |x: u16, width: u16, action: HitAction| {
+            let width = width.min(row.right().saturating_sub(x));
+            if width > 0 {
+                app.hits.push(Hit {
+                    rect: Rect { x, width, ..row },
+                    action,
+                });
+            }
+        };
+        button(
+            x,
+            unread_width as u16,
+            HitAction::SectionEdit(SectionEdit::Unread(index)),
+        );
+        x = x.saturating_add(unread_width as u16);
         for (label, edit) in buttons {
             spans.push(Span::styled(label, style.fg(theme.accent)));
             let width = label.width() as u16;
-            app.hits.push(Hit {
-                rect: Rect { x, width, ..row },
-                action: HitAction::SectionEdit(edit(index)),
-            });
-            x += width;
+            button(x, width, HitAction::SectionEdit(edit(index)));
+            x = x.saturating_add(width);
         }
         put(frame, Paragraph::new(Line::from(spans)).style(style), row);
     }
@@ -2774,8 +2817,8 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
 fn draw_emoji_picker(frame: &mut Frame, app: &mut App, area: Rect, picker: EmojiPicker) {
     let theme = app.theme;
     let dim = Style::new().fg(theme.dim);
-    let width = (area.width * 3 / 4).clamp(36, 4 + 16 * CELL_WIDTH);
-    let height = (area.height * 4 / 5).max(12);
+    let width = share(area.width, 3, 4).clamp(36, 4 + 16 * CELL_WIDTH);
+    let height = share(area.height, 4, 5).max(12);
     let title = match picker.target {
         PickFor::React(_) => "React with",
         PickFor::Insert => "Emoji",
@@ -2915,8 +2958,8 @@ fn draw_emoji_picker(frame: &mut Frame, app: &mut App, area: Rect, picker: Emoji
 
 fn draw_search(frame: &mut Frame, app: &mut App, area: Rect, search: Search) {
     let theme = app.theme;
-    let width = (area.width * 4 / 5).max(50);
-    let height = (area.height * 3 / 4).max(12);
+    let width = share(area.width, 4, 5).max(50);
+    let height = share(area.height, 3, 4).max(12);
     let Some(inner) = dialog(frame, app, area, "Search", width, height) else {
         return;
     };
@@ -3153,6 +3196,28 @@ mod tests {
         // (`fit`; ratatui 0.30 leaves control characters out itself, and
         // `scrub` is what makes sure, whatever a widget does).
         assert!(screen.contains("a b c"), "{screen}");
+    }
+
+    #[test]
+    fn a_low_terminal_shows_the_setting_under_the_cursor() {
+        let last = Setting::ALL.len() - 1;
+        let mut app = sample();
+        app.overlays.open(SettingsDialog {
+            cursor: last,
+            edit: None,
+        });
+        let low = render_to_text(&mut app, 80, 24);
+        assert!(low.contains(Setting::ALL[last].label()), "{low}");
+        assert!(low.contains("Esc close"), "{low}");
+        // And what is not drawn is not there to be changed by a click.
+        let rows = app
+            .hits
+            .iter()
+            .filter(|hit| matches!(hit.action, HitAction::Setting(_)))
+            .count();
+        assert!(rows < Setting::ALL.len());
+        let all = render_to_text(&mut app, 80, 40);
+        assert!(all.contains(Setting::ALL[0].label()) && all.contains(Setting::ALL[last].label()));
     }
 
     #[test]

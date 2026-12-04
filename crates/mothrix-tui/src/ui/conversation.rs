@@ -452,8 +452,8 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
                             );
                             if !item.event_id.is_empty() {
                                 entry.spots.push((
-                                    head.width(),
-                                    button.width(),
+                                    drawn(&head),
+                                    drawn(&button),
                                     HitAction::CopyCode {
                                         event_id: item.event_id.clone(),
                                         index: code_index,
@@ -661,6 +661,18 @@ const NAMES_SHOWN: usize = 3;
 /// as one sign: counting character by character, "a" with an invisible
 /// U+FE0F after it or a family emoji would count wider than it is drawn,
 /// and a click on one link would open the one before it.
+/// The cells a text takes when drawn: a control character in it takes
+/// none (the screen leaves it out), though it counts as one by its
+/// width. What is clicked is found by these, so a reaction or a name
+/// made of such characters does not move the targets after it.
+fn drawn(text: &str) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    Span::raw(text)
+        .styled_graphemes(Style::default())
+        .map(|grapheme| grapheme.symbol.width())
+        .sum()
+}
+
 fn link_spots(spans: &[Span], links: &[Option<usize>]) -> Vec<(usize, usize, usize)> {
     use unicode_width::UnicodeWidthStr;
     let mut spots: Vec<(usize, usize, usize)> = Vec::new();
@@ -739,14 +751,14 @@ fn reaction_row(item: &Item, named: bool, width: usize, theme: &Theme) -> Vec<Ro
                 react,
             ));
         }
-        let chip_width: usize = parts.iter().map(|(text, ..)| text.width()).sum();
+        let chip_width: usize = parts.iter().map(|(text, ..)| drawn(text)).sum();
         if column > 2 && column + chip_width > width {
             lines.push(Row::of(item, Line::from(Span::raw("  "))));
             column = 2;
         }
         let entry = lines.last_mut().expect("a line");
         for (text, style, action) in parts {
-            let cells = text.width();
+            let cells = drawn(text.as_str());
             if let Some(action) = action {
                 entry.spots.push((column, cells, action));
             }
@@ -848,8 +860,8 @@ fn read_by_lines(item: &Item, open: bool, width: usize, theme: &Theme) -> Vec<Ro
         if let Some(more) = more {
             if !item.event_id.is_empty() {
                 entry.spots.push((
-                    gap + text.width(),
-                    more.width(),
+                    gap + drawn(&text),
+                    drawn(&more),
                     HitAction::ToggleExpand(item.event_id.clone()),
                 ));
             }
@@ -1021,6 +1033,30 @@ fn push_poll(lines: &mut Vec<Row>, item: &Item, poll: &Poll, width: usize, theme
 mod tests {
     use super::*;
     use crate::model::PollAnswer;
+
+    #[test]
+    fn control_characters_in_a_reaction_do_not_move_the_next_click_target() {
+        use crate::model::Reaction;
+        let item = Item {
+            event_id: "$1".into(),
+            reactions: vec![
+                Reaction {
+                    key: "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}❌".into(),
+                    count: 1,
+                    ..Reaction::default()
+                },
+                Reaction {
+                    key: "✅".into(),
+                    count: 5,
+                    ..Reaction::default()
+                },
+            ],
+            ..Item::default()
+        };
+        let rows = reaction_row(&item, false, 80, &crate::theme::THEMES[0]);
+        // Drawn "  ❌ 1  ✅ 5": the second is clicked where it stands.
+        assert_eq!(rows[0].spots[1].0, 8);
+    }
 
     /// The layout of `items` for a fresh `App`, as `change` leaves it.
     fn laid_out(
