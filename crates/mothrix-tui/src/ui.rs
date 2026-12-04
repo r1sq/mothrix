@@ -166,7 +166,7 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::RoomInfo(info) => draw_room_info(frame, app, area, info),
             Overlay::Forward(forward) => draw_forward(frame, app, area, forward),
             Overlay::RecoveryKey(RecoveryKey(key)) => draw_recovery(frame, app, area, &key),
-            Overlay::ResetPrompt(ResetPrompt(input)) => draw_reset(frame, app, area, &input),
+            Overlay::ResetPrompt(ResetPrompt(input, _)) => draw_reset(frame, app, area, &input),
             Overlay::RoomMenu(menu) => draw_room_menu(frame, app, area, menu),
             Overlay::SectionManager(manager) => draw_section_manager(frame, app, area, manager),
             Overlay::SectionPicker(picker) => draw_sections(frame, app, area, picker),
@@ -3164,7 +3164,7 @@ mod tests {
         // The identity reset's password prompt.
         let mut app = sample();
         app.overlays
-            .open(ResetPrompt(crate::input::Input::default()));
+            .open(ResetPrompt(crate::input::Input::default(), 0));
         for (width, height) in sizes() {
             render_to_text(&mut app, width, height);
         }
@@ -3339,7 +3339,7 @@ mod tests {
         let mut app = sample();
         let mut prompt = crate::input::Input::default();
         prompt.set("password");
-        app.overlays.open(ResetPrompt(prompt));
+        app.overlays.open(ResetPrompt(prompt, 0));
         render_to_text(&mut app, 31, 20);
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
         assert!(app.overlays.is_open::<ResetPrompt>());

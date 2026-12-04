@@ -1785,7 +1785,10 @@ impl App {
                 "backup" => commands.push(Command::Backup {
                     renew: argument.trim() == "new",
                 }),
-                "reset-identity" => self.overlays.open(ResetPrompt::default()),
+                "reset-identity" => {
+                    let account = self.active_account();
+                    self.overlays.open(ResetPrompt(Input::default(), account));
+                }
                 "stop" => commands.push(Command::StopAudio),
                 "pins" if self.state.open_room.is_none() => self.no_room(text),
                 "pins" => {
@@ -2148,7 +2151,14 @@ impl App {
                 self.accept_suggestion(index);
                 self.focus = Focus::Composer;
             }
-            HitAction::Verify(input) => self.on_verify_input(input, commands),
+            // A dialog that came up by itself takes no click on what
+            // agrees to it at first either: the click was under way for
+            // what stood there before.
+            HitAction::Verify(input) => {
+                if input == crate::verify::VerifyInput::Cancel || !self.unsettled() {
+                    self.on_verify_input(input, commands);
+                }
+            }
             HitAction::Blocked => {}
             HitAction::OpenSettings => {
                 self.overlays.close::<Search>();
@@ -3056,7 +3066,8 @@ mod tests {
         type_text(&mut app, "hunter2");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
-            matches!(&commands[..], [Command::ResetIdentity { password }] if password == "hunter2"),
+            matches!(&commands[..], [Command::To { account: 0, command }]
+                if matches!(&**command, Command::ResetIdentity { password } if password == "hunter2")),
             "{commands:?}"
         );
         // Esc backs out without doing anything.

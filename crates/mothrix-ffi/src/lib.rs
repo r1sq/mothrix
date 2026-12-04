@@ -181,6 +181,7 @@ impl Mothrix {
         }
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .thread_stack_size(mothrix_core::WORKER_STACK)
             .enable_all()
             .build()
             .map_err(anyhow::Error::from)?;
@@ -465,6 +466,7 @@ fn start(folder: &Path, holder: &str) -> anyhow::Result<tokio::runtime::Runtime>
     init_logging(folder, holder);
     Ok(tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        .thread_stack_size(mothrix_core::WORKER_STACK)
         .enable_all()
         .build()?)
 }

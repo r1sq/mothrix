@@ -4803,7 +4803,7 @@ async fn publish_timeline(
         .iter()
         .map(ToString::to_string)
         .collect();
-    let converted = convert::without_repeats(
+    let converted = convert::with_quotes(convert::without_repeats(
         items
             .iter()
             .filter_map(|item| convert::convert(item, own_user_id, names, stable_polls))
@@ -4813,7 +4813,7 @@ async fn publish_timeline(
                 item
             })
             .collect(),
-    );
+    ));
     let _ = tx.send(match thread {
         Some(root) => Update::Thread {
             room_id: room_id.to_owned(),

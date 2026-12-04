@@ -421,8 +421,15 @@ fn init_logging(paths: &Paths) {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(mothrix_core::WORKER_STACK)
+        .enable_all()
+        .build()?
+        .block_on(started())
+}
+
+async fn started() -> Result<()> {
     let result = run().await;
     if let Err(error) = &result {
         // An error may carry the server's own words (its `error` text):

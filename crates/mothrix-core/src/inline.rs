@@ -362,9 +362,23 @@ fn walk(chars: &[char], flags: u8, out: &mut Vec<Styled>, links: &mut Vec<String
         }
         if c == '`' {
             let ticks = chars[i..].iter().take_while(|c| **c == '`').count();
-            let marker = vec!['`'; ticks];
             let inside = i + ticks;
-            let close = (inside + 1..chars.len()).find(|at| starts_with(chars, *at, &marker));
+            // What closes it is a run of as many, and a run is read once:
+            // a message of nothing but backticks is no work.
+            let mut close = None;
+            let mut at = inside + 1;
+            while at < chars.len() {
+                if chars[at] != '`' {
+                    at += 1;
+                    continue;
+                }
+                let run = chars[at..].iter().take_while(|c| **c == '`').count();
+                if run >= ticks {
+                    close = Some(at);
+                    break;
+                }
+                at += run;
+            }
             if let Some(close) = close {
                 // Code is shown as typed: nothing inside it is Markdown.
                 out.extend(
@@ -375,6 +389,11 @@ fn walk(chars: &[char], flags: u8, out: &mut Vec<Styled>, links: &mut Vec<String
                 i = close + ticks;
                 continue;
             }
+            // Unclosed: the whole run is text, and none of its backticks
+            // looks again.
+            out.extend(std::iter::repeat_n((c, flags), ticks));
+            i += ticks;
+            continue;
         }
         // Addresses are kept as typed (their underscores are not italics).
         if flags & LINK == 0 {
@@ -524,6 +543,14 @@ mod tests {
             out.push(']');
         }
         out
+    }
+
+    #[test]
+    fn a_message_of_backticks_is_read_in_a_moment() {
+        let started = std::time::Instant::now();
+        parse(&"`".repeat(60_000));
+        parse(&format!("{}{}", "`".repeat(30_000), "a".repeat(30_000)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]

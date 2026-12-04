@@ -50,7 +50,7 @@ pub struct RecoveryKey(pub String);
 
 /// The password being typed to confirm an identity reset.
 #[derive(Clone, Debug, Default)]
-pub struct ResetPrompt(pub Input);
+pub struct ResetPrompt(pub Input, pub usize);
 
 impl Overlay {
     /// Whether a click outside closes it. The recovery key is shown only
@@ -300,7 +300,7 @@ impl App {
     }
 
     fn on_reset_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
-        let Some(ResetPrompt(input)) = self.overlays.get_mut() else {
+        let Some(ResetPrompt(input, account)) = self.overlays.get_mut() else {
             return;
         };
         match key.code {
@@ -312,9 +312,15 @@ impl App {
             }
             KeyCode::Enter => {
                 let password = input.text().to_owned();
+                // To the account it was asked for: another one's room
+                // can have opened under the prompt since.
+                let account = *account;
                 self.overlays.close::<ResetPrompt>();
                 self.notice = Some("Resetting your identity…".to_owned());
-                commands.push(Command::ResetIdentity { password });
+                commands.push(Command::To {
+                    account,
+                    command: Box::new(Command::ResetIdentity { password }),
+                });
             }
             _ => {
                 input.edit(key);

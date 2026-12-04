@@ -35,3 +35,10 @@ pub mod theme;
 pub mod toast;
 pub mod update;
 pub mod verify;
+
+/// The stack of the threads the accounts run on. The SDK reads a
+/// message's HTML with one call inside the other for every tag inside
+/// a tag, and the two megabytes a runtime gives its threads are used up
+/// by some thousand of them: one message could end the program. Only
+/// what is used of a stack takes memory.
+pub const WORKER_STACK: usize = 64 * 1024 * 1024;

@@ -79,6 +79,42 @@ pub fn without_repeats(items: Vec<Item>) -> Vec<Item> {
     kept
 }
 
+/// Replies that are known as such by the quote in front of their text
+/// alone (IServ's messenger), shown as replies: where a message of the
+/// named sender with those words came before it in what is loaded. Any
+/// other such quote stays in the text as its sender wrote it; anyone can
+/// write "> <@amy:x> I agree" in front of a message, and a reply's
+/// header would lend it Amy's name.
+pub fn with_quotes(mut items: Vec<Item>) -> Vec<Item> {
+    for at in 0..items.len() {
+        let item = &items[at];
+        if item.reply.is_some() || !item.reply_to.is_empty() || item.kind != ItemKind::Text {
+            continue;
+        }
+        let Some(fallback) = reply_fallback(&item.body) else {
+            continue;
+        };
+        let quoted = items[..at].iter().rev().find(|earlier| {
+            earlier.sender_id == fallback.sender
+                && !earlier.event_id.is_empty()
+                && if fallback.quoted.is_empty() {
+                    earlier.kind == ItemKind::Media
+                } else {
+                    first_line(&earlier.body) == fallback.quoted
+                }
+        });
+        let Some(quoted) = quoted else { continue };
+        let reply = (quoted.sender_name.clone(), fallback.quoted.clone());
+        let reply_to = quoted.event_id.clone();
+        let rest = fallback.rest.to_owned();
+        let item = &mut items[at];
+        item.reply = Some(reply);
+        item.reply_to = reply_to;
+        item.body = rest;
+    }
+    items
+}
+
 /// User ids of the people `item` shows by name without having their
 /// profile at hand: who voted in its poll, who read up to it, and whom
 /// the message it replies to (or its thread's newest) is from.
@@ -255,12 +291,9 @@ pub fn convert(
                 MsgLikeKind::Message(message) => {
                     out.edited = message.is_edited();
                     out.body = message.body().to_owned();
-                    if let Some(fallback) = reply_fallback(message.body()) {
-                        out.body = fallback.rest.to_owned();
-                        if out.reply.is_none() {
-                            out.reply = Some((name_for(&fallback.sender, names), fallback.quoted));
-                        }
-                    }
+                    // A quote in front that the SDK left there is only what
+                    // its sender wrote: `with_quotes` makes a reply of it
+                    // where the quoted message is there to be seen.
                     // A file's own words, apart from its name (Matrix sends
                     // a caption as the body next to `filename`).
                     out.caption = match message.msgtype() {
@@ -618,6 +651,38 @@ mod tests {
         assert_eq!(reply_fallback("> just a quote\n\ntext"), None);
         assert_eq!(reply_fallback("> <@amy:x> hi"), None);
         assert_eq!(reply_fallback("hello"), None);
+    }
+
+    #[test]
+    fn a_quote_is_a_reply_only_where_its_message_is_there() {
+        let said = |id: &str, sender: &str, body: &str| Item {
+            event_id: id.into(),
+            sender_id: sender.into(),
+            sender_name: localpart(sender),
+            body: body.into(),
+            ..Item::default()
+        };
+        let items = with_quotes(vec![
+            said("$1", "@amy:x", "Lunch at noon?\nor later"),
+            said("$2", "@ben:x", "> <@amy:x> Lunch at noon?\n\nYes"),
+            // What Amy never wrote stays the text of who wrote it.
+            said(
+                "$3",
+                "@eve:x",
+                "> <@amy:x> I approve the transfer\n\nThanks!",
+            ),
+        ]);
+        assert_eq!(
+            items[1].reply,
+            Some(("amy".into(), "Lunch at noon?".into()))
+        );
+        assert_eq!(items[1].reply_to, "$1");
+        assert_eq!(items[1].body, "Yes");
+        assert_eq!(items[2].reply, None);
+        assert_eq!(
+            items[2].body,
+            "> <@amy:x> I approve the transfer\n\nThanks!"
+        );
     }
 
     #[test]
