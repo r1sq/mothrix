@@ -1,0 +1,5 @@
+# The C side of the bindings is a module of the MothrixFFI framework
+# (ios/build-rust.sh): the Swift bindings import it by that name.
+[bindings.swift]
+ffi_module_name = "MothrixFFI"
+ffi_module_filename = "MothrixFFI"
