@@ -201,12 +201,24 @@ fn notify(mothrix: Arc<Mothrix>, listener: Arc<Stdout>, asked: serde_json::Value
     use std::collections::HashMap;
     static SHOWN: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
     let room = asked["room"].as_str().unwrap_or_default().to_owned();
+    // As nsh sends its own: a click on the notification itself is the
+    // "default" action, without a label (with one, shells such as
+    // Noctalia show a button instead and a click on the notification does
+    // nothing); the app's desktop entry; the text without markup.
+    let body = asked["body"].as_str().unwrap_or_default();
+    let body = body
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
     let mut notification = notify_rust::Notification::new();
     notification
         .appname("mothrix")
         .summary(asked["title"].as_str().unwrap_or("mothrix"))
-        .body(asked["body"].as_str().unwrap_or_default())
-        .action("default", "Open");
+        .body(&body)
+        .hint(notify_rust::Hint::DesktopEntry(
+            "de.tmrk.mothrix.desktop".to_owned(),
+        ))
+        .action("default", "");
     if let Some(id) = SHOWN
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -224,7 +236,9 @@ fn notify(mothrix: Arc<Mothrix>, listener: Arc<Stdout>, asked: serde_json::Value
             .unwrap_or_else(|p| p.into_inner())
             .get_or_insert_default()
             .insert(room.clone(), handle.id());
+        mothrix_ffi::log_warning(&format!("notification {} shown for {room}", handle.id()));
         handle.wait_for_action(|action| {
+            mothrix_ffi::log_warning(&format!("notification for {room}: {action}"));
             if action == "default" {
                 mothrix.open_from_notification(room.clone());
                 listener.on_event(r#"{"type":"raise"}"#.to_owned());
@@ -268,6 +282,7 @@ fn niri_focus_gui() {
     if let Some(id) = window {
         let _ = ask(&serde_json::json!({"Action": {"FocusWindow": {"id": id}}}));
     }
+    mothrix_ffi::log_warning(&format!("niri: the GUI (pid {gui}) is window {window:?}"));
 }
 
 /// Elsewhere the screens show notifications themselves.

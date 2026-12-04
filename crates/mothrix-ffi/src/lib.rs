@@ -138,6 +138,12 @@ fn running() -> Option<mpsc::UnboundedSender<Request>> {
         .and_then(mpsc::WeakUnboundedSender::upgrade)
 }
 
+/// A line in the log (`mothrix-gui.log` on the desktop), for the engine's
+/// own diagnostics.
+pub fn log_warning(text: &str) {
+    tracing::warn!("{text}");
+}
+
 /// Started by [`Mothrix::desktop`]: the store's passphrase goes into the
 /// system keyring there (the core says when there is none), not the
 /// iPhone's Keychain.
