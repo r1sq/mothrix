@@ -138,9 +138,6 @@ pub struct ClientState {
     /// When each account's rooms were first seen, by profile; `None`:
     /// in the first list, with the program's start.
     accounts_seen: HashMap<String, Option<Instant>>,
-    /// The account the action at hand names, for commands without a
-    /// room (the app's actions can name one).
-    pub named_account: Option<usize>,
     /// What the config file keeps of this ([`ClientState::shown`]) changed.
     pub config_dirty: bool,
     /// Unread counts as last seen, by room key.
@@ -176,7 +173,6 @@ impl Default for ClientState {
             focused: true,
             started: Instant::now(),
             accounts_seen: HashMap::new(),
-            named_account: None,
             config_dirty: false,
             last_unread: HashMap::new(),
             invite_asked: None,
@@ -225,8 +221,8 @@ impl ClientState {
         self.config_dirty = true;
     }
 
-    /// The account commands without a room go to: the one the action at
-    /// hand names, else the open room's, else the one shown alone, else
+    /// The account commands without a room go to, unless they name one
+    /// ([`Command::To`]): the open room's, else the one shown alone, else
     /// the one the front end suggests (`hint`: the terminal's cursor),
     /// else the first.
     pub fn active_account(&self, hint: Option<usize>) -> usize {
@@ -235,9 +231,7 @@ impl ClientState {
             .as_ref()
             .and_then(|key| self.rooms.iter().find(|room| room.id == *key))
             .map(|room| room.account);
-        self.named_account
-            .or(open)
-            .or(self.account_filter)
+        open.or(self.account_filter)
             .or(hint)
             .filter(|account| *account < self.accounts.len())
             .unwrap_or(0)
@@ -293,7 +287,6 @@ impl ClientState {
             Some(shown) if shown > account => Some(shown - 1),
             other => other,
         };
-        self.named_account = None;
         self.config_dirty = true;
         closed
     }
@@ -621,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn commands_without_a_room_go_to_the_named_then_open_then_shown_account() {
+    fn commands_without_a_room_go_to_the_open_then_shown_account() {
         let mut state = two_accounts();
         assert_eq!(state.active_account(None), 0);
         assert_eq!(state.active_account(Some(1)), 1);
@@ -629,10 +622,9 @@ mod tests {
         assert_eq!(state.active_account(Some(0)), 1);
         state.open_room = Some("!a".into());
         assert_eq!(state.active_account(Some(1)), 0);
-        state.named_account = Some(1);
-        assert_eq!(state.active_account(None), 1);
         // One that is not there (any more).
-        state.named_account = Some(5);
+        state.open_room = None;
+        state.account_filter = Some(5);
         assert_eq!(state.active_account(None), 0);
     }
 

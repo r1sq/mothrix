@@ -108,15 +108,19 @@ impl App {
     pub(super) fn room_info_action(&mut self, action: InfoAction, commands: &mut Vec<Command>) {
         // The room's account, which need not be the open room's: its
         // user is "me" here, and it starts the chat or the verification.
-        if let Some(info) = self.overlays.get::<RoomInfo>() {
-            self.state.named_account = self
-                .state
+        let owner = self.overlays.get::<RoomInfo>().and_then(|info| {
+            self.state
                 .rooms
                 .iter()
                 .find(|room| room.id == info.room_id)
-                .map(|room| room.account);
-        }
-        let own = self.account().user_id.clone();
+                .map(|room| room.account)
+        });
+        let owner = owner.unwrap_or_else(|| self.active_account());
+        let own = self.state.accounts[owner].user_id.clone();
+        let to = |command| Command::To {
+            account: owner,
+            command: Box::new(command),
+        };
         let Some(info) = self.overlays.get_mut::<RoomInfo>() else {
             return;
         };
@@ -162,18 +166,18 @@ impl App {
             InfoAction::Leave => info.mode = InfoMode::Confirm(InfoConfirm::Leave),
             InfoAction::Verify => match other {
                 Some(member) => {
-                    commands.push(Command::VerifyUser {
+                    commands.push(to(Command::VerifyUser {
                         user_id: member.user_id.clone(),
-                    });
+                    }));
                     self.overlays.close::<RoomInfo>();
                 }
                 None => self.notice = Some("Choose someone else in the list first.".to_owned()),
             },
             InfoAction::Message => match other {
                 Some(member) => {
-                    commands.push(Command::StartDm {
+                    commands.push(to(Command::StartDm {
                         user_id: member.user_id.clone(),
-                    });
+                    }));
                     self.overlays.close::<RoomInfo>();
                 }
                 None => self.notice = Some("Choose someone else in the list first.".to_owned()),
@@ -456,6 +460,21 @@ mod tests {
         let mut app = open(false);
         app.on_event(key(KeyCode::Down));
         let commands = app.on_event(key(KeyCode::Char('m')));
-        assert!(matches!(&commands[..], [Command::StartDm { user_id }] if user_id == "@amy:x"));
+        // From the room's account, whichever room is open.
+        let owner = app
+            .state
+            .rooms
+            .iter()
+            .find(|room| room.id == "!a")
+            .map(|room| room.account);
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::To { account, command }]
+                    if Some(*account) == owner
+                        && matches!(&**command, Command::StartDm { user_id } if user_id == "@amy:x")
+            ),
+            "{commands:?}"
+        );
     }
 }

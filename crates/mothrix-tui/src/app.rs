@@ -1394,8 +1394,6 @@ impl App {
     // -- terminal events ----------------------------------------------------
 
     pub fn on_event(&mut self, event: Event) -> Vec<Command> {
-        // Which account an earlier action named is no word about this one.
-        self.state.named_account = None;
         // An invitation asked about is joined by the very next key or
         // click, if that opens it again; any other one takes the
         // question back.

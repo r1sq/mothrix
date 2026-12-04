@@ -897,15 +897,9 @@ impl View {
         self.events.push(Event::SignIn(self.sign_in.clone()));
     }
 
-    /// The account the commands of this action go to, when they name no
-    /// room.
-    fn for_account(&mut self, account: usize) -> bool {
-        if account < self.state.accounts.len() {
-            self.state.named_account = Some(account);
-            true
-        } else {
-            false
-        }
+    /// Whether the action's account is there.
+    fn has_account(&self, account: usize) -> bool {
+        account < self.state.accounts.len()
     }
 
     /// Do what the app asked, begun at `place`: what goes into the
@@ -947,7 +941,11 @@ impl View {
 
     /// Do what the app asked. Returns the commands for the accounts.
     pub fn act(&mut self, action: Action) -> Vec<Command> {
-        self.state.named_account = None;
+        // What is for an account an action names goes to that one.
+        let to = |account: usize, command: Command| Command::To {
+            account,
+            command: Box::new(command),
+        };
         match action {
             Action::Open { room } => return self.open(room),
             Action::AcceptInvitation { room } => {
@@ -1096,9 +1094,9 @@ impl View {
                 let account = self.open_entry().map(|entry| entry.account);
                 self.close();
                 if let Some(account) = account
-                    && self.for_account(account)
+                    && self.has_account(account)
                 {
-                    return vec![Command::Close];
+                    return vec![to(account, Command::Close)];
                 }
             }
             Action::CloseThread => {
@@ -1277,29 +1275,38 @@ impl View {
                         mime,
                     }];
                 }
-                if self.for_account(account) {
-                    return vec![Command::SetOwnAvatar { data, mime }];
+                if self.has_account(account) {
+                    return vec![to(account, Command::SetOwnAvatar { data, mime })];
                 }
             }
-            Action::StartDm { account, user_id } if self.for_account(account) => {
-                return vec![Command::StartDm {
-                    user_id: user_id.trim().to_owned(),
-                }];
+            Action::StartDm { account, user_id } if self.has_account(account) => {
+                return vec![to(
+                    account,
+                    Command::StartDm {
+                        user_id: user_id.trim().to_owned(),
+                    },
+                )];
             }
-            Action::CreateRoom { account, name } if self.for_account(account) => {
-                return vec![Command::CreateRoom {
-                    name: name.trim().to_owned(),
-                }];
+            Action::CreateRoom { account, name } if self.has_account(account) => {
+                return vec![to(
+                    account,
+                    Command::CreateRoom {
+                        name: name.trim().to_owned(),
+                    },
+                )];
             }
-            Action::Join { account, target } if self.for_account(account) => {
-                return vec![Command::Join {
-                    target: target.trim().to_owned(),
-                }];
+            Action::Join { account, target } if self.has_account(account) => {
+                return vec![to(
+                    account,
+                    Command::Join {
+                        target: target.trim().to_owned(),
+                    },
+                )];
             }
             Action::StartDm { .. } | Action::CreateRoom { .. } | Action::Join { .. } => {}
 
-            Action::VerifyDevice { account } if self.for_account(account) => {
-                return vec![Command::VerifyStart];
+            Action::VerifyDevice { account } if self.has_account(account) => {
+                return vec![to(account, Command::VerifyStart)];
             }
             Action::VerifyUser { user_id } => return vec![Command::VerifyUser { user_id }],
             Action::VerifyAnswer { answer } => {
@@ -1319,11 +1326,11 @@ impl View {
                     return vec![Command::Verify(VerifyInput::Cancel)];
                 }
             }
-            Action::Recover { account, key } if self.for_account(account) => {
-                return vec![Command::Recover(key.trim().to_owned())];
+            Action::Recover { account, key } if self.has_account(account) => {
+                return vec![to(account, Command::Recover(key.trim().to_owned()))];
             }
-            Action::Backup { account, renew } if self.for_account(account) => {
-                return vec![Command::Backup { renew }];
+            Action::Backup { account, renew } if self.has_account(account) => {
+                return vec![to(account, Command::Backup { renew })];
             }
             Action::RegisterPush {
                 account,
@@ -1332,15 +1339,19 @@ impl View {
                 gateway,
                 device,
                 lang,
-            } if self.for_account(account) => {
-                return vec![Command::SetPusher(mothrix_core::push::Target {
-                    gateway,
-                    app_id,
-                    pushkey: token,
-                    device_name: device,
-                    lang,
-                    profile: self.state.accounts[account].profile.clone(),
-                })];
+            } if self.has_account(account) => {
+                let profile = self.state.accounts[account].profile.clone();
+                return vec![to(
+                    account,
+                    Command::SetPusher(mothrix_core::push::Target {
+                        gateway,
+                        app_id,
+                        pushkey: token,
+                        device_name: device,
+                        lang,
+                        profile,
+                    }),
+                )];
             }
             Action::VerifyDevice { .. }
             | Action::Recover { .. }
@@ -2221,13 +2232,11 @@ mod tests {
     fn account_commands_go_to_the_account_named() {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
+        // Named with the command, whichever room is open.
         assert!(matches!(
             &view.act(Action::VerifyDevice { account: 1 })[..],
-            [Command::VerifyStart]
+            [Command::To { account: 1, command }] if matches!(**command, Command::VerifyStart)
         ));
-        assert_eq!(view.active_account(), 1);
-        // The next action is about the open room again.
-        view.act(Action::Typing { active: false });
         assert_eq!(view.active_account(), 0);
         assert!(view.act(Action::VerifyDevice { account: 7 }).is_empty());
     }
@@ -2523,8 +2532,10 @@ mod tests {
             room: "work/!b".into(),
         });
         view.take_events();
-        assert!(matches!(&view.act(Action::Close)[..], [Command::Close]));
-        assert_eq!(view.active_account(), 1);
+        assert!(matches!(
+            &view.act(Action::Close)[..],
+            [Command::To { account: 1, command }] if matches!(**command, Command::Close)
+        ));
         assert!(view.take_events().contains(&Event::Opened {
             room: None,
             thread: None
@@ -2627,10 +2638,18 @@ mod tests {
                 "device": "iPhone", "lang": "de",
             }),
         );
-        let [Command::SetPusher(target)] = &commands[..] else {
+        let [
+            Command::To {
+                account: 1,
+                command,
+            },
+        ] = &commands[..]
+        else {
             panic!("{commands:?}");
         };
-        assert_eq!(view.active_account(), 1);
+        let Command::SetPusher(target) = &**command else {
+            panic!("{command:?}");
+        };
         assert_eq!(target.pushkey, "ab12");
         assert_eq!(target.profile, view.state.accounts[1].profile);
         assert_eq!(target.app_id, "de.tmrk.mothrix.dev");
@@ -2920,7 +2939,8 @@ mod tests {
         let jpeg = base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 0xff, 0xe0]);
         assert!(matches!(
             act(&mut view, serde_json::json!({"type": "set_avatar", "account": 0, "data": jpeg})).as_slice(),
-            [Command::SetOwnAvatar { mime, .. }] if mime == "image/jpeg"
+            [Command::To { account: 0, command }]
+                if matches!(&**command, Command::SetOwnAvatar { mime, .. } if mime == "image/jpeg")
         ));
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n....");
         assert!(matches!(
@@ -2962,7 +2982,8 @@ mod tests {
         std::fs::write(&png, b"\x89PNG\r\n\x1a\n....").unwrap();
         assert!(matches!(
             act(&mut view, serde_json::json!({"type": "set_avatar", "account": 0, "path": png})).as_slice(),
-            [Command::SetOwnAvatar { mime, .. }] if mime == "image/png"
+            [Command::To { account: 0, command }]
+                if matches!(&**command, Command::SetOwnAvatar { mime, .. } if mime == "image/png")
         ));
         let text = dir.join("me.txt");
         std::fs::write(&text, b"hello").unwrap();

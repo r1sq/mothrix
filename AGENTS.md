@@ -155,8 +155,13 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   to the SDK; `Accounts::send` turns it back into an id. Which commands
   and updates carry a room is `Command::room_id_mut` and
   `Update::room_ids_mut`; both list every variant, so a new one has to
-  say. `Accounts` tests run against stand-in backends (a pair of
-  channels, see `accounts_tests.rs`), no server needed.
+  say. A command that names no room goes to the open room's account
+  (`ClientState::active_account`), unless the action was about another
+  account (a dialog of one, another account's room info): then the
+  front end wraps it as `Command::To { account, command }`, and
+  `Accounts::send` unwraps it (and drops it, with a notice, when that
+  account is gone). `Accounts` tests run against stand-in backends (a
+  pair of channels, see `accounts_tests.rs`), no server needed.
 - **Clicks.** `ui.rs` pushes `Hit`s while drawing; later ones win.
   `ui::draw_overlays` covers the screen with a "close" (or "blocked") hit
   before each dialog; the dialog then pushes its own targets.

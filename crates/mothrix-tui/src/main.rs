@@ -1429,9 +1429,6 @@ async fn run_tui(
                     Effect::Quit => quit = true,
                 }
             }
-            // The event's commands are out: which account it named says
-            // nothing about what a timer or the news sends next.
-            app.state.named_account = None;
             // A new release is in place: it starts once the terminal is back.
             if quit || updated {
                 break;
@@ -1481,7 +1478,6 @@ fn snapshot_effects(
             | Effect::Quit => {}
         }
     }
-    app.state.named_account = None;
 }
 
 async fn snapshot(

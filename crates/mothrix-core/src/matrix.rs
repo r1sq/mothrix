@@ -1169,6 +1169,7 @@ impl Command {
     /// UI, its id once `Accounts::send` has routed it.
     pub fn room_id_mut(&mut self) -> Option<&mut String> {
         match self {
+            Self::To { command, .. } => command.room_id_mut(),
             Self::Open(room_id)
             | Self::Send { room_id, .. }
             | Self::SendFile { room_id, .. }
@@ -1273,6 +1274,15 @@ impl Update {
 
 #[derive(Debug)]
 pub enum Command {
+    /// `command`, for this account (its place among the front end's
+    /// accounts) where it names no room: the account the user's action
+    /// was about (a dialog of one account, another account's room info).
+    /// Only front ends make it, and `accounts::Accounts::send` unwraps
+    /// it: no account's backend gets it.
+    To {
+        account: usize,
+        command: Box<Command>,
+    },
     Open(String),
     /// Stop following the open room (another account's room is shown).
     Close,
@@ -2444,7 +2454,13 @@ impl Session {
         } = self;
         let (client, sync, tx) = (&*client, &*sync, &*tx);
         let own_user_id = own_user_id.as_deref();
+        // `Accounts::send` unwraps it; were it ever not, it is meant here.
+        let mut command = command;
+        while let Command::To { command: inner, .. } = command {
+            command = *inner;
+        }
         match command {
+            Command::To { .. } => {}
             Command::Close => {
                 if let Some(previous) = open.take() {
                     previous.task.abort();

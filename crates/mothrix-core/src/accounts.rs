@@ -357,6 +357,7 @@ pub async fn restore_all(
 /// Said when something is asked for a room whose key names no running
 /// account ([`split`]).
 const NO_ACCOUNT: &str = "That room's account is not signed in here.";
+const GONE: &str = "That account is no longer signed in here.";
 
 /// What [`Accounts`] keeps of one account.
 struct Slot {
@@ -660,10 +661,6 @@ impl Accounts {
         let Some(account) = self.slots.iter().position(|slot| slot.id == id) else {
             return;
         };
-        // News is no action of the user: which account the last one named
-        // says nothing about the commands this leads to (a link to
-        // preview, a receipt).
-        app.state_mut().named_account = None;
         self.welcome(app);
         // Inside the UI a room is known by its key.
         let prefix = &self.slots[account].prefix;
@@ -870,8 +867,23 @@ impl Accounts {
             .is_some_and(|paused| self.slots.iter().all(|slot| paused.contains(&slot.id)))
     }
 
-    /// Send a command of the UI to the account it is meant for.
-    pub fn send(&mut self, app: &impl Frontend, mut command: Command) {
+    /// Send a command of the UI to the account it is meant for: a room's
+    /// to the room's account, one [`Command::To`] an account to that one,
+    /// the rest to [`Frontend::active_account`].
+    pub fn send(&mut self, app: &impl Frontend, command: Command) {
+        let (named, mut command) = match command {
+            Command::To { account, command } => (Some(account), *command),
+            command => (None, command),
+        };
+        // Never to another one instead.
+        if let Some(account) = named
+            && account >= self.slots.len()
+        {
+            if let Some(slot) = self.slots.first() {
+                let _ = self.merged.send((slot.id, Update::Notice(GONE.to_owned())));
+            }
+            return;
+        }
         // Every account's own picture: each is asked.
         if matches!(command, Command::OwnAvatar) {
             for slot in &self.slots {
@@ -939,7 +951,7 @@ impl Accounts {
             (Command::Verify(_), None) => self.verify,
             // The message is read where it is shown.
             (Command::Forward { .. }, None) => self.open.unwrap_or_else(|| app.active_account()),
-            (_, None) => app.active_account(),
+            (_, None) => named.unwrap_or_else(|| app.active_account()),
         };
         if let Some(slot) = self.slots.get(account) {
             let _ = slot.commands.send(command);

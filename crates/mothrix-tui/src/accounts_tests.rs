@@ -599,7 +599,7 @@ async fn one_verification_at_a_time_and_the_other_account_s_is_turned_down() {
 }
 
 #[tokio::test]
-async fn a_link_s_preview_is_asked_of_its_room_s_account_whoever_was_named_last() {
+async fn a_link_s_preview_is_asked_of_its_room_s_account() {
     let (mut accounts, mut app, mut home, mut work) = two_accounts();
     home.updates
         .send(Update::Rooms(vec![room("!a", "Lunch")]))
@@ -610,9 +610,9 @@ async fn a_link_s_preview_is_asked_of_its_room_s_account_whoever_was_named_last(
     pump(&mut accounts, &mut app).await;
     app.state.prefs.link_previews = true;
     app.state.open_room = Some("!a".into());
-    // A key in the room info of the other account's room named that
-    // account; then a message with a link arrives in the open room.
-    app.state.named_account = Some(1);
+    // The other account is shown alone; a message with a link arrives
+    // in the open room.
+    app.state.account_filter = Some(1);
     home.updates
         .send(Update::Timeline {
             room_id: "!a".into(),
@@ -624,8 +624,6 @@ async fn a_link_s_preview_is_asked_of_its_room_s_account_whoever_was_named_last(
         })
         .unwrap();
     pump(&mut accounts, &mut app).await;
-    // News ends what the last action named.
-    assert_eq!(app.state.named_account, None);
     for command in app.take_commands() {
         accounts.send(&app, command);
     }
@@ -637,6 +635,45 @@ async fn a_link_s_preview_is_asked_of_its_room_s_account_whoever_was_named_last(
             .any(|command| command
                 == r#"PreviewLink { room_id: "!a", url: "https://example.org/a" }"#),
         "{asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_command_for_an_account_goes_to_that_one_or_to_none() {
+    let (mut accounts, mut app, mut home, mut work) = two_accounts();
+    home.updates
+        .send(Update::Rooms(vec![room("!a", "Lunch")]))
+        .unwrap();
+    pump(&mut accounts, &mut app).await;
+    // The open room is home's; the dialog was about work.
+    app.state.open_room = Some("!a".into());
+    let to = |account, user_id: &str| Command::To {
+        account,
+        command: Box::new(Command::StartDm {
+            user_id: user_id.into(),
+        }),
+    };
+    accounts.send(&app, to(1, "@amy:x"));
+    assert_eq!(work.sent(), [r#"StartDm { user_id: "@amy:x" }"#]);
+    assert!(home.sent().is_empty());
+    // Without one: the open room's account.
+    accounts.send(
+        &app,
+        Command::StartDm {
+            user_id: "@ben:x".into(),
+        },
+    );
+    assert_eq!(home.sent(), [r#"StartDm { user_id: "@ben:x" }"#]);
+    // One that is gone: to nobody, and the user hears why.
+    accounts.send(&app, to(5, "@cleo:x"));
+    assert!(home.sent().is_empty() && work.sent().is_empty());
+    pump(&mut accounts, &mut app).await;
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("no longer signed in")),
+        "{:?}",
+        app.notice
     );
 }
 
