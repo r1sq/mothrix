@@ -27,12 +27,14 @@
         "all_proxy",
         "no_proxy",
         "APPDATA",
-        "LOCALAPPDATA"
+        "LOCALAPPDATA",
+        "MOTHRIX_NSH_NOTIFICATIONS"
       ]
     },
     "clipboard": true,
     "openUrl": true,
     "windows": true,
     "notifications": true
-  }
+  },
+  "singleInstance": true
 }

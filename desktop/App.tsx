@@ -10,7 +10,7 @@
 import { effect, mount, Notifications, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
-import { platform, spawn } from "process";
+import proc, { platform, spawn } from "process";
 import { act, accounts, notice, openRoom, openThread, room as roomOf, start, started, useTransport } from "../ui/src/bridge";
 import { plain } from "../ui/src/format";
 import { Conversation, type Subpage } from "../ui/src/Conversation";
@@ -48,7 +48,7 @@ useTransport({
     // The first snapshot comes by itself; this one is for a reload.
     engine.write("refresh\n");
     // A notification pressed opens its room (the window comes to the front).
-    if (platform !== "linux") {
+    if (!engineNotifies) {
       Notifications.on("press", ({ id }) => engine?.write(`clicked ${id}\n`));
       void Notifications.requestPermission().catch(() => {});
     }
@@ -65,13 +65,19 @@ useTransport({
       const body = latest ? `${sender}${plain(latest.text)}` : "New messages";
       // On Linux the engine shows it (a click there does not activate
       // the GTK app, whose host opened an empty window for that).
-      if (platform === "linux") engine?.write(`notify ${JSON.stringify({ room, title, body })}\n`);
+      if (engineNotifies) engine?.write(`notify ${JSON.stringify({ room, title, body })}\n`);
       else void Notifications.show({ id: room, title, body }).catch(() => {});
     }, 300);
   },
   raise: () => raise?.(),
 });
 let engine: ReturnType<typeof spawn> | null = null;
+/** Whether the engine shows the notifications (Linux), not nsh: a click on
+ * one of nsh's presents its host's hidden placeholder window, empty, beside
+ * ours (nsh 0.8's notifications.rs `invoked`). The engine's cannot bring
+ * the window forward on Wayland, though (the click's activation token goes
+ * to the engine). MOTHRIX_NSH_NOTIFICATIONS=1: nsh's after all. */
+const engineNotifies = platform === "linux" && proc.env.MOTHRIX_NSH_NOTIFICATIONS !== "1";
 /** Brings the main window forward (set once it is there). */
 let raise: (() => void) | null = null;
 
