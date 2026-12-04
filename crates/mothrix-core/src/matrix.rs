@@ -1700,14 +1700,14 @@ async fn fetch_avatar(client: &Client, url: &MxcUri) -> Option<Vec<u8>> {
             side,
         )),
     };
-    let whole = MediaRequestParameters {
-        source: MediaSource::Plain(url.to_owned()),
-        format: MediaFormat::File,
-    };
-    let bytes = match client.media().get_media_content(&thumbnail, true).await {
-        Ok(bytes) => bytes,
-        Err(_) => client.media().get_media_content(&whole, true).await.ok()?,
-    };
+    // Only the small picture the server makes: the whole file is as
+    // large as whoever set it liked, and a stranger's invitation is
+    // enough to have it asked for.
+    let bytes = client
+        .media()
+        .get_media_content(&thumbnail, true)
+        .await
+        .ok()?;
     if bytes.len() as u64 > crate::room_watch::MAX_PREVIEW_BYTES {
         return None;
     }
@@ -3874,6 +3874,25 @@ fn text_as_html(text: &str) -> String {
     crate::forward::escape(text).replace('\n', "<br>")
 }
 
+/// The beginning of a message, for quoting it in a reply: the quote
+/// goes into the reply's text and into its HTML, and with all of a long
+/// message (a pasted log) in both the reply is larger than a server
+/// takes, however short the answer.
+fn quote_of(text: &str) -> String {
+    const LINES: usize = 6;
+    const CHARS: usize = 600;
+    let mut quote: String = text.lines().take(LINES).collect::<Vec<_>>().join("\n");
+    let mut cut = text.lines().nth(LINES).is_some();
+    if let Some((at, _)) = quote.char_indices().nth(CHARS) {
+        quote.truncate(at);
+        cut = true;
+    }
+    if cut {
+        quote.push('…');
+    }
+    quote
+}
+
 /// What a reply quotes of the message it answers (see
 /// [`MessageParts::quoting`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3900,9 +3919,7 @@ impl Quoted {
                 MessageType::Location(_) => "sent a location.".to_owned(),
                 _ => {
                     let body = message.body();
-                    convert::reply_fallback(body)
-                        .map_or(body, |fallback| fallback.rest)
-                        .to_owned()
+                    quote_of(convert::reply_fallback(body).map_or(body, |fallback| fallback.rest))
                 }
             };
             (text, matches!(message.msgtype(), MessageType::Emote(_)))
@@ -4619,6 +4636,13 @@ fn seen_in(
                         pictures.insert(id.clone(), content.source.clone());
                         seen.pictures.push((id, size));
                     }
+                }
+                // A sticker is a picture too, and is laid out as one.
+                MsgLikeKind::Sticker(sticker) => {
+                    let content = sticker.content();
+                    let size = content.info.size.map(u64::from);
+                    pictures.insert(id.clone(), MediaSource::from(content.source.clone()));
+                    seen.pictures.push((id, size));
                 }
                 // A standard-format poll the SDK knows but does not show.
                 MsgLikeKind::Other(other) => {

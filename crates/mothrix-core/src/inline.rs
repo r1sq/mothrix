@@ -55,6 +55,15 @@ pub fn site(address: &str) -> Option<String> {
     (!site.is_empty()).then(|| site.to_owned())
 }
 
+/// Whether a web address has a user in front of its site:
+/// "https://bank.example:login@evil.example/" leads to evil.example and
+/// reads as the bank's.
+fn with_user(address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|url| {
+        url.scheme() != "mailto" && (!url.username().is_empty() || url.password().is_some())
+    })
+}
+
 /// Whether a link's text already names the site it leads to: it is that
 /// address, with or without `https://`.
 ///
@@ -71,6 +80,15 @@ fn names_site(text: &str, site: &str) -> bool {
         true => self::site(&text),
         false => self::site(&format!("https://{text}")),
     };
+    // With a user in front it names nothing: what stands first in it is
+    // not where it leads.
+    let address = match text.contains("://") {
+        true => text.clone(),
+        false => format!("https://{text}"),
+    };
+    if !mail && with_user(&address) {
+        return false;
+    }
     if let Some(read) = read.filter(|_| !mail) {
         return read == site;
     }
@@ -400,6 +418,16 @@ fn walk(chars: &[char], flags: u8, out: &mut Vec<Styled>, links: &mut Vec<String
             // Every other link is marked, to keep neighbours apart.
             let link = flags | LINK | if links.len() % 2 == 1 { LINK_ALT } else { 0 };
             match address_at(chars, i) {
+                // Typed with a user in front, it stays text: as a link
+                // it would show no other site than the one it seems to
+                // name.
+                Some(Address::Link(end))
+                    if with_user(&chars[i..end].iter().collect::<String>()) =>
+                {
+                    out.extend(chars[i..end].iter().map(|c| (*c, flags)));
+                    i = end;
+                    continue;
+                }
                 Some(Address::Link(end)) => {
                     out.extend(chars[i..end].iter().map(|c| (*c, link)));
                     links.push(chars[i..end].iter().collect());
@@ -543,6 +571,18 @@ mod tests {
             out.push(']');
         }
         out
+    }
+
+    #[test]
+    fn an_address_with_a_user_in_front_is_no_link() {
+        let (_, links) = parse_links("see https://bank.example:login@evil.example/x now");
+        assert!(links.is_empty(), "{links:?}");
+        let (_, links) = parse_links("or https://example.org/a");
+        assert_eq!(links, ["https://example.org/a"]);
+        assert!(!names_site(
+            "bank.example:443@evil.example/login",
+            "evil.example"
+        ));
     }
 
     #[test]

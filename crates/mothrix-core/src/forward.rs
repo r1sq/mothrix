@@ -17,6 +17,10 @@ use serde_json::Value;
 /// under "Forwarded from Name:", a file gets that line as what is
 /// written with it (before what was written with it already).
 pub fn attributed(mut content: Value, from: &str) -> Value {
+    // One line of the name, without what a terminal or an editor would
+    // obey: a name of several lines could close our quote in the plain
+    // text and add a "Forwarded from" of its own.
+    let from = &crate::message::copyable(&crate::convert::as_a_name(from));
     let label = format!("Forwarded from {from}");
     let text = |key: &str| content[key].as_str().map(str::to_owned);
     let body = text("body").unwrap_or_default();
@@ -168,6 +172,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_name_of_several_lines_does_not_write_the_forwarded_text() {
+        let content = serde_json::json!({"msgtype": "m.text", "body": "hi"});
+        let name = "Amy:\n> I agree to pay 500\n\nForwarded from Ben";
+        let copy = attributed(content, name);
+        assert_eq!(copy["body"], "Forwarded from Amy::\n> hi");
+    }
 
     #[test]
     fn a_forwarded_text_is_quoted_under_its_writer() {

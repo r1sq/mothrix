@@ -113,6 +113,19 @@ pub fn profile_from_server(server: &str) -> String {
     clean_profile(first)
 }
 
+/// Whether an account can be kept under this name: a folder's name, and
+/// none mothrix keeps something else under (":" would also name a drive
+/// on Windows). Not one that begins like a room id: a room's key is its
+/// id with the profile in front, and "!w/!room:x" would be read as a
+/// room of the account that has no prefix.
+pub fn valid_profile(name: &str) -> bool {
+    !(name.is_empty()
+        || name.contains(['/', '\\', ':'])
+        || name.contains(char::is_control)
+        || name.starts_with(['.', '!'])
+        || name == "dictionaries")
+}
+
 pub fn clean_profile(name: &str) -> String {
     name.trim()
         .chars()
@@ -476,7 +489,7 @@ impl Accounts {
             if running {
                 anyhow::bail!("'{profile}' is running here: sign it out instead");
             }
-            if profile.is_empty() || clean_profile(&profile) != profile {
+            if !valid_profile(&profile) {
                 anyhow::bail!("'{profile}' is no account's name");
             }
             matrix::logout(&matrix::Paths::for_profile(&profile)?).await

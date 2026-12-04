@@ -215,6 +215,16 @@ impl Watch {
     }
 }
 
+/// Whether a section can have this name: one or two parts with something
+/// in each, the first no built-in section's title. What is typed is held
+/// to it ([`OwnSections`]), and what an account stores is too.
+fn can_be_named(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('/').map(str::trim).collect();
+    parts.len() <= 2
+        && parts.iter().all(|part| !part.is_empty())
+        && !BUILT_IN.contains(&parts[0].to_uppercase().as_str())
+}
+
 /// Titles of the room list's built-in sections; own sections cannot take
 /// them.
 pub const BUILT_IN: [&str; 6] = [
@@ -664,10 +674,13 @@ impl Sync {
         stored: Option<Vec<Section>>,
     ) -> bool {
         // Only room ids: what an account stores is its server's word, and
-        // anything else could name another account's room here.
+        // anything else could name another account's room here. And only
+        // names that can be typed here: one called like a built-in
+        // section would put its rooms under that one's title.
         let stored = stored.map(|theirs| {
             theirs
                 .into_iter()
+                .filter(|section| can_be_named(&section.name))
                 .map(|mut section| {
                     section.rooms.retain(|id| id.starts_with('!'));
                     section

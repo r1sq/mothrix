@@ -144,6 +144,18 @@ impl RoomWatch {
             if self.sdk_marks.insert(id.clone(), mark) == Some(mark) {
                 continue;
             }
+            // What is asked can have changed too (an edited poll, with
+            // new ids for its answers): the answers stay, read anew, and
+            // are counted for what the poll is now.
+            for tally in [self.polls.get_mut(&id), self.unread.get_mut(&id)]
+                .into_iter()
+                .flatten()
+            {
+                tally.question.clone_from(&own.question);
+                tally.answers.clone_from(&own.answers);
+                tally.max_selections = own.max_selections;
+                tally.disclosed = own.disclosed;
+            }
             if !self.polls.contains_key(&id) {
                 self.unread.entry(id.clone()).or_insert(own);
             }

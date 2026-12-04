@@ -77,7 +77,8 @@ Typing `/` in the message box lists the commands; `Tab` completes one,
 | `/settings`, `/accounts`, `/theme <name>`, `/stop`, `/quit` (or `/q`) | the rest |
 
 `<who>` is a Matrix ID, or a name completed with `@`. A message that is to
-begin with a slash starts with two (`//usr/bin` sends `/usr/bin`); what is
+begin with a slash starts with two (`//usr/bin` sends `/usr/bin`, `//me` the
+word "/me" instead of an emote); what is
 no command stays in the message box, and so does what needs a room while
 none is open: it is there when you open one (after that room's draft, if
 it has one). A message the account could not send into the conversation

@@ -453,7 +453,7 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
                             if !item.event_id.is_empty() {
                                 entry.spots.push((
                                     drawn(&head),
-                                    drawn(&button),
+                                    drawn(button),
                                     HitAction::CopyCode {
                                         event_id: item.event_id.clone(),
                                         index: code_index,

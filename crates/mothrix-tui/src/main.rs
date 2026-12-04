@@ -123,7 +123,8 @@ Usage:
   mothrix --snapshot SECONDS [--room NAME] [--say TEXT] [--size WIDTHxHEIGHT]
                                         without a keyboard: sync that long, print
                                         the screen as text and end. --room names
-                                        the room to open (else the first one);
+                                        the room to open, or a part of its name
+                                        that no other has (else the first one);
                                         --say (only with --room) SENDS its text
                                         there as a message (\"keys:...\" presses
                                         keys instead); --size is the screen's
@@ -222,14 +223,7 @@ fn parse_args() -> Result<Option<Args>> {
             }
             "--profile" | "-p" => {
                 let name = value(&mut args, "--profile")?;
-                // A folder's name, and none mothrix keeps something else
-                // under; ":" would also name a drive on Windows.
-                if name.is_empty()
-                    || name.contains(['/', '\\', ':'])
-                    || name.contains(char::is_control)
-                    || name.starts_with('.')
-                    || name == "dictionaries"
-                {
+                if !mothrix_core::accounts::valid_profile(&name) {
                     bail!("'{name}' cannot be used as a profile name");
                 }
                 profile = Some(name);

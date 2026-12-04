@@ -214,11 +214,23 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   (`Command::Pause`, `Accounts::pause`, the `paused` watch in
   `matrix.rs`). Anything new that touches the store by itself (a timer,
   a task) has to wait while paused too.
+- **What a message is trusted for.** `Item::warning` says why one is
+  not what the others of its room are (in an encrypted room: it came
+  unencrypted, or its sender does not hold; from the SDK's shield, in
+  `convert`); every front end shows it. A quote in front of a message's
+  text is a reply only where the quoted message is among what is loaded
+  (`convert::with_quotes`): the text alone is its sender's word.
+- **The accounts' threads have a large stack** (`WORKER_STACK`, every
+  runtime that runs them): the SDK's HTML sanitizer calls itself once
+  per nested tag, and a message of some thousand ended the program on
+  Tokio's two megabytes. A new runtime takes it too.
 - **Other people's text on the screen.** Names, messages and topics go
   into ratatui as they are; `ui::scrub` takes control characters and
   bidi overrides out of the finished screen, so no drawing code has to.
   Anything written to the terminal past ratatui (`notify.rs`, pictures)
-  has to encode what it sends itself. The command-line modes print a
+  has to encode what it sends itself. The app's screens draw what
+  they are given: `View` cleans names, messages and room names on the way
+  out (`shown` in `view.rs`). The command-line modes print a
   server's or another person's words through `message::for_terminal`
   (`plain` in `main.rs`).
 - **Drawing goes through `ui::put`,** never `frame.render_widget`:
@@ -373,7 +385,8 @@ target/debug/mothrix --snapshot 16 --room lunch \
 In a key script, words are typed and names in angle brackets are keys:
 `<enter> <tab> <esc> <up> <down> <space> <f1> <f2> <f3> <f4> <f5> <f6> <c-f>`; `<wait>` pauses
 two seconds. Keys start two seconds after the room opened, one every 150
-ms. `--room` matches a room's name or key; `--say` is refused without
+ms. `--room` takes the room of that name or key, else the only one whose
+name or key contains it (never the first of several); `--say` is refused without
 it (the first room of the list would get the message). Leave enough `<wait>`s and
 seconds for the server to answer: a result that is "not there" is often
 just not there yet. The status line (last line) shows errors.

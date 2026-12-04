@@ -89,7 +89,11 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let path = &linked_to(path);
     let mut name = path.as_os_str().to_owned();
-    name.push(format!(".{}.tmp", std::process::id()));
+    // A name of this write alone: two of the same file at once (an
+    // attachment opened twice) would each empty what the other fills.
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    name.push(format!(".{}.{write}.tmp", std::process::id()));
     let temporary = PathBuf::from(name);
     let mut options = std::fs::File::options();
     options.write(true).create(true).truncate(true);

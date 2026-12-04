@@ -135,6 +135,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
 
 - End-to-end encryption, with `/recover <recovery key>` to read older
   messages
+- In an encrypted room, a message that came unencrypted says so
+  ("⚠ not encrypted": anyone on the way, the server first, can have
+  written it under that name), and one whose sender's identity does not
+  hold says "⚠ sender not verified"; a poll counts only votes that came
+  encrypted
 - Verify this device against another of yours, or another person, by
   comparing emoji (`/verify`, `v` on them in the room info, or accept the
   request that pops up); "They match" is offered only while all seven

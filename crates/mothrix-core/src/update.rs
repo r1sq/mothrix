@@ -382,18 +382,17 @@ fn install_if(
     // Where a file can take a running program's place in one step (not
     // on Windows), there is no moment without a mothrix: the old one gets
     // its second name first, then the new one moves over the first.
-    let aside = if cfg!(unix) {
-        std::fs::hard_link(exe, &old)
-    } else {
-        std::fs::rename(exe, &old)
-    };
-    if let Err(error) = aside {
+    // Not every place has second names (a FAT stick, some network
+    // folders, a program that is another user's): there the old one is
+    // moved aside, as on Windows.
+    let linked = cfg!(unix) && std::fs::hard_link(exe, &old).is_ok();
+    if !linked && let Err(error) = std::fs::rename(exe, &old) {
         let _ = std::fs::remove_file(&new);
         return Err(describe(error, exe));
     }
     if let Err(error) = std::fs::rename(&new, exe) {
         // Whatever happens, mothrix must still be there next time.
-        if cfg!(unix) {
+        if linked {
             let _ = std::fs::remove_file(&old);
         } else {
             std::fs::rename(&old, exe).context("could not put the old mothrix back")?;
