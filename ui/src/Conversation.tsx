@@ -77,10 +77,10 @@ export type Subpage = { name: "forward"; event_id: string } | { name: "emoji"; e
  * the iPhone), for the bubbles' widths. */
 const paneWidth = signal(windowSize().width);
 
-/** A reaction given: counted among the emoji taken most. */
+/** A reaction given or taken back (Rust counts a given one among the
+ * emoji taken most). */
 function react(m: Message, key: string) {
   act("react", { event_id: m.event_id, key });
-  act("used_emoji", { emoji: key });
 }
 
 /** The first link of a message (its runs' links, else an address in the text). */

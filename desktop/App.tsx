@@ -223,7 +223,6 @@ function Desktop() {
                       <EmojiPage
                         onPick={(emoji) => {
                           act("react", { event_id: route.event_id, key: emoji });
-                          act("used_emoji", { emoji });
                           back();
                         }}
                       />
