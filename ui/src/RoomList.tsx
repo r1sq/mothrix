@@ -340,6 +340,25 @@ function BottomBar(props: { onSettings: () => void; onSearch: () => void }) {
   );
 }
 
+/** Above the list, with several accounts: whose rooms show, and changing it. */
+const accountLine = () => (
+  <View>
+    {() => {
+      const shown = settings()?.account_filter;
+      const account = shown == null ? undefined : accounts()[shown];
+      if (accounts().length < 2) return null;
+      return (
+        <View role="button" onPress={() => void chooseAccount()} class="flex-row items-center gap-2 px-5 py-2">
+          <Text class="flex-1 text-[14px] text-muted-foreground">
+            {account ? `Only ${account.own_name ?? account.label}` : `All ${accounts().length} accounts`}
+          </Text>
+          <Text class="text-[14px] font-semibold text-primary">{account ? "Show all" : "Choose"}</Text>
+        </View>
+      );
+    }}
+  </View>
+);
+
 export function RoomList(props: { onSettings: () => void; onSearch: () => void }) {
   // A new list when the pictures change too: nsh 0.8 redraws a row only
   // for a new key (below), and its keys are read when the list changes.
@@ -352,25 +371,12 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
   return (
     <NavPage title="mothrix" headerLargeTitle>
       <View class="flex-1 bg-background">
-      {() => {
-        // One account's rooms only: said, with the way back to all.
-        const shown = settings()?.account_filter;
-        const account = shown == null ? undefined : accounts()[shown];
-        if (accounts().length < 2) return null;
-        return (
-          <View role="button" onPress={() => void chooseAccount()} class="flex-row items-center gap-2 px-5 py-2">
-            <Text class="flex-1 text-[14px] text-muted-foreground">
-              {account ? `Only ${account.own_name ?? account.label}` : `All ${accounts().length} accounts`}
-            </Text>
-            <Text class="text-[14px] font-semibold text-primary">{account ? "Show all" : "Choose"}</Text>
-          </View>
-        );
-      }}
       <List
         each={shown()}
         class="flex-1 bg-background"
         contentStyle={{ paddingBottom: 110 }}
         estimatedItemSize={64}
+        header={accountLine}
         keyExtractor={(line, index) => {
           // With what changes the row's look: nsh 0.8 keeps a row's content
           // while its key stays (see Conversation's rowKey).

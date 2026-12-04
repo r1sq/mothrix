@@ -6,7 +6,7 @@
 
 import { computed, Scroll, signal, Text, View, windowSize } from "nsh";
 import { AlertDialog, Input, NavPage, Switch } from "nsh/base";
-import { act, emojiGroups, favourites, rooms, type Room } from "./bridge";
+import { accounts, act, emojiGroups, favourites, rooms, type Room } from "./bridge";
 import { Group, Row } from "./Settings";
 import { header } from "./theme";
 
@@ -22,6 +22,11 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
       .filter((room) => !q || room.name.toLowerCase().includes(q))
       .slice(0, 80);
   });
+  // With several accounts, whose room it is (a copy goes out as that account).
+  const where = (room: Room) => {
+    const account = accounts().length > 1 ? accounts()[room.account]?.label : undefined;
+    return [room.is_dm ? "direct" : "", account ?? ""].filter(Boolean).join(" · ");
+  };
   const send = async (room: Room) => {
     const answer = await AlertDialog.show({
       title: `Forward to ${room.name}?`,
@@ -50,7 +55,7 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
           {() => (
             <Group title="Rooms">
               {found().map((room, index) => (
-                <Row label={room.name} value={room.is_dm ? "direct" : ""} onPress={() => void send(room)} last={index === found().length - 1} />
+                <Row label={room.name} value={where(room)} onPress={() => void send(room)} last={index === found().length - 1} />
               ))}
             </Group>
           )}

@@ -319,7 +319,7 @@ function Bubble(props: {
               {m.kind === "Media" ? (
                 <View role="button" onPress={() => act("open_media", { event_id: m.event_id })} class="flex-row items-center gap-2.5">
                   <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
-                    <Text class="text-[18px]">{m.image ? "🖼" : "📄"}</Text>
+                    <Text class="text-[18px]">{m.image ? "🖼" : m.body.startsWith("[voice]") ? "🎤" : "📄"}</Text>
                   </View>
                   <View class="shrink">
                     <Text class={`line-clamp-2 text-[15px] font-medium ${textClass}`}>{m.body}</Text>
@@ -511,11 +511,14 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void;
   // The box keeps its own text (a round trip per key would lose keys);
   // this follows it, and the ref empties or fills it.
   const text = signal("");
+  // What iOS still holds as marked text (the last words typed, before it
+  // commits them): shown in the box, not yet in its value.
+  const composing = signal("");
   let box: InputRef | undefined;
   // Read untracked: an effect that fills the box must not run again at
   // every key typed into it.
   const replaceText = (value: string) => {
-    box?.setSelection(0, untracked(text).length);
+    box?.setSelection(0, untracked(text).length + untracked(composing).length);
     box?.insertText(value);
   };
   const height = signal(36);
@@ -531,9 +534,16 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void;
       .slice(0, 5);
   });
   const mention = (member: Member) => {
+    // Only the "@…" being written is replaced: the caret stays after it
+    // (replacing all of the text left what was typed next selected).
     const current = untracked(text);
     const query = mentionQuery(current) ?? "";
-    replaceText(`${current.slice(0, current.length - query.length - 1)}@${member.name} `);
+    const start = current.length - query.length - 1;
+    const inserted = `@${member.name} `;
+    box?.setSelection(start, current.length);
+    box?.insertText(inserted);
+    // The insert lands a moment later, selected: the caret goes after it.
+    setTimeout(() => box?.setSelection(start + inserted.length, start + inserted.length), 80);
     if (!mentioned.some((m) => m.user_id === member.user_id)) mentioned.push(member);
   };
   // Others are told when writing starts and stops, not at every key.
@@ -565,8 +575,20 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void;
     }
     });
   });
+  // Marked text is committed first (moving the caret does), so that the
+  // words still held go out too.
   const send = () => {
-    const body = text().trim();
+    const held = composing();
+    if (held) {
+      const end = text().length + held.length;
+      box?.setSelection(end, end);
+      setTimeout(sendNow, 80);
+    } else {
+      sendNow();
+    }
+  };
+  const sendNow = () => {
+    const body = (text() + composing()).trim();
     if (!body) return;
     const mode = props.mode();
     const mentions = mentioned;
@@ -576,6 +598,7 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void;
     else act("send", { text: body, mentions });
     replaceText("");
     text.set("");
+    composing.set("");
     props.done();
     props.sent();
     tellWriting(false);
@@ -656,6 +679,9 @@ function Composer(props: { mode: () => Mode; done: () => void; sent: () => void;
             text.set(value);
             tellWriting(value.length > 0);
           }}
+          onCompositionChange={({ composing: now, text: held }: { composing: boolean; text: string }) =>
+            composing.set(now ? held : "")
+          }
           onContentSizeChange={({ size }: { size: { height: number } }) =>
             height.set(Math.min(120, Math.max(36, size.height + 16)))
           }
@@ -722,6 +748,8 @@ export function Conversation(props: {
     const count = opened();
     if (count !== shownFor && items().length) {
       shownFor = count;
+      // Not when a message is to be shown instead (a search hit).
+      if (untracked(reveal)) return;
       atEnd = true;
       setTimeout(() => scroller?.scrollToEnd({ animated: false }), 50);
     }
@@ -733,19 +761,27 @@ export function Conversation(props: {
   effect(() => {
     const id = reveal();
     if (!id) return;
+    atEnd = false;
     let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const jump = () => {
       const top = rowTop.get(id);
       if (top !== undefined) {
-        atEnd = false;
+        // Once more after the rows settled (pictures, older messages).
         scroller?.scrollTo({ y: Math.max(0, top - 120), animated: true });
-      } else if (tries++ < 10) {
-        setTimeout(jump, 200);
+        timer = setTimeout(() => {
+          const settled = rowTop.get(id);
+          if (settled !== undefined) scroller?.scrollTo({ y: Math.max(0, settled - 120), animated: true });
+          timer = setTimeout(() => reveal.set(null), 2000);
+        }, 400);
+      } else if (tries++ < 20) {
+        timer = setTimeout(jump, 200);
+      } else {
+        reveal.set(null);
       }
     };
-    setTimeout(jump, 100);
-    const timer = setTimeout(() => reveal.set(null), 2500);
-    return () => clearTimeout(timer);
+    timer = setTimeout(jump, 150);
+    return () => timer && clearTimeout(timer);
   });
   return (
     <NavPage

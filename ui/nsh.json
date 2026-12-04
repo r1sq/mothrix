@@ -4,7 +4,7 @@
   "version": "0.4.0",
   "build": 1,
   "capabilities": {
-    "host": ["act", "ready", "classic", "pickPhoto", "pickFile", "pickAvatar", "share"],
+    "host": ["act", "ready", "classic", "pickPhoto", "pickFile", "pickAvatar", "camera", "voiceStart", "voiceSend", "voiceCancel", "share"],
     "clipboard": true,
     "openUrl": true
   }
