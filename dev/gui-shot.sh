@@ -4,18 +4,21 @@
 # test server, for a machine without GTK or a screen: it runs in a docker
 # container (image mothrix-gui-shot, made once) with a virtual screen and
 # software rendering, the test account's folders (target/dev) and
-# target/debug/mothrix-engine. Needs dev/server.sh up, `cargo build -p
+# target/debug/mothrix-gui (as mothrix-engine, a link to it). Needs dev/server.sh up, `cargo build -p
 # mothrix-gui`, and nsh in ~/.nsh. Pictures land in target/dev/shots.
 #
 #   dev/gui-shot.sh wait:20 shot:list click:200,300 wait:3 shot:room
 #
 # Steps: wait:<seconds>, shot:<name>, click:<x>,<y>, rclick:<x>,<y> (the
 # right button), key:<xdotool key>, type:<text>.
+# MOTHRIX_GUI=target/release/mothrix-gui: that one program (dev/gui-build.sh)
+# instead of nsh's development host.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p target/dev/shots
 image=mothrix-gui-shot
 if [ "${1:-}" != --inside ]; then
+  ln -sf mothrix-gui target/debug/mothrix-engine
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     docker build -q -t "$image" - <<'DOCKERFILE' >/dev/null
 FROM debian:trixie
@@ -25,7 +28,7 @@ RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq 
     && rm -rf /var/lib/apt/lists/*
 DOCKERFILE
   fi
-  exec docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/home/me \
+  exec docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/home/me -e MOTHRIX_GUI \
     -v "$PWD:/mothrix" -v "$HOME/.nsh:/home/me/.nsh" -w /mothrix "$image" \
     dev/gui-shot.sh --inside "$@"
 fi
@@ -35,8 +38,12 @@ sleep 1
 export DISPLAY=:8 LANG=C.UTF-8 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
 export XDG_CONFIG_HOME=/mothrix/target/dev/config XDG_DATA_HOME=/mothrix/target/dev/data XDG_CACHE_HOME=/mothrix/target/dev/cache
 export PATH="/mothrix/target/debug:$PATH"
-cd desktop
-"$HOME/.nsh/bin/nsh" run --target linux --port 8795 App.tsx > /mothrix/target/dev/gui-run.log 2>&1 &
+if [ -n "${MOTHRIX_GUI:-}" ]; then
+  "/mothrix/$MOTHRIX_GUI" > /mothrix/target/dev/gui-run.log 2>&1 &
+else
+  cd desktop
+  "$HOME/.nsh/bin/nsh" run --target linux --port 8795 App.tsx > /mothrix/target/dev/gui-run.log 2>&1 &
+fi
 for step in "$@"; do
   case "$step" in
     shot:*) import -window root "/mothrix/target/dev/shots/gui-${step#shot:}.png" ;;

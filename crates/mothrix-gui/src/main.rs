@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 //
-// mothrix-engine: the accounts for mothrix's desktop GUI. The nsh screens
-// (desktop/) start it as their child and talk to it in lines: each line
+// mothrix-gui: mothrix's desktop GUI as one program. Started by the user,
+// it unpacks the nsh runner and screens packed into it (once per build,
+// into the cache folder) and runs them (`launch`). They start it again as
+// `mothrix-engine` (a link to it beside them, found on PATH): then it is
+// the accounts for the GUI, and talks to the screens in lines: each line
 // on stdin is an action (`{"type": "send", …}`, as the iPhone app sends
 // them), `refresh` (everything again, as a snapshot), or a `pick` (see
 // `pick`); each event goes out on stdout (see `frame`). When stdin ends (the GUI closed), so does
 // it. Nothing else may write to stdout: logs go to mothrix-gui.log.
 
 use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use mothrix_ffi::{Listener, Mothrix};
@@ -95,7 +99,111 @@ fn pick(mothrix: Arc<Mothrix>, asked: serde_json::Value) {
     });
 }
 
+/// The runner and the screens (a .tar.gz of nsh's package), packed in by
+/// build.rs; empty in a build without them.
+static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/gui.tar.gz"));
+
+/// The name the screens start the engine by (desktop/nsh.json).
+const ENGINE: &str = "mothrix-engine";
+
 fn main() {
+    let started_as = std::env::args_os()
+        .next()
+        .map(PathBuf::from)
+        .and_then(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default();
+    if started_as == ENGINE || std::env::args().any(|arg| arg == "--engine") {
+        engine();
+    } else if let Err(error) = launch() {
+        eprintln!("mothrix-gui: {error}");
+        std::process::exit(1);
+    }
+}
+
+/// Unpack the runner and the screens where they are not yet, put the
+/// engine's name beside them, and run the runner with that folder first on
+/// its PATH (its children's too).
+fn launch() -> Result<(), String> {
+    if PACKED.is_empty() {
+        return Err(
+            "this build has no screens packed in (dev/gui-build.sh makes one with them)".into(),
+        );
+    }
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .ok_or("no cache folder (neither XDG_CACHE_HOME nor HOME is set)")?;
+    let dir = cache
+        .join("mothrix")
+        .join("gui")
+        .join(env!("MOTHRIX_GUI_HASH"));
+    if !dir.join("mothrix").join("mothrix").exists() {
+        unpack(&dir)
+            .map_err(|error| format!("could not unpack into {}: {error}", dir.display()))?;
+    }
+    let app = dir.join("mothrix");
+    // The engine is this program, under the name the screens start.
+    let me = std::env::current_exe().map_err(|error| error.to_string())?;
+    let link = app.join(ENGINE);
+    if std::fs::read_link(&link).ok().as_deref() != Some(me.as_path()) {
+        let _ = std::fs::remove_file(&link);
+        link_to(&me, &link)
+            .map_err(|error| format!("could not link {}: {error}", link.display()))?;
+    }
+    let path = std::env::join_paths(
+        std::iter::once(app.clone()).chain(
+            std::env::var_os("PATH")
+                .iter()
+                .flat_map(std::env::split_paths),
+        ),
+    )
+    .map_err(|error| error.to_string())?;
+    let status = std::process::Command::new(app.join("mothrix"))
+        .args(std::env::args_os().skip(1))
+        .env("PATH", path)
+        .current_dir(&app)
+        .status()
+        .map_err(|error| format!("could not start the GUI: {error}"))?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Unpack into a folder beside `dir` first and rename it: a start that
+/// stops halfway leaves no half-unpacked copy behind.
+fn unpack(dir: &Path) -> std::io::Result<()> {
+    let parent = dir.parent().expect("a folder in the cache");
+    std::fs::create_dir_all(parent)?;
+    let partial = parent.join(format!(
+        ".{}-{}",
+        env!("MOTHRIX_GUI_HASH"),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&partial);
+    tar::Archive::new(flate2::read::GzDecoder::new(PACKED)).unpack(&partial)?;
+    match std::fs::rename(&partial, dir) {
+        Ok(()) => Ok(()),
+        // Another start unpacked it meanwhile.
+        Err(_) if dir.exists() => std::fs::remove_dir_all(&partial),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
+fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
+    // Windows: a copy, with the extension it is found by.
+    std::fs::copy(target, link.with_extension("exe")).map(|_| ())
+}
+
+/// The accounts for the screens: actions in on stdin, events out on stdout.
+fn engine() {
     let listener = Arc::new(Stdout(Mutex::new(std::io::stdout())));
     let mothrix = match Mothrix::desktop(listener.clone()) {
         Ok(mothrix) => mothrix,

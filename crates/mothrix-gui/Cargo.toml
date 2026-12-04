@@ -8,10 +8,12 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# What the GUI's screens (desktop/, nsh) start as their child: Rust's
-# actions and events as JSON lines, the same JSON as the iPhone app's.
+# One program: started by the user, it unpacks nsh's runner and the
+# screens (desktop/, packed in at build time: dev/gui-build.sh) and runs
+# them; started by them as `mothrix-engine`, it is their engine (Rust's
+# actions and events as JSON lines, the same JSON as the iPhone app's).
 [[bin]]
-name = "mothrix-engine"
+name = "mothrix-gui"
 path = "src/main.rs"
 
 [dependencies]
@@ -20,3 +22,6 @@ serde_json.workspace = true
 # The system's file dialog: through the desktop portal on Linux (no GTK
 # to build against), native on Windows.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Unpacking the runner and the screens.
+flate2 = "1"
+tar = "0.4"

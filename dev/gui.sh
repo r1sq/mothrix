@@ -8,6 +8,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 cargo build --release -p mothrix-gui
+# The screens start the engine by this name (mothrix-gui is it).
+ln -sf mothrix-gui target/release/mothrix-engine
 export PATH="$PWD/target/release:$PATH"
 cd desktop
 exec nsh run --target "${1:-linux}" App.tsx

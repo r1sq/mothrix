@@ -13,8 +13,8 @@ client stays as it is; this is a second way to use the same accounts.
   open with a right click (`ui/src/Menu.tsx`: the system's menu on the
   iPhone, drawn items on the desktops). Enter sends, Shift+Enter is a new
   line.
-- The accounts run in `mothrix-engine` (`crates/mothrix-gui`), which the
-  window starts as its child (`nsh.json` grants running it, by name, so
+- The accounts run in the engine (`crates/mothrix-gui`), which the
+  window starts as its child, as `mothrix-engine` (`nsh.json` grants running it, by name, so
   it is found on `PATH`, and passes it the desktop's environment:
   `XDG_*`, D-Bus, the display, proxies). Actions go to its stdin, events
   come back on stdout, both as JSON lines, the same JSON as the iPhone
@@ -31,9 +31,27 @@ client stays as it is; this is a second way to use the same accounts.
 - Not on the desktop (yet): the camera, voice messages, the classic
   screens, notifications on the desktop.
 
+- `mothrix-gui` is one program: built by `dev/gui-build.sh`, it carries
+  nsh's runner and the screens (`nsh package --target linux` of
+  `desktop/`, packed in by its `build.rs`). Started, it unpacks them once
+  per build into `~/.cache/mothrix/gui/<build>/`, puts a link to itself
+  there as `mothrix-engine`, and runs the runner with that folder first
+  on its `PATH`; started under that name, it is the engine. A build
+  without them (`cargo build`) is the engine alone.
+
+## Building it
+
+```sh
+dev/gui-build.sh      # target/release/mothrix-gui, one file (about 100 MB)
+```
+
+It runs where GTK 4 and WebKitGTK 6 are installed (Debian, Ubuntu:
+`libgtk-4-1 libwebkitgtk-6.0-4`; Arch: `gtk4 webkitgtk-6.0`); nsh is only
+needed to build it.
+
 ## Trying it
 
-On a desktop with nsh (and GTK 4 on Linux):
+On a desktop with nsh (and GTK 4 on Linux), reloading as the screens change:
 
 ```sh
 dev/gui.sh            # or: dev/gui.sh windows
@@ -59,8 +77,7 @@ back.
 - Never run on a real desktop: GTK on Wayland or X with a window
   manager, Windows at all (nsh's Win32 runner, and whether it finds
   `mothrix-engine` beside it), the file dialog (no portal in docker).
-- A package: `nsh package --target linux|windows` makes the runner and
-  the screens, but takes no files of ours; `mothrix-engine` has to go
-  beside it (Windows) or on `PATH` (a `.deb` into `/usr/bin`).
+- Windows: `mothrix-gui` would pack nsh's Windows package the same way
+  and copy itself as `mothrix-engine.exe` beside it; never built.
 - nsh's own sheets (the "+" and confirmation dialogs) are drawn light,
   not in the theme.
