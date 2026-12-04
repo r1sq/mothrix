@@ -130,6 +130,14 @@ pub fn keymap(
                     .any(|editing| same(&editing, &key))
                     .then(|| "edits the text being written".to_owned())
             })
+            // Kitty reports a clicked notification with keys that begin
+            // with this one; it is held back until the next key says
+            // which it was.
+            .or_else(|| {
+                parse_key("alt+]")
+                    .is_some_and(|click| same(&click, &key))
+                    .then(|| "is how a clicked notification is reported".to_owned())
+            })
             .or_else(|| {
                 FIXED
                     .iter()

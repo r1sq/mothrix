@@ -52,6 +52,10 @@ pub struct SectionManager {
     pub cursor: usize,
     /// The new name being typed for the section under the cursor.
     pub renaming: Option<Input>,
+    /// The name of the section that is being renamed: another device
+    /// can take away or move sections under the open field, and the
+    /// row it stood in is then another section's.
+    pub renamed: String,
 }
 
 /// A change made in the section manager, to the section at this position.
@@ -331,6 +335,7 @@ impl App {
         self.overlays.open(SectionManager {
             cursor: at.min(self.state.sections.len() - 1),
             renaming: None,
+            renamed: String::new(),
         });
     }
 
@@ -387,7 +392,15 @@ impl App {
             .iter()
             .position(|section| section.name == name)
             .unwrap_or(index.min(self.state.sections.len() - 1));
-        self.overlays.open(SectionManager { cursor, renaming });
+        let renamed = match renaming {
+            Some(_) => name,
+            None => String::new(),
+        };
+        self.overlays.open(SectionManager {
+            cursor,
+            renaming,
+            renamed,
+        });
     }
 
     /// Give the section at `index` a new name; "Parent/Name" makes it a
@@ -408,6 +421,23 @@ impl App {
             return;
         };
         manager.cursor = manager.cursor.min(count - 1);
+        // The field stays with its section, wherever that is by now.
+        if manager.renaming.is_some() {
+            let renamed = &manager.renamed;
+            match self
+                .state
+                .sections
+                .iter()
+                .position(|section| section.name == *renamed)
+            {
+                Some(at) => manager.cursor = at,
+                None => {
+                    manager.renaming = None;
+                    self.notice = Some("That section is no longer there.".to_owned());
+                    return;
+                }
+            }
+        }
         let cursor = manager.cursor;
         if let Some(input) = manager.renaming.as_mut() {
             match key.code {
@@ -425,6 +455,7 @@ impl App {
                             self.overlays.open(SectionManager {
                                 cursor,
                                 renaming: None,
+                                renamed: String::new(),
                             });
                         }
                         Err(reason) => self.notice = Some(reason),

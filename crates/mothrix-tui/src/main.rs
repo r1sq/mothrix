@@ -1522,7 +1522,8 @@ async fn snapshot(
         .and_then(|text| text.strip_prefix("keys:"))
         .map(script_keys)
         .unwrap_or_default();
-    let scripted = !script.is_empty();
+    // A script without keys is still no message.
+    let scripted = say.as_deref().is_some_and(|text| text.starts_with("keys:"));
     let mut next_key = tokio::time::Instant::now() + Duration::from_secs(3600);
     let (signin_tx, mut signin_rx) = tokio::sync::mpsc::unbounded_channel::<SignInEvent>();
 
@@ -1598,15 +1599,23 @@ async fn snapshot(
     Ok(())
 }
 
-/// The key of the first room whose name or key contains `wanted`.
+/// The key of the room called `wanted`, or with that key; else of the
+/// one room whose name or key contains it. Not the first of several:
+/// `--say` sends a real message into what this finds, and anyone can
+/// name a room so that it contains another's name.
 fn find_room(app: &App, wanted: &str) -> Option<String> {
-    app.state
-        .rooms
+    let rooms = &app.state.rooms;
+    let exact = rooms
         .iter()
-        .find(|entry| {
-            entry.name.to_lowercase().contains(wanted) || entry.id.to_lowercase().contains(wanted)
-        })
-        .map(|entry| entry.id.clone())
+        .find(|entry| entry.name.to_lowercase() == wanted || entry.id.to_lowercase() == wanted);
+    let mut containing = rooms.iter().filter(|entry| {
+        entry.name.to_lowercase().contains(wanted) || entry.id.to_lowercase().contains(wanted)
+    });
+    let only = match (containing.next(), containing.next()) {
+        (Some(one), None) => Some(one),
+        _ => None,
+    };
+    exact.or(only).map(|entry| entry.id.clone())
 }
 
 /// Key presses from a script like `<c-f> hello <tab> <enter>`: words are

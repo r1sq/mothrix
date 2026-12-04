@@ -339,6 +339,8 @@ pub struct App {
     pub keymap: Vec<(KeyEvent, KeyEvent)>,
     /// The text we last told the room we were writing (empty: not writing).
     typing_told: String,
+    /// The account whose room was told so.
+    typing_account: usize,
     /// What was typed but not sent, by room.
     pub drafts: HashMap<String, String>,
     /// The room to open again once it is listed (the one open last time).
@@ -443,6 +445,7 @@ impl App {
             emoji_usage: crate::emoji::Usage::default(),
             keymap: Vec::new(),
             typing_told: String::new(),
+            typing_account: 0,
             drafts: HashMap::new(),
             reopen: None,
             state_dirty: false,
@@ -556,7 +559,15 @@ impl App {
         // Whoever was told we are writing in the room we leave hears that
         // we stopped, before the backend turns to the other room.
         if matches!(opening, Opening::Opened { .. }) && !self.typing_told.is_empty() {
-            commands.push(Command::Typing(false));
+            // To the account that was told: the room now open can be
+            // another one's, and a command without a room goes there.
+            commands.push(match self.typing_account == self.active_account() {
+                true => Command::Typing(false),
+                false => Command::To {
+                    account: self.typing_account,
+                    command: Box::new(Command::Typing(false)),
+                },
+            });
             self.typing_told.clear();
         }
         commands.extend(opening.commands());
@@ -640,6 +651,7 @@ impl App {
             // until it changes.
             if !draft.trim().is_empty() && !is_command(&draft) {
                 self.typing_told = draft;
+                self.typing_account = self.active_account();
             }
         }
         if let Some(typed) = typed {
@@ -1485,6 +1497,7 @@ impl App {
         // out; once when it ends.
         let was_writing = !self.typing_told.is_empty();
         self.typing_told = now.to_owned();
+        self.typing_account = self.active_account();
         if writing || was_writing {
             self.send_later(Command::Typing(writing));
         }
@@ -1927,7 +1940,13 @@ impl App {
             return self.no_room(typed);
         };
         self.viewport.follow_newest();
-        let text = text.to_owned();
+        // "//me" is a message that begins with "/me", which alone would
+        // be an emote to the backend: it gets both slashes, and takes
+        // one off itself.
+        let text = match literal && !editing && text.starts_with("/me ") {
+            true => typed.to_owned(),
+            false => text.to_owned(),
+        };
         // Only mentions whose text survived the editing count.
         let mentions =
             crate::message::mentions_kept(&text, std::mem::take(&mut self.composer_mentions));
@@ -2223,7 +2242,11 @@ pub fn dropped_file(text: &str) -> Option<String> {
         (None, Some(url_path)) => percent_decode(url_path),
         (None, None) => text.replace("\\ ", " "),
     };
-    (path.starts_with('/') && std::path::Path::new(&path).is_file()).then_some(path)
+    // Not what lies in a hidden folder or is hidden itself: a path that
+    // was copied to be quoted ("~/.ssh/id_ed25519") is pasted as this is,
+    // and nobody drags their keys into a chat.
+    let hidden = path.split('/').any(|part| part.starts_with('.'));
+    (path.starts_with('/') && !hidden && std::path::Path::new(&path).is_file()).then_some(path)
 }
 
 /// Whether what is in the message box is a command, as `submit` reads

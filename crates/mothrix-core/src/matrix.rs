@@ -3719,8 +3719,11 @@ impl MessageParts {
     /// the bare name in the plain text, and an entry in `m.mentions` (which
     /// is what makes the other person's client notify them).
     pub fn new(text: &str, mentions: &[Member]) -> Self {
+        // "//me" is how a front end says that "/me" is the message's
+        // first word and no emote.
         let (text, emote) = match text.strip_prefix("/me ") {
             Some(action) => (action, true),
+            None if text.starts_with("//me ") => (&text[1..], false),
             None => (text, false),
         };
         let mut plain = String::with_capacity(text.len());

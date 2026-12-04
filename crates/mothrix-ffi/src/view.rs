@@ -179,21 +179,78 @@ pub struct Message {
     pub copy: String,
 }
 
+/// Other people's text for the app's screens. The terminal cleans its
+/// finished screen (`ui::scrub`); these screens draw what they are
+/// given, and a file called "invoice[turn around]fdp.exe" would read as
+/// a PDF there. Control characters and what turns the direction of
+/// writing stay behind; lines and tabs are kept.
+fn shown(text: &str) -> String {
+    message::copyable(text)
+}
+
+/// The rooms as the screens show them ([`shown`]).
+fn rooms_shown(rooms: &[RoomEntry]) -> Vec<RoomEntry> {
+    rooms
+        .iter()
+        .map(|room| RoomEntry {
+            name: shown(&room.name),
+            topic: shown(&room.topic),
+            latest: room
+                .latest
+                .as_ref()
+                .map(|latest| mothrix_core::model::Latest {
+                    sender: shown(&latest.sender),
+                    text: shown(&latest.text),
+                    ..latest.clone()
+                }),
+            ..room.clone()
+        })
+        .collect()
+}
+
+/// The members as the screens show them ([`shown`]).
+fn members_shown(members: &[mothrix_core::model::Member]) -> Vec<mothrix_core::model::Member> {
+    members
+        .iter()
+        .map(|member| mothrix_core::model::Member {
+            name: shown(&member.name),
+            ..member.clone()
+        })
+        .collect()
+}
+
 impl Message {
     /// `in_thread`: they are a thread's (or the pinned ones), not the
     /// room's conversation.
     fn of(items: &[Item], in_thread: bool, theme: &Palette) -> Vec<Self> {
         items
             .iter()
-            .map(|item| Self {
-                can: message::offered(item, in_thread),
-                copy: message::copy_text(item),
-                sender_color: theme.sender_color(&item.sender_id).to_string(),
-                blocks: match item.kind {
-                    ItemKind::Text | ItemKind::Notice | ItemKind::Emote => rich::blocks(&item.body),
-                    _ => Vec::new(),
-                },
-                item: item.clone(),
+            .map(|item| {
+                let can = message::offered(item, in_thread);
+                let copy = message::copy_text(item);
+                // Other people's words as the screens may draw them.
+                let item = Item {
+                    sender_name: shown(&item.sender_name),
+                    body: shown(&item.body),
+                    caption: shown(&item.caption),
+                    reply: item
+                        .reply
+                        .as_ref()
+                        .map(|(who, what)| (shown(who), shown(what))),
+                    ..item.clone()
+                };
+                Self {
+                    can,
+                    copy,
+                    sender_color: theme.sender_color(&item.sender_id).to_string(),
+                    blocks: match item.kind {
+                        ItemKind::Text | ItemKind::Notice | ItemKind::Emote => {
+                            rich::blocks(&item.body)
+                        }
+                        _ => Vec::new(),
+                    },
+                    item,
+                }
             })
             .collect()
     }
@@ -707,7 +764,7 @@ impl View {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             accounts: self.state.accounts.clone(),
-            rooms: self.state.rooms.clone(),
+            rooms: rooms_shown(&self.state.rooms),
             lines: self.lines(),
             open_room: self.state.open_room.clone(),
             thread: self.state.open_thread.clone(),
@@ -723,7 +780,7 @@ impl View {
             verify: self.verify.clone(),
             sign_in: self.sign_in.clone(),
             problems: self.problems.clone(),
-            members: self.state.members.clone(),
+            members: members_shown(&self.state.members),
             favourites: self.favourites(),
             emoji: emoji::groups(),
         }
@@ -1589,7 +1646,7 @@ impl Frontend for View {
                     });
                 }
                 self.events.push(Event::Rooms {
-                    rooms: self.state.rooms.clone(),
+                    rooms: rooms_shown(&self.state.rooms),
                 });
                 let asked = self.ask_avatars();
                 self.later.extend(asked);
@@ -1619,7 +1676,7 @@ impl Frontend for View {
                 if let Some(room) = self.state.open_room.clone() {
                     self.events.push(Event::Members {
                         room,
-                        members: self.state.members.clone(),
+                        members: members_shown(&self.state.members),
                     });
                 }
                 return;
@@ -1748,7 +1805,7 @@ impl Frontend for View {
             self.pictures.clear();
         }
         self.events.push(Event::Rooms {
-            rooms: self.state.rooms.clone(),
+            rooms: rooms_shown(&self.state.rooms),
         });
     }
 }
