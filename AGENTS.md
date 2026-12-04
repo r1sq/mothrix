@@ -9,8 +9,8 @@ What it does for a user is in
 ```sh
 cargo build                 # target/debug/mothrix
 cargo test                  # unit tests, including screen rendering and clicks
-just test                   # the tests of all crates
-just lint                   # cargo fmt --check and clippy (all crates) with warnings as errors
+just test                   # the tests of all crates, and the nsh screens' (nsh test ui)
+just lint                   # cargo fmt --check, clippy (all crates) with warnings as errors, nsh check of the screens
 just audit                  # the crates in Cargo.lock against known advisories (asks osv.dev)
 cargo build --release       # what the user runs: target/release/mothrix
 just deb                    # target/mothrix_<version>_<arch>.deb
@@ -137,7 +137,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `Shared/Badge.swift` | the number on the app's icon: one count per account in the app group's settings, written by the app (its unread chats) and by the notification extension (what each push says), shown as their sum |
 | `Share/ShareViewController.swift` | the share extension: rooms from `share-rooms.json` (the app writes it), sends through Rust's `share` |
 | `NSE/NotificationService.swift` | fetches and decrypts the message a push is about |
-| `MothrixTests/` | decoding the JSON samples `mothrix-ffi` writes (`MOTHRIX_WRITE_FIXTURES=1 cargo test -p mothrix-ffi`) |
+| `MothrixTests/` | decoding the JSON samples `mothrix-ffi` writes (`MOTHRIX_WRITE_FIXTURES=1 cargo test -p mothrix-ffi`; without it that test fails when they are out of date). `ui/protocol.test.tsx` feeds the same samples to the nsh screens (`nsh test ui`) |
 
 `.forgejo/workflows/ios.yml` builds and tests it on the Mac's runner; by
 hand, with "testflight", it uploads to TestFlight.

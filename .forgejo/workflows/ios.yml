@@ -78,6 +78,15 @@ jobs:
       - name: The nsh screens (ui/) and nsh's runtime
         run: ios/fetch-nsh.sh release
 
+      # Their types, and the screens reading what Rust really sends (the
+      # samples mothrix-ffi's tests write, as the Swift tests below do).
+      - name: The nsh screens' types and tests
+        if: ${{ !inputs.testflight }}
+        run: |
+          nsh check ui
+          nsh check desktop
+          nsh test ui
+
       - name: The Xcode project
         run: cd ios && xcodegen
 

@@ -2232,9 +2232,11 @@ mod tests {
         assert!(view.act(Action::VerifyDevice { account: 7 }).is_empty());
     }
 
-    /// Samples of what the Swift side decodes, from the real types:
+    /// Samples of what the app's screens read, from the real types:
     /// `MOTHRIX_WRITE_FIXTURES=1 cargo test -p mothrix-ffi` writes them to
-    /// `ios/MothrixTests/Fixtures`, where the app's tests read them.
+    /// `ios/MothrixTests/Fixtures`, where the Swift tests and the nsh
+    /// screens' (`ui/protocol.test.tsx`) read them; without, this fails
+    /// when they are not what Rust sends now.
     #[test]
     fn what_the_swift_side_decodes() {
         let mut view = view();
@@ -2487,17 +2489,30 @@ mod tests {
         for event in &events {
             assert!(event["type"].is_string(), "{event}");
         }
-        if std::env::var_os("MOTHRIX_WRITE_FIXTURES").is_some() {
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../ios/MothrixTests/Fixtures");
+        // Written when asked; else what is there has to be what Rust
+        // sends now, or the Swift and nsh tests read something else.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ios/MothrixTests/Fixtures");
+        let pretty = |value: &serde_json::Value| serde_json::to_string_pretty(value).unwrap();
+        let files = [
+            ("snapshot.json", pretty(&snapshot)),
+            ("events.json", pretty(&serde_json::Value::Array(events))),
+        ];
+        let write = std::env::var_os("MOTHRIX_WRITE_FIXTURES").is_some();
+        if write {
             std::fs::create_dir_all(&dir).unwrap();
-            let pretty = |value: &serde_json::Value| serde_json::to_string_pretty(value).unwrap();
-            std::fs::write(dir.join("snapshot.json"), pretty(&snapshot)).unwrap();
-            std::fs::write(
-                dir.join("events.json"),
-                pretty(&serde_json::Value::Array(events)),
-            )
-            .unwrap();
+        }
+        for (name, json) in files {
+            let path = dir.join(name);
+            if write {
+                std::fs::write(&path, json).unwrap();
+            } else {
+                assert!(
+                    std::fs::read_to_string(&path).is_ok_and(|there| there == json),
+                    "{} is not what Rust sends now: MOTHRIX_WRITE_FIXTURES=1 cargo test -p mothrix-ffi",
+                    path.display()
+                );
+            }
         }
     }
 

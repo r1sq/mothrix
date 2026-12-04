@@ -30,6 +30,8 @@ fetch() {
 
 fetch nsh-macos-arm64.tar.gz
 [ -x "$sdk/nsh/bin/nsh" ] || tar -xzf "$sdk/nsh-macos-arm64.tar.gz" -C "$sdk"
+# In CI, the steps after this one find it as `nsh`.
+[ -z "${GITHUB_PATH:-}" ] || echo "$sdk/nsh/bin" >> "$GITHUB_PATH"
 fetch nsh-embed-ios.zip
 [ -d "$sdk/nsh-embed-ios" ] || (cd "$sdk" && unzip -q nsh-embed-ios.zip)
 

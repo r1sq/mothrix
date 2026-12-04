@@ -8,14 +8,17 @@ default:
 build:
     cargo build --release
 
-# Run the tests of all crates
+# Run the tests of all crates, and the nsh screens' against Rust's samples
 test:
     cargo test --workspace
+    nsh test ui
 
-# Formatting and lints, as checked before a commit
+# Formatting, lints and the nsh screens' types, as checked before a commit
 lint:
     cargo fmt --check
     cargo clippy --workspace --all-targets -- -D warnings
+    nsh check ui
+    nsh check desktop
 
 # Check the crates in Cargo.lock against known advisories (asks osv.dev)
 audit:
