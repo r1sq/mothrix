@@ -7790,7 +7790,8 @@
         "sender_id": "@amy:example.org",
         "sender_name": "Amy",
         "thread": null,
-        "ts_ms": 1763500000000
+        "ts_ms": 1763500000000,
+        "warning": ""
       },
       {
         "blocks": [
@@ -7850,7 +7851,8 @@
             "me too"
           ]
         ],
-        "ts_ms": 0
+        "ts_ms": 0,
+        "warning": ""
       },
       {
         "blocks": [],
@@ -7890,7 +7892,8 @@
         "sender_id": "",
         "sender_name": "",
         "thread": null,
-        "ts_ms": 0
+        "ts_ms": 0,
+        "warning": ""
       },
       {
         "blocks": [],
@@ -7955,7 +7958,8 @@
         "sender_id": "",
         "sender_name": "",
         "thread": null,
-        "ts_ms": 0
+        "ts_ms": 0,
+        "warning": ""
       },
       {
         "blocks": [],
@@ -7995,7 +7999,8 @@
         "sender_id": "",
         "sender_name": "",
         "thread": null,
-        "ts_ms": 0
+        "ts_ms": 0,
+        "warning": ""
       }
     ],
     "lines": [

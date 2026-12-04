@@ -559,6 +559,11 @@ impl Accounts {
             // so, and the one dialog would stay this account's.
             let _ = tx.send((id, Update::Verify(None)));
         });
+        // An account that comes while the app is paused (a sign-in that
+        // was under way) is paused too: nobody else would tell it.
+        if self.paused.is_some() {
+            let _ = backend.commands.send(Command::Pause);
+        }
         self.slots.push(Slot {
             id,
             prefix: prefix_for(&profile),
@@ -862,9 +867,12 @@ impl Accounts {
 
     /// Paused, and every account there is said its sync has stopped.
     pub fn paused(&self) -> bool {
-        self.paused
-            .as_ref()
-            .is_some_and(|paused| self.slots.iter().all(|slot| paused.contains(&slot.id)))
+        self.paused.as_ref().is_some_and(|paused| {
+            // A backend that ended holds no store, and will never say.
+            self.slots
+                .iter()
+                .all(|slot| paused.contains(&slot.id) || slot.commands.is_closed())
+        })
     }
 
     /// Send a command of the UI to the account it is meant for: a room's

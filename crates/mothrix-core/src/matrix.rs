@@ -2501,7 +2501,9 @@ impl Session {
                 sync.room_list_service()
                     .set_room_subscriptions(&[&parsed])
                     .await;
-                *open = Some(open_timeline(room, View::Live, own_user_id, tx).await?);
+                *open = Some(
+                    open_timeline(room, View::Live, own_user_id, tx, paused.subscribe()).await?,
+                );
             }
             Command::Typing(typing) => {
                 if let Some(current) = open.as_ref() {
@@ -2539,24 +2541,43 @@ impl Session {
                 };
                 current.task.abort();
                 let room = current.room.clone();
-                *open = Some(match open_timeline(room, view, own_user_id, tx).await {
-                    Ok(thread) => thread,
-                    // Back to the room rather than to nothing.
-                    Err(error) => {
-                        let _ = tx.send(Update::ThreadFailed {
-                            room_id: current.room_id.clone(),
-                            root: event_id,
-                        });
-                        *open =
-                            Some(open_timeline(current.room, View::Live, own_user_id, tx).await?);
-                        return Err(error.context("could not open the thread"));
-                    }
-                });
+                *open = Some(
+                    match open_timeline(room, view, own_user_id, tx, paused.subscribe()).await {
+                        Ok(thread) => thread,
+                        // Back to the room rather than to nothing.
+                        Err(error) => {
+                            let _ = tx.send(Update::ThreadFailed {
+                                room_id: current.room_id.clone(),
+                                root: event_id,
+                            });
+                            *open = Some(
+                                open_timeline(
+                                    current.room,
+                                    View::Live,
+                                    own_user_id,
+                                    tx,
+                                    paused.subscribe(),
+                                )
+                                .await?,
+                            );
+                            return Err(error.context("could not open the thread"));
+                        }
+                    },
+                );
             }
             Command::CloseThread => {
                 if let Some(current) = open.take() {
                     current.task.abort();
-                    *open = Some(open_timeline(current.room, View::Live, own_user_id, tx).await?);
+                    *open = Some(
+                        open_timeline(
+                            current.room,
+                            View::Live,
+                            own_user_id,
+                            tx,
+                            paused.subscribe(),
+                        )
+                        .await?,
+                    );
                 }
             }
             Command::Send {
@@ -2625,12 +2646,17 @@ impl Session {
             Command::Reveal { event_id } => {
                 let timeline = Arc::clone(timeline_of(open)?);
                 let tx = tx.clone();
+                let mut paused = paused.subscribe();
                 tokio::spawn(async move {
                     let Ok(id) = EventId::parse(&event_id) else {
                         return;
                     };
                     // Page back through history until the message turns up.
                     for _ in 0..60 {
+                        // Each page goes into the store: not while paused.
+                        if !resumed(&mut paused).await {
+                            return;
+                        }
                         if timeline.item_by_event_id(&id).await.is_some() {
                             let _ = tx.send(Update::Reveal(event_id));
                             return;
@@ -4322,6 +4348,7 @@ async fn open_timeline(
     view: View,
     own_user_id: Option<&UserId>,
     tx: &mpsc::UnboundedSender<Update>,
+    paused: tokio::sync::watch::Receiver<bool>,
 ) -> Result<OpenRoom> {
     let focus = match &view {
         View::Thread(root) => TimelineFocus::Thread {
@@ -4357,6 +4384,7 @@ async fn open_timeline(
         own_user_id.map(ToOwned::to_owned),
         tx.clone(),
         nudges,
+        paused,
     ));
     Ok(OpenRoom {
         room_id: room.room_id().to_string(),
@@ -4376,6 +4404,7 @@ async fn timeline_loop(
     own_user_id: Option<OwnedUserId>,
     tx: mpsc::UnboundedSender<Update>,
     mut nudges: mpsc::UnboundedReceiver<Nudge>,
+    paused: tokio::sync::watch::Receiver<bool>,
 ) {
     let room_id = room.room_id().to_string();
     let mut watch = RoomWatch::new(match thread.as_deref() {
@@ -4431,7 +4460,12 @@ async fn timeline_loop(
         let (seen, pictures) = seen_in(&items, &watch);
         let todo = watch.see(seen);
         for poll in todo.load_polls {
-            tokio::spawn(load_poll_events(room.clone(), poll, poll_loaded_tx.clone()));
+            tokio::spawn(load_poll_events(
+                room.clone(),
+                poll,
+                poll_loaded_tx.clone(),
+                paused.clone(),
+            ));
         }
 
         publish_timeline(
@@ -4454,6 +4488,7 @@ async fn timeline_loop(
                     event_id,
                     Arc::clone(&downloads),
                     tx.clone(),
+                    paused.clone(),
                 ));
             }
         }
@@ -4500,7 +4535,12 @@ async fn timeline_loop(
                 tracing::info!(poll_id, related_events = events.len(), "poll answers read");
                 // It changed while it was read: once more.
                 if watch.poll_loaded(&poll_id, &events) {
-                    tokio::spawn(load_poll_events(room.clone(), poll_id, poll_loaded_tx.clone()));
+                    tokio::spawn(load_poll_events(
+                        room.clone(),
+                        poll_id,
+                        poll_loaded_tx.clone(),
+                        paused.clone(),
+                    ));
                 }
             }
             Ok(users) = typing.recv() => {
@@ -4515,7 +4555,12 @@ async fn timeline_loop(
             Some(()) = members_loaded.recv() => {}
             Some(nudge) = nudges.recv() => match nudge {
                 Nudge::PollChanged(poll_id) if watch.poll_changed(&poll_id) => {
-                    tokio::spawn(load_poll_events(room.clone(), poll_id, poll_loaded_tx.clone()));
+                    tokio::spawn(load_poll_events(
+                        room.clone(),
+                        poll_id,
+                        poll_loaded_tx.clone(),
+                        paused.clone(),
+                    ));
                 }
                 // The loop goes round and publishes again.
                 Nudge::PollChanged(_) | Nudge::Republish => {}
@@ -4629,12 +4674,21 @@ fn is_standard_poll_start(event: &AnySyncTimelineEvent) -> bool {
 /// reading: it is made again after a pause, and again, until one went
 /// through or the room is no longer followed.
 /// [`RoomWatch`] sees to it that one poll has one of these at a time.
-async fn load_poll_events(room: Room, poll_id: String, done: mpsc::UnboundedSender<PollLoaded>) {
+async fn load_poll_events(
+    room: Room,
+    poll_id: String,
+    done: mpsc::UnboundedSender<PollLoaded>,
+    mut paused: tokio::sync::watch::Receiver<bool>,
+) {
     let Ok(event_id) = EventId::parse(&poll_id) else {
         return;
     };
     let mut tries = 0;
     loop {
+        // Reading decrypts, which is the store's work: not while paused.
+        if !resumed(&mut paused).await {
+            return;
+        }
         if let Some(events) = read_poll_events(&room, &event_id).await {
             let _ = done.send((poll_id, events));
             return;
@@ -4645,6 +4699,12 @@ async fn load_poll_events(room: Room, poll_id: String, done: mpsc::UnboundedSend
         }
         tries += 1;
     }
+}
+
+/// Wait while the app is paused ([`Command::Pause`]); false when the
+/// account is gone, and nobody will say that it goes on.
+async fn resumed(paused: &mut tokio::sync::watch::Receiver<bool>) -> bool {
+    paused.wait_for(|paused| !*paused).await.is_ok()
 }
 
 /// How long to wait before a poll's answers are read once more, after
@@ -4670,9 +4730,13 @@ async fn read_poll_events(room: &Room, event_id: &EventId) -> Option<Vec<Value>>
             ..Default::default()
         };
         let page = room.relations(event_id.to_owned(), options).await.ok()?;
+        // In an encrypted room only what came encrypted counts: a vote
+        // in the clear is whoever's the server says it is.
+        let encrypted = room.encryption_state().is_encrypted();
         let events = page
             .chunk
             .iter()
+            .filter(|event| !encrypted || event.encryption_info().is_some())
             .filter_map(|event| serde_json::from_str::<Value>(event.raw().json().get()).ok());
         match read.take(events, page.next_batch_token) {
             Some(next) => from = Some(next),
@@ -4729,10 +4793,15 @@ async fn fetch_preview(
     event_id: String,
     downloads: Arc<tokio::sync::Semaphore>,
     tx: mpsc::UnboundedSender<Update>,
+    mut paused: tokio::sync::watch::Receiver<bool>,
 ) {
     let Ok(_permit) = downloads.acquire().await else {
         return;
     };
+    // Not into the store (its media cache) while paused.
+    if !resumed(&mut paused).await {
+        return;
+    }
     let request = MediaRequestParameters {
         source,
         format: MediaFormat::File,

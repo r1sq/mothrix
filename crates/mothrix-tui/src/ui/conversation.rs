@@ -503,6 +503,7 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
                     if item.edited {
                         last.line.spans.push(Span::styled(" (edited)", dim));
                     }
+
                     if item.failed {
                         last.line
                             .spans
@@ -510,6 +511,17 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
                     } else if item.pending {
                         last.line.spans.push(Span::styled("  ⋯", dim));
                     }
+                }
+                // On a row of its own: at the end of a long line it
+                // would be cut off, and it is what must be read.
+                if !item.warning.is_empty() {
+                    body.push(Row::of(
+                        item,
+                        Line::from(Span::styled(
+                            format!("  ⚠ {}", item.warning),
+                            Style::new().fg(theme.error),
+                        )),
+                    ));
                 }
                 lines.extend(body);
             }

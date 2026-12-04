@@ -192,6 +192,19 @@ pub(crate) fn reply_fallback(body: &str) -> Option<ReplyFallback<'_>> {
     })
 }
 
+/// What to say of a message that is not what the others of an encrypted
+/// room are. Not of a device nobody verified, which most are.
+fn warning(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> &'static str {
+    use matrix_sdk_ui::timeline::{TimelineEventShieldState, TimelineEventShieldStateCode};
+    match event.get_shield(false) {
+        TimelineEventShieldState::Red {
+            code: TimelineEventShieldStateCode::SentInClear,
+        } => "not encrypted",
+        TimelineEventShieldState::Red { .. } => "sender not verified",
+        _ => "",
+    }
+}
+
 /// Standard-format polls of the open room, by event id.
 pub type StablePolls = HashMap<String, StablePoll>;
 
@@ -258,6 +271,7 @@ pub fn convert(
 
     match event.content() {
         TimelineItemContent::MsgLike(content) => {
+            out.warning = warning(event).to_owned();
             out.reactions = content
                 .reactions
                 .iter()

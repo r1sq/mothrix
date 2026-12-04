@@ -867,6 +867,9 @@ struct MessageRow: View {
                 Text(message.senderName).foregroundStyle(Color(hex: message.senderColor)).bold()
                 Text(time).foregroundStyle(store.theme.faint)
                 if message.edited { Text("(edited)").foregroundStyle(store.theme.faint) }
+                if let warning = message.warning, !warning.isEmpty {
+                    Text("⚠ \(warning)").foregroundStyle(store.theme.errorColor)
+                }
                 if message.pending { Text("…").foregroundStyle(store.theme.faint) }
                 if message.failed { Text("not sent").foregroundStyle(store.theme.errorColor) }
             }

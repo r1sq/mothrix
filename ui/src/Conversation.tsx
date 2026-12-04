@@ -349,6 +349,7 @@ function Bubble(props: {
               })()}
               <View class="flex-row justify-end items-center gap-1 mt-0.5">
                 {m.pinned ? <Text class={`text-[11px] ${faint}`}>📌</Text> : null}
+                {m.warning ? <Text class="text-[11px] text-destructive">⚠ {m.warning}</Text> : null}
                 {m.edited ? <Text class={`text-[11px] ${faint}`}>edited</Text> : null}
                 <Text class={`text-[11px] ${m.failed ? "text-destructive" : faint}`}>
                   {m.failed ? "not sent" : m.pending ? "sending…" : clock(m.ts_ms)}

@@ -120,6 +120,8 @@ export interface Message {
   image: boolean;
   is_own: boolean;
   edited: boolean;
+  /** Why it is not to be trusted like the room's others ("not encrypted"); empty where nothing is wrong. */
+  warning?: string;
   pending: boolean;
   failed: boolean;
   pinned: boolean;

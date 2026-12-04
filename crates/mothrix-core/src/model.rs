@@ -202,6 +202,13 @@ pub struct Item {
     pub pending: bool,
     pub failed: bool,
     pub reactions: Vec<Reaction>,
+    /// Why this message is not to be trusted like the others of its
+    /// room, in a few words; empty where nothing is wrong. In an
+    /// encrypted room: it came unencrypted (anyone between its sender
+    /// and us, the server first, can have written it), or it is not from
+    /// who it says.
+    #[serde(default)]
+    pub warning: String,
     /// (sender name, first line) of the message this one replies to.
     pub reply: Option<(String, String)>,
     /// The id of the message this one answers (empty if none).

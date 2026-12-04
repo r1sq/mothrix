@@ -202,29 +202,30 @@ pub async fn search(client: &Client, query: &str, only_room: Option<&RoomId>) ->
     }
 
     // 2. The server, for history this device never loaded. Best effort:
-    // some servers do not offer search at all.
-    // For one room only when it is known not to be encrypted: the server
-    // cannot search another, and would only learn what was looked for in
-    // it.
-    if only_room.is_some_and(|room_id| !plain.contains(room_id.as_str())) {
-        return hits;
-    }
-    let mut criteria = Criteria::new(query.trim().to_owned());
-    if let Some(room_id) = only_room {
-        criteria.filter.rooms = Some(vec![room_id.to_owned()]);
-    }
-    let mut categories = Categories::new();
-    categories.room_events = Some(criteria);
-    if let Ok(response) = client.send(Request::new(categories)).await {
-        for result in response.search_categories.room_events.results {
-            let Some(raw) = result.result else { continue };
-            let Ok(value) = serde_json::from_str::<Value>(raw.json().get()) else {
-                continue;
-            };
-            if let Some(hit) = hit_from_server(&value, &names, &plain, &terms)
-                && seen.insert(hit.event_id.clone())
-            {
-                hits.push(hit);
+    // some servers do not offer search at all. Asked only about rooms
+    // known not to be encrypted: it cannot search another, and would
+    // only learn what was looked for in it.
+    let asked: Vec<_> = rooms
+        .iter()
+        .map(|room| room.room_id().to_owned())
+        .filter(|room_id| plain.contains(room_id.as_str()))
+        .collect();
+    if !asked.is_empty() {
+        let mut criteria = Criteria::new(query.trim().to_owned());
+        criteria.filter.rooms = Some(asked);
+        let mut categories = Categories::new();
+        categories.room_events = Some(criteria);
+        if let Ok(response) = client.send(Request::new(categories)).await {
+            for result in response.search_categories.room_events.results {
+                let Some(raw) = result.result else { continue };
+                let Ok(value) = serde_json::from_str::<Value>(raw.json().get()) else {
+                    continue;
+                };
+                if let Some(hit) = hit_from_server(&value, &names, &plain, &terms)
+                    && seen.insert(hit.event_id.clone())
+                {
+                    hits.push(hit);
+                }
             }
         }
     }

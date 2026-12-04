@@ -298,6 +298,8 @@ struct Message: Decodable, Hashable, Identifiable {
     var tsMs: UInt64
     var isOwn: Bool
     var edited: Bool
+    /// Why it is not to be trusted like the room's others ("not encrypted"); nil or empty where nothing is wrong.
+    var warning: String?
     var canEdit: Bool
     var canDelete: Bool
     var image: Bool

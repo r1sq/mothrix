@@ -819,7 +819,13 @@ fn save_state(app: &mut App) {
             .drafts
             .into_iter()
             .filter(|(room, _)| !of_these_accounts(&prefixes, room))
-            .chain(drafts)
+            // And only our accounts' from here: what was read of the
+            // others' at the start is old by now.
+            .chain(
+                drafts
+                    .into_iter()
+                    .filter(|(room, _)| of_these_accounts(&prefixes, room)),
+            )
             .collect(),
     };
     if let Ok(bytes) = serde_json::to_vec_pretty(&state) {
