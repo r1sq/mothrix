@@ -170,10 +170,13 @@ jobs:
             DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO
           app=build/Mothrix.xcarchive/Products/Applications/Mothrix.app
+          codesign --force --sign - "$app/Frameworks/MothrixFFI.framework"
           codesign --force --sign - --entitlements NSE/MothrixNSE.entitlements "$app/PlugIns/MothrixNSE.appex"
           codesign --force --sign - --entitlements Share/MothrixShare.entitlements "$app/PlugIns/MothrixShare.appex"
           codesign --force --sign - --entitlements App/Mothrix.entitlements "$app"
           codesign -d --entitlements - "$app" 2>/dev/null | head -20
+          # What takes the room in the app (KB), for comparing builds.
+          du -sk "$app" "$app/Mothrix" "$app"/Frameworks/* "$app"/PlugIns/* 2>/dev/null || true
           cat > build/export.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

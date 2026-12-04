@@ -18,8 +18,6 @@ settings:
     # iPhone only for now (the iPad would need its layout, see docs/ios.md).
     TARGETED_DEVICE_FAMILY: "1"
     CURRENT_PROJECT_VERSION: "1"
-    # What the Rust library needs of the system.
-    OTHER_LDFLAGS: ["-framework", "Security", "-framework", "SystemConfiguration", "-lresolv"]
 targets:
   Mothrix:
     type: application
@@ -29,8 +27,11 @@ targets:
       - Shared
       - Generated
     dependencies:
+      # The Rust side, a dynamic framework (build-rust.sh): embedded here
+      # once, and loaded from here by both extensions.
       - framework: build/MothrixFFI.xcframework
-        embed: false
+        embed: true
+        codeSign: true
       - target: MothrixNSE
       - target: MothrixShare
     info:
@@ -67,6 +68,7 @@ targets:
       - Shared
       - Generated
     dependencies:
+      # The app's copy (in Mothrix.app/Frameworks).
       - framework: build/MothrixFFI.xcframework
         embed: false
     info:
@@ -84,6 +86,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.tmrk.mothrix.nse
         TARGETED_DEVICE_FAMILY: "1"
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../../Frameworks"]
   MothrixShare:
     type: app-extension
     platform: iOS
@@ -92,6 +95,7 @@ targets:
       - Shared
       - Generated
     dependencies:
+      # The app's copy (in Mothrix.app/Frameworks).
       - framework: build/MothrixFFI.xcframework
         embed: false
     info:
@@ -116,6 +120,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.tmrk.mothrix.share
         TARGETED_DEVICE_FAMILY: "1"
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../../Frameworks"]
   MothrixTests:
     type: bundle.unit-test
     platform: iOS

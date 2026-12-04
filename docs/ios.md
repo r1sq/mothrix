@@ -106,10 +106,15 @@ On a Mac with Xcode 26, Rust with the iOS targets, and XcodeGen:
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-ios/build-rust.sh                # MothrixFFI.xcframework and the Swift bindings
+ios/build-rust.sh                # MothrixFFI.xcframework (a dynamic framework) and the Swift bindings
 cd ios && xcodegen               # Mothrix.xcodeproj
 open Mothrix.xcodeproj
 ```
+
+The Rust side is one dynamic framework, `MothrixFFI.framework`, in the
+app's `Frameworks` folder; the notification and share extensions load it
+from there (`@executable_path/../../Frameworks`). Linked statically, the
+app and each extension carried a copy of their own.
 
 `ONLY_SIMULATOR=1 ios/build-rust.sh` builds for the simulator only, which
 is quicker.
@@ -190,7 +195,8 @@ Every build logs, to `mothrix-app.log` (and `mothrix-nse.log`, …), the
 SDK's warnings, when the app comes to the front, goes to the background
 and is paused, and any panic with where it happened; `[send log]` in the
 menu hands the last part of each over. The Rust code keeps its names
-and line numbers in the dSYM Xcode makes of the app (`build-rust.sh`),
+and line numbers in a dSYM of its own (`build-rust.sh` makes it, and the
+xcframework hands it to the archive),
 so a crash report from TestFlight or the phone's Analytics Data names
 them: Xcode's Organizer does that with the dSYM uploaded to App Store
 Connect, or by hand on the Mac with `xcrun atos` and the archive's
