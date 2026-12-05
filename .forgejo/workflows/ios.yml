@@ -85,6 +85,9 @@ jobs:
       # samples mothrix-ffi's tests write, as the Swift tests below do).
       - name: The nsh screens' types and tests
         if: ${{ !inputs.testflight }}
+        # Seconds when it works; a download that hangs must not take
+        # the job's two hours.
+        timeout-minutes: 10
         run: |
           nsh check ui
           nsh check desktop

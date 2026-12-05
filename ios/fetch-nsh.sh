@@ -44,6 +44,23 @@ fetch nsh-macos-arm64.tar.gz
 fetch nsh-embed-ios.zip
 [ -d "$sdk/nsh-embed-ios" ] || (cd "$sdk" && unzip -q nsh-embed-ios.zip)
 
+# TypeScript for `nsh check`, put where nsh looks for it. nsh would
+# download it itself, and on the Mac's runner that download never ends
+# (two hours, until the job's limit) where curl takes half a second. The
+# version is the one this nsh asks for (`nsh check -v` names it).
+ts=7.0.2
+ts_sha256=902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd
+ts_dir=$HOME/Library/Caches/nsh/typescript-$ts-darwin-arm64
+if [ ! -x "$ts_dir/package/lib/tsc" ]; then
+  curl -fsSL --max-time 300 -o "$sdk/typescript.part" \
+    "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-$ts.tgz"
+  got=$(shasum -a 256 "$sdk/typescript.part" | cut -d' ' -f1)
+  [ "$ts_sha256" = "$got" ] || { echo "TypeScript $ts: checksum mismatch" >&2; rm -f "$sdk/typescript.part"; exit 1; }
+  rm -rf "$ts_dir" && mkdir -p "$ts_dir"
+  tar -xzf "$sdk/typescript.part" -C "$ts_dir"
+  rm -f "$sdk/typescript.part"
+fi
+
 case $flavour in
   dev) framework=NativeShellDev ;;
   release) framework=NativeShell ;;
