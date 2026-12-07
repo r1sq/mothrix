@@ -3,6 +3,57 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.5.0
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Security
+
+A third review of the whole source.
+
+- **A message that came unencrypted into an encrypted room says so.** It gets a line of its own, "not encrypted" or "sender not verified". A poll's votes read from the server count in an encrypted room only where they came encrypted.
+- **A reply is a reply only to a message that is there.** Anyone could begin a message with a quote in another person's name and have it shown as a reply to them. Now such a quote shows as a reply only where the quoted message is among what is loaded; any other stays its sender's text.
+- **`/reset-identity` keeps the account it was asked for.** A notification clicked while its password prompt was open could send the password to another account's server.
+- **A verification that comes up by itself** takes no click on Accept or "They match" at first, as it already took no key.
+- **The settings follow the cursor** on a low terminal. At 80x24 the last rows (Proxy, Updates) could be changed without being seen.
+- **Clicks land where things are drawn:** reactions, `[copy]` and `+N` when a reaction holds control characters, the section manager's buttons on a narrow screen (a click on rename deleted), the suggestion popup's frame.
+- A message of some thousand nested HTML tags no longer ends mothrix, and one of very many unclosed backticks no longer holds it up.
+- Searching asks the server only about rooms known not to be encrypted, also for all chats.
+- A display name is one line of at most 64 characters wherever it is shown.
+- A typed web address with a user in front (`user@site`) is no link.
+- A section name an account stores is held to the rules for typed ones (one called INVITES put its rooms under that title).
+- An avatar is fetched only as the server's thumbnail.
+- A pasted path into a hidden folder stays text and attaches no file.
+- curve25519-dalek 5.1.0 (RUSTSEC-2026-0620).
+
+### Fixed
+
+- **A command about another account's room reaches that account,** or is dropped with a notice when the account is gone; it no longer goes to the first one.
+- A mothrix started with `--profile` saves only its own accounts' drafts.
+- The section manager renames the section it was asked about, wherever another device moved it meanwhile.
+- `//me` is a message that begins with `/me`, and no emote.
+- "Stopped typing" goes to the account that was told you were typing when the next room is another account's.
+- A reply quotes the beginning of a long message, not all of it twice; a forwarded message names its sender in one line.
+- An edited poll counts its answers for what it asks now.
+- A sticker's picture is shown.
+- An update installs where the folder takes no hard links.
+- `mothrix logout --profile NAME` removes an account called `Work` or `my.acct` where it did not start; a profile's name cannot begin like a room id.
+- Alt+`]` cannot be bound (kitty's clicked notification begins with it).
+- `--room` takes the room of that name, else the only one whose name contains it, never the first of several; `--say keys:` sends nothing.
+
+### iPhone
+
+- **New screens.** The room list, conversations, room info, search and settings are drawn anew, with each room's newest message and its time in the list, pictures in conversations, and your own picture and a room's to set.
+- A notification's Reply and "Mark as read" act only on a notification the app itself showed.
+- A photo you pick is sent without its position.
+- Other people's names, words and file names are shown without control characters and without what turns the direction of writing.
+- A text that was not sent comes back to its own conversation's box, added to what is typed there.
+- The app is smaller: its three parts share one copy of the Rust side.
+
+### Desktop
+
+- A desktop GUI for Linux, from the iPhone's screens in one window, is in the source (`docs/desktop.md`). No release carries it yet.
+
 ## 0.4.0
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
