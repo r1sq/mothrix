@@ -1600,14 +1600,17 @@ impl App {
         if !self.filtering && self.section_cursor().is_some() {
             match key.code {
                 KeyCode::Enter => return self.fold_cursor_section(),
-                KeyCode::Char('p' | 'l' | 'M' | 'i' | 'g') => {
+                KeyCode::Char('p' | 'l' | 'M' | 'i' | 'g' | '<' | '>') => {
                     self.notice = Some("Move to a room first (↑ ↓).".to_owned());
                     return;
                 }
                 _ => {}
             }
         }
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
+            KeyCode::Up if shift && !self.filtering => self.move_room_in_section(false),
+            KeyCode::Down if shift && !self.filtering => self.move_room_in_section(true),
             KeyCode::Up => self.move_cursor(-1),
             KeyCode::Down => self.move_cursor(1),
             KeyCode::Enter => {
@@ -1637,6 +1640,8 @@ impl App {
             }
             KeyCode::Char('k') => self.move_cursor(-1),
             KeyCode::Char('j') => self.move_cursor(1),
+            KeyCode::Char('<') => self.move_room_in_section(false),
+            KeyCode::Char('>') => self.move_room_in_section(true),
             KeyCode::Char('K') => self.jump_section(-1),
             KeyCode::Char('J') => self.jump_section(1),
             KeyCode::Char('p') => {

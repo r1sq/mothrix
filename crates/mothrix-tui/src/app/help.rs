@@ -35,7 +35,11 @@ const ROOM_LIST: &[(&str, &str)] = &[
     ("i", "the room's info"),
     ("M", "change its notifications"),
     ("U", "only unread chats, or all"),
-    ("s", "sort: recent, name, unread first"),
+    ("s", "sort: recent, name, unread first, your own order"),
+    (
+        "< >  Shift+↑ ↓",
+        "move the room up or down in its section (your own sections, in your own order)",
+    ),
     ("a", "go through the accounts"),
     ("m", "rooms and people in one list, or two"),
     ("g", "put the room into one of your sections"),

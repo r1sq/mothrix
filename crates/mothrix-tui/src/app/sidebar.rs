@@ -243,6 +243,68 @@ impl App {
         }
     }
 
+    /// Move the room under the cursor one place up or down among the
+    /// rooms of its section, which has to be one of the user's own: only
+    /// those keep a list of their rooms. The order shows when the list is
+    /// sorted by it, so the first press only turns that on.
+    pub(super) fn move_room_in_section(&mut self, down: bool) {
+        use mothrix_core::prefs::SortMode;
+        let room = self
+            .cursor_room
+            .as_ref()
+            .and_then(|id| self.state.rooms.iter().find(|room| room.id == *id));
+        let Some(room) = room else {
+            self.notice = Some("Move to a room first (↑ ↓).".to_owned());
+            return;
+        };
+        let (id, title) = (room.id.clone(), self.section_of(room));
+        if !self.state.sections.iter().any(|own| own.name == title) {
+            self.notice = Some(
+                "Only your own sections keep an order of their rooms: g puts this one into one."
+                    .to_owned(),
+            );
+            return;
+        }
+        if self.state.unread_only {
+            self.notice = Some("The unread view has its own order (U for all chats).".to_owned());
+            return;
+        }
+        if self.state.prefs.sort != SortMode::Own {
+            self.state.prefs.sort = SortMode::Own;
+            self.state.config_dirty = true;
+            self.notice = Some(
+                "Sorted by your own order now: < and > move the room, s sorts otherwise."
+                    .to_owned(),
+            );
+            return;
+        }
+        // The room drawn above or under it, when that is one of the
+        // same section (of the same account, where each has its lines).
+        let lines = self.sidebar_lines();
+        let at = lines
+            .iter()
+            .position(|line| matches!(&line.action, HitAction::OpenRoom(room) if *room == id));
+        let beside = at
+            .and_then(|at| match down {
+                true => at.checked_add(1),
+                false => at.checked_sub(1),
+            })
+            .and_then(|at| lines.get(at))
+            .and_then(|line| match (&line.row, &line.action) {
+                (SidebarRow::Room { index }, HitAction::OpenRoom(other))
+                    if self.section_of(&self.state.rooms[*index]) == title =>
+                {
+                    Some(other.clone())
+                }
+                _ => None,
+            });
+        if let Some(beside) = beside
+            && self.state.sections.place(&id, &beside, down)
+        {
+            self.state.config_dirty = true;
+        }
+    }
+
     /// To the header of the next section (or account) down or up the
     /// list, folded or not. From a room, up is its own section's header.
     pub(super) fn jump_section(&mut self, delta: isize) {

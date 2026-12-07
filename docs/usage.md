@@ -25,7 +25,10 @@ there is to find is in [features.md](features.md); the config file in
 
 **In the room list:** `↑` `↓` / `j` `k` move, `Enter` opens, `p` pins or
 unpins, `l` toggles low priority, `i` shows the room's info, `M` changes
-its notifications, `s` changes the sort order, `U` lists only unread
+its notifications, `s` changes the sort order (recent, name, unread
+first, your own order), `<` and `>` (or `Shift+↑` `↓`) move the room up or
+down among the rooms of its section (your own sections only; the first
+press turns your own order on), `U` lists only unread
 chats (or all again), `a` goes through the
 accounts, `m` mixes rooms and people into one list, `g` chooses its
 section, `G` manages the sections (`u` there: the unread view lists the

@@ -189,7 +189,12 @@ impl App {
         let shown = |on: bool, yes: &str, no: &str| if on { yes } else { no }.to_owned();
         match setting {
             Setting::Theme => self.theme.name.to_owned(),
-            Setting::RoomOrder => self.state.prefs.sort.label().to_owned(),
+            Setting::RoomOrder => match self.state.prefs.sort {
+                mothrix_core::prefs::SortMode::Own => {
+                    "own (< > move a room in your sections)".to_owned()
+                }
+                sort => sort.label().to_owned(),
+            },
             Setting::Pictures => match (self.state.prefs.images.as_str(), self.pictures.graphics) {
                 ("auto", Graphics::Kitty) => "auto (sharp, kitty graphics)".to_owned(),
                 ("auto", Graphics::Sixel) => "auto (sharp, sixel graphics)".to_owned(),
@@ -271,11 +276,11 @@ impl App {
                 self.theme = themes[names.iter().position(|name| *name == next).unwrap_or(0)];
             }
             Setting::RoomOrder => {
-                // Three modes: going back is going forward twice.
+                // Four modes: going back is going forward three times.
                 self.state.prefs.sort = if forward {
                     self.state.prefs.sort.next()
                 } else {
-                    self.state.prefs.sort.next().next()
+                    self.state.prefs.sort.next().next().next()
                 };
                 self.sidebar_scroll = 0;
             }

@@ -32,7 +32,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
   when it is renamed. A change made without network is sent when it is
   back, unless another device changed the sections meanwhile: then
   theirs stand
-- Sort each section by recent activity, name, or unread first (`s`, or
+- Rooms of your own sections in an order you give them (`<` `>` move a
+  room; the sort order "own"), which goes with the account to your other
+  devices; the other sections are then sorted by recent activity
+- Sort each section by recent activity, name, unread first or your own
+  order (`s`, or
   click `sort:` below the list)
 - Spaces: their rooms are listed under the space's name, subspaces one
   level below

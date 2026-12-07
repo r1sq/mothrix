@@ -365,6 +365,31 @@ impl OwnSections {
         self.tidy();
     }
 
+    /// Put `room` right before or after `beside` in the section that
+    /// holds both: the order `SortMode::Own` shows. Returns whether it
+    /// moved.
+    pub fn place(&mut self, room: &str, beside: &str, after: bool) -> bool {
+        let holds = |section: &&mut Section, key: &str| section.rooms.iter().any(|at| at == key);
+        let Some(section) = self
+            .0
+            .iter_mut()
+            .find(|section| holds(section, room) && holds(section, beside))
+        else {
+            return false;
+        };
+        if room == beside {
+            return false;
+        }
+        section.rooms.retain(|key| key != room);
+        let at = section
+            .rooms
+            .iter()
+            .position(|key| key == beside)
+            .map_or(section.rooms.len(), |at| at + usize::from(after));
+        section.rooms.insert(at, room.to_owned());
+        true
+    }
+
     /// Swap the section `name` with its neighbour of the same level, up or
     /// down; subsections travel with their parent. Returns whether it
     /// moved.
@@ -543,6 +568,17 @@ fn merge(sections: &mut Vec<Section>, prefixes: &[String], account: usize, their
         .filter(|section| section.rooms.iter().any(mine))
         .map(|section| section.name.clone())
         .collect();
+    // Where its rooms stood in each section: what it says now goes into
+    // those places, in its order, so that its rooms stay among another
+    // account's as they were ordered here (the order is this device's;
+    // an account stores only its own rooms').
+    let places: Vec<(String, Vec<usize>)> = sections
+        .iter()
+        .map(|section| {
+            let at = (0..section.rooms.len()).filter(|at| mine(&section.rooms[*at]));
+            (section.name.clone(), at.collect())
+        })
+        .collect();
     for section in sections.iter_mut() {
         section.rooms.retain(|key| !mine(key));
     }
@@ -563,7 +599,15 @@ fn merge(sections: &mut Vec<Section>, prefixes: &[String], account: usize, their
                 at
             }
         };
-        sections[at].rooms.extend(keys);
+        let stood = places.iter().find(|(name, _)| *name == incoming.name);
+        let mut stood = stood.map_or(&[][..], |(_, at)| &at[..]).iter();
+        for key in keys {
+            let rooms = &mut sections[at].rooms;
+            match stood.next() {
+                Some(place) if *place <= rooms.len() => rooms.insert(*place, key),
+                _ => rooms.push(key),
+            }
+        }
         after = Some(at);
     }
     // Their order, in the places these sections have here: a section moved
@@ -1285,7 +1329,7 @@ mod tests {
         assert_eq!(
             own[..],
             [
-                section("Team", &["work/!b", "!a", "!new"]),
+                section("Team", &["!a", "work/!b", "!new"]),
                 section("Clients", &["work/!d"])
             ]
         );
@@ -1301,6 +1345,56 @@ mod tests {
         ]);
         let theirs = vec![section("Team", &["!a"]), section("Gone", &[])];
         assert!(!sync.heard(&mut sections, &prefixes(), 0, Some(theirs)));
+    }
+
+    #[test]
+    fn an_account_s_rooms_keep_their_places_among_another_s() {
+        // The order given here mixes two accounts' rooms; what the work
+        // account says (at every start, or from another device) changes
+        // only the order of its own among themselves.
+        let mut sections = vec![section("Team", &["work/!b", "!a", "work/!c", "!z"])];
+        merge(
+            &mut sections,
+            &prefixes(),
+            1,
+            &[section("Team", &["!b", "!c"])],
+        );
+        assert_eq!(
+            sections,
+            [section("Team", &["work/!b", "!a", "work/!c", "!z"])]
+        );
+        merge(
+            &mut sections,
+            &prefixes(),
+            1,
+            &[section("Team", &["!c", "!b", "!new"])],
+        );
+        assert_eq!(
+            sections,
+            [section(
+                "Team",
+                &["work/!c", "!a", "work/!b", "!z", "work/!new"]
+            )]
+        );
+        merge(&mut sections, &prefixes(), 1, &[section("Team", &["!new"])]);
+        assert_eq!(sections, [section("Team", &["work/!new", "!a", "!z"])]);
+    }
+
+    #[test]
+    fn a_room_is_placed_before_or_after_another_of_its_section() {
+        let mut own = OwnSections::new(vec![
+            section("Team", &["!a", "!b", "!c"]),
+            section("Other", &["!x"]),
+        ]);
+        assert!(own.place("!c", "!a", false));
+        assert_eq!(own[0].rooms, ["!c", "!a", "!b"]);
+        assert!(own.place("!c", "!b", true));
+        assert_eq!(own[0].rooms, ["!a", "!b", "!c"]);
+        // Not beside itself, a room of another section, or one unknown.
+        assert!(!own.place("!a", "!a", true));
+        assert!(!own.place("!a", "!x", true));
+        assert!(!own.place("!a", "!nowhere", true));
+        assert_eq!(own[0].rooms, ["!a", "!b", "!c"]);
     }
 
     #[test]

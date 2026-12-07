@@ -16,6 +16,9 @@ pub enum SortMode {
     Name,
     /// Rooms with mentions, then unread rooms, then the rest by activity.
     Unread,
+    /// In the user's own sections, the order they gave the rooms (the
+    /// order of [`crate::model::Section::rooms`]); elsewhere by activity.
+    Own,
 }
 
 impl SortMode {
@@ -24,6 +27,7 @@ impl SortMode {
             Self::Recent => "recent",
             Self::Name => "name",
             Self::Unread => "unread",
+            Self::Own => "own",
         }
     }
 
@@ -31,7 +35,8 @@ impl SortMode {
         match self {
             Self::Recent => Self::Name,
             Self::Name => Self::Unread,
-            Self::Unread => Self::Recent,
+            Self::Unread => Self::Own,
+            Self::Own => Self::Recent,
         }
     }
 
@@ -39,6 +44,7 @@ impl SortMode {
         match label.trim() {
             "name" => Self::Name,
             "unread" => Self::Unread,
+            "own" => Self::Own,
             _ => Self::Recent,
         }
     }

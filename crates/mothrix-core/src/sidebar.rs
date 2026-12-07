@@ -500,6 +500,15 @@ impl Sidebar<'_> {
                     let room = &self.rooms[*index];
                     (room.mentions == 0, room.unread == 0)
                 }),
+                // An own section's rooms as the section lists them.
+                SortMode::Own => {
+                    if let Some(own) = self.sections.iter().find(|own| own.name == title) {
+                        members.sort_by_key(|index| {
+                            let id = &self.rooms[*index].id;
+                            own.rooms.iter().position(|key| key == id)
+                        });
+                    }
+                }
             }
             if members.is_empty() && below.is_empty() {
                 continue;

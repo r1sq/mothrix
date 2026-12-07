@@ -1488,6 +1488,54 @@ mod tests {
     }
 
     #[test]
+    fn rooms_of_an_own_section_are_put_in_an_order_of_one_s_own() {
+        use mothrix_core::prefs::SortMode;
+        let mut app = chat();
+        app.focus = Focus::Sidebar;
+        app.state.prefs.mixed_list = true;
+        assert!(app.assign_section("!b", Some("Work")));
+        assert!(app.assign_section("!a", Some("Work")));
+        app.state.config_dirty = false;
+        let rooms = |app: &App| -> Vec<SidebarRow> { app.sidebar_rows()[1..].to_vec() };
+        let (a, b) = (SidebarRow::Room { index: 0 }, SidebarRow::Room { index: 1 });
+        // By activity, as the server lists them.
+        assert_eq!(rooms(&app), [a.clone(), b.clone()]);
+
+        // The first press only turns the own order on: as they were put in.
+        app.cursor_room = Some("!b".into());
+        app.on_event(key(KeyCode::Char('>')));
+        assert_eq!(app.state.prefs.sort, SortMode::Own);
+        assert!(app.state.config_dirty);
+        assert_eq!(rooms(&app), [b.clone(), a.clone()]);
+        assert_eq!(app.state.sections[0].rooms, ["!b", "!a"]);
+
+        // Then the room moves, and the cursor with it; at the section's
+        // end it stays.
+        app.on_event(key(KeyCode::Char('>')));
+        assert_eq!(app.state.sections[0].rooms, ["!a", "!b"]);
+        assert_eq!(rooms(&app), [a.clone(), b.clone()]);
+        assert_eq!(app.cursor_room.as_deref(), Some("!b"));
+        app.on_event(key(KeyCode::Char('>')));
+        assert_eq!(app.state.sections[0].rooms, ["!a", "!b"]);
+        app.on_event(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
+        assert_eq!(app.state.sections[0].rooms, ["!b", "!a"]);
+        app.on_event(key(KeyCode::Char('<')));
+        assert_eq!(app.state.sections[0].rooms, ["!b", "!a"]);
+
+        // A room of no own section has no place to move to.
+        assert!(app.assign_section("!a", None));
+        app.cursor_room = Some("!a".into());
+        app.notice = None;
+        app.on_event(key(KeyCode::Char('<')));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("own sections"))
+        );
+        assert_eq!(app.state.sections[0].rooms, ["!b"]);
+    }
+
+    #[test]
     fn own_sections_are_not_used_outside_the_mixed_list() {
         let mut app = chat();
         app.assign_section("!b", Some("Work"));
