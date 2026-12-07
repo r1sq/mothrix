@@ -1,6 +1,6 @@
 # The iPhone screens in nsh (spike)
 
-Branch `nsh-spike`, on homelab only. The question: can the iPhone app get
+The question this began with (as the branch `nsh-spike`): can the iPhone app get
 a polished, native-feeling UI from [nsh](https://nsh.dev) (Native Shell,
 longbridge/nsh: TSX screens drawn with UIKit, Android views, AppKit, GTK
 4 …) while mothrix's Rust core stays as it is?

@@ -1,7 +1,8 @@
 # The desktop GUI (Linux, Windows)
 
-Branch `desktop-gui`, on homelab only, on top of `nsh-spike`. The terminal
-client stays as it is; this is a second way to use the same accounts.
+Built on the iPhone's nsh screens ([nsh-spike.md](nsh-spike.md)). The
+terminal client stays as it is; this is a second way to use the same
+accounts. No release carries it yet: it is built from the source.
 
 ## How it is put together
 
