@@ -16,6 +16,13 @@ and start); it does not update itself.
   open with a right click (`ui/src/Menu.tsx`: the system's menu on the
   iPhone, drawn items on the desktops). Enter sends, Shift+Enter is a new
   line.
+- What the two shells do alike is in `ui/src/Shell.tsx`: the pages
+  follow what Rust opened and going back tells Rust (the rule itself is
+  `ui/src/routes.ts`, tested in `ui/routes.test.tsx`), the pages above
+  the first one, the notice (gone after six seconds or at a press; the
+  one that the engine ended stays), and the settings coming up when a
+  new recovery key is there. `desktop/App.tsx` and `ui/App.tsx` keep
+  their layout.
 - The accounts run in the engine (`crates/mothrix-gui`), which the
   window starts as its child, as `mothrix-engine` (`nsh.json` grants running it, by name, so
   it is found on `PATH`, and passes it the desktop's environment:

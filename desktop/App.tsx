@@ -11,13 +11,10 @@ import { effect, mount, Notifications, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
 import proc, { platform, spawn } from "process";
-import { act, accounts, notice, openRoom, openThread, start, started, useTransport } from "../ui/src/bridge";
-import { Conversation, type Subpage } from "../ui/src/Conversation";
-import { EmojiPage, ForwardPage, PollPage } from "../ui/src/Pages";
-import { RoomInfo } from "../ui/src/RoomInfo";
+import { accounts, notice, start, started, useTransport } from "../ui/src/bridge";
 import { RoomList } from "../ui/src/RoomList";
-import { SearchPage } from "../ui/src/Search";
-import { SettingsPage, Welcome } from "../ui/src/Settings";
+import { Welcome } from "../ui/src/Settings";
+import { followOpened, lasting, Notice, type Page, page, showRecoveryKey, tellWentBack } from "../ui/src/Shell";
 import { followTheme } from "../ui/src/theme";
 import { desktopBack } from "../ui/src/Page";
 import { VerifySheet } from "../ui/src/Verify";
@@ -42,7 +39,9 @@ useTransport({
     engine.on("stderr", (line) => console.warn(`mothrix-engine: ${line}`));
     engine.on("exit", (result) => {
       engine = null;
-      notice.set(`mothrix-engine ended (${result.error ?? result.signal ?? `code ${result.code}`}).`);
+      const ended = `mothrix-engine ended (${result.error ?? result.signal ?? `code ${result.code}`}).`;
+      lasting.set(ended);
+      notice.set(ended);
     });
     // The first snapshot comes by itself; this one is for a reload.
     engine.write("refresh\n");
@@ -72,14 +71,7 @@ const engineNotifies = platform === "linux" && proc.env.MOTHRIX_NSH_NOTIFICATION
 /** Brings the main window forward (set once it is there). */
 let raise: (() => void) | null = null;
 
-type Detail =
-  | { name: "none" }
-  | { name: "chat"; room: string }
-  | { name: "thread"; room: string; thread: string }
-  | { name: "info"; room: string }
-  | { name: "search"; everywhere: boolean }
-  | { name: "settings" }
-  | Subpage;
+type Detail = { name: "none" } | Page;
 
 function Desktop() {
   // The app's main window (mount's root): a window of our own beside it
@@ -97,37 +89,13 @@ function Desktop() {
   Application.on("reopen", raise);
   // Whether the room shown is being read: news of it is not notified then.
   window.on("focusChange", ({ focused }) => engine?.write(`focus ${focused}\n`));
-  const detail = createNavStack<Detail>([{ name: "none" }]);
+  const none: Detail = { name: "none" };
+  const detail = createNavStack<Detail>([none]);
   const rooms = createNavStack<{ name: "rooms" }>([{ name: "rooms" }]);
   followTheme();
   start();
-
-  // What Rust opened shows on the right; only what Rust says counts (as
-  // on the iPhone: a page gone back from must not come back).
-  effect(() => {
-    const room = openRoom();
-    const thread = openThread();
-    const routes = untracked(detail.routes);
-    const chat = routes.find((route) => route.name === "chat");
-    if (!room) {
-      if (chat) detail.setRoutes([{ name: "none" }]);
-      return;
-    }
-    if (!chat || chat.room !== room) {
-      detail.setRoutes([
-        { name: "none" },
-        { name: "chat", room },
-        ...(thread ? [{ name: "thread" as const, room, thread }] : []),
-      ]);
-      return;
-    }
-    const shown = routes.find((route) => route.name === "thread");
-    if (thread && !(shown && shown.thread === thread)) {
-      detail.setRoutes([...routes.filter((route) => route.name !== "thread"), { name: "thread", room, thread }]);
-    } else if (!thread && shown) {
-      detail.remove(shown);
-    }
-  });
+  // What Rust opened shows on the right.
+  followOpened(detail, none);
 
   // Back, in the pages' own header: from anything but the conversation
   // (the room list is beside it) and the empty page.
@@ -143,6 +111,8 @@ function Desktop() {
     const at = routes.findIndex((open) => open.name === route.name);
     detail.setRoutes(at >= 0 ? routes.slice(0, at + 1) : [...routes, route]);
   };
+  // A new recovery key shows in the settings, as on the iPhone.
+  showRecoveryKey(detail, () => show({ name: "settings" }));
 
   return (
     <View class="flex-1 bg-background">
@@ -169,75 +139,23 @@ function Desktop() {
             <NavStack
               state={detail}
               class="flex-1"
-              onChange={({ routes }) => {
-                const thread = openThread();
-                if (thread && !routes.some((route) => route.name === "thread")) act("close_thread");
-                else if (!routes.some((route) => route.name === "chat") && openRoom()) act("close");
-              }}
+              onChange={tellWentBack}
             >
-              {(route) => {
-                const back = () => detail.remove(route);
-                switch (route.name) {
-                  case "none":
-                    return (
-                      <View class="flex-1 items-center justify-center bg-background">
-                        <Text class="text-muted-foreground">Choose a chat on the left.</Text>
-                      </View>
-                    );
-                  case "chat":
-                    return (
-                      <Conversation
-                        room={route.room}
-                        onInfo={() => detail.push({ name: "info", room: route.room })}
-                        onPage={(page) => detail.push(page)}
-                      />
-                    );
-                  case "thread":
-                    return <Conversation room={route.room} thread={route.thread} onPage={(page) => detail.push(page)} />;
-                  case "info":
-                    return (
-                      <RoomInfo
-                        room={route.room}
-                        onPinned={() => act("open_pinned")}
-                        onSearch={() => detail.push({ name: "search", everywhere: false })}
-                        onLeft={() => detail.setRoutes([{ name: "none" }])}
-                      />
-                    );
-                  case "search":
-                    return <SearchPage everywhere={route.everywhere} />;
-                  case "settings":
-                    return <SettingsPage />;
-                  case "forward":
-                    return <ForwardPage event_id={route.event_id} onDone={back} />;
-                  case "emoji":
-                    return (
-                      <EmojiPage
-                        onPick={(emoji) => {
-                          act("react", { event_id: route.event_id, key: emoji });
-                          back();
-                        }}
-                      />
-                    );
-                  case "poll":
-                    return <PollPage onDone={back} />;
-                }
-              }}
+              {(route) =>
+                route.name === "none" ? (
+                  <View class="flex-1 items-center justify-center bg-background">
+                    <Text class="text-muted-foreground">Choose a chat on the left.</Text>
+                  </View>
+                ) : (
+                  page(route, detail, () => detail.setRoutes([none]))
+                )
+              }
             </NavStack>
           </View>
         )
       }
       <VerifySheet />
-      {() =>
-        notice() ? (
-          <View
-            role="button"
-            onPress={() => notice.set(null)}
-            class="absolute right-4 bottom-4 w-[420px] rounded-2xl bg-card border border-border px-4 py-3"
-          >
-            <Text class="text-sm text-foreground">{notice()}</Text>
-          </View>
-        ) : null
-      }
+      <Notice class="right-4 bottom-4 w-[420px]" />
     </View>
   );
 }

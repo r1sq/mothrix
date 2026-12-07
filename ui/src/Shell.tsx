@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MPL-2.0
+//
+// What the iPhone's and the desktop's shell do alike: follow what Rust
+// opened (`routes.ts` says which pages that makes), tell Rust when the
+// user went back, the pages above the first one, the notice, and the
+// recovery key that must be seen. A shell keeps its layout: where the
+// room list is, its first page, where the notice sits.
+
+import { effect, signal, Text, untracked, View } from "nsh";
+import { act, notice, openRoom, openThread, recoveryKey } from "./bridge";
+import { Conversation } from "./Conversation";
+import { EmojiPage, ForwardPage, PollPage } from "./Pages";
+import { RoomInfo } from "./RoomInfo";
+import { type Page, pagesFor, wentBack } from "./routes";
+import { SearchPage } from "./Search";
+import { SettingsPage } from "./Settings";
+
+export type { Page };
+
+/** What the shells need of a stack of pages (nsh's `createNavStack`). */
+interface Stack<R> {
+  routes(): readonly R[];
+  setRoutes(routes: R[]): void;
+  push(route: R): void;
+  remove(route: R): void;
+}
+
+/** The pages follow what Rust has open; `root` is the stack's first page. */
+export function followOpened<R extends { name: string }>(nav: Stack<R>, root: R): void {
+  effect(() => {
+    const next = pagesFor(untracked(nav.routes), root, openRoom(), openThread());
+    if (next) nav.setRoutes(next);
+  });
+}
+
+/** For a stack's `onChange`: the user went back, and Rust is told what
+ * is no longer shown. */
+export function tellWentBack({ routes }: { routes: readonly { name: string }[] }): void {
+  const told = wentBack(routes, openRoom(), openThread());
+  if (told) act(told);
+}
+
+/** A new recovery key is shown in the settings: one that was made and
+ * never seen is lost. `show` brings the settings page up. */
+export function showRecoveryKey<R extends { name: string }>(nav: Stack<R>, show: () => void): void {
+  effect(() => {
+    const routes = nav.routes();
+    if (recoveryKey() && routes[routes.length - 1]?.name !== "settings") show();
+  });
+}
+
+/** One of the pages both shells show. `home`: the room was left, back
+ * to the shell's first page. */
+export function page<R extends { name: string }>(route: Page, nav: Stack<R>, home: () => void) {
+  const push = (made: Page) => nav.push(made as unknown as R);
+  const back = () => nav.remove(route as unknown as R);
+  switch (route.name) {
+    case "chat":
+      return <Conversation room={route.room} onInfo={() => push({ name: "info", room: route.room })} onPage={push} />;
+    case "thread":
+      return <Conversation room={route.room} thread={route.thread} onPage={push} />;
+    case "info":
+      return (
+        <RoomInfo
+          room={route.room}
+          onPinned={() => act("open_pinned")}
+          onSearch={() => push({ name: "search", everywhere: false })}
+          onLeft={home}
+        />
+      );
+    case "search":
+      return <SearchPage everywhere={route.everywhere} />;
+    case "settings":
+      return <SettingsPage />;
+    case "forward":
+      return <ForwardPage event_id={route.event_id} onDone={back} />;
+    case "emoji":
+      return (
+        <EmojiPage
+          onPick={(emoji) => {
+            act("react", { event_id: route.event_id, key: emoji });
+            back();
+          }}
+        />
+      );
+    case "poll":
+      return <PollPage onDone={back} />;
+  }
+}
+
+/** How long a notice stays by itself. */
+const NOTICE_MS = 6000;
+/** A notice that stays until pressed: after it nothing works any more
+ * (the desktop's engine ended), and that must not pass unseen. */
+export const lasting = signal<string | null>(null);
+
+/** What Rust (or the shell) has to say, over the pages: it goes by
+ * itself after a while, or at once when pressed. */
+export function Notice(props: { class: string; style?: Record<string, number> }) {
+  effect(() => {
+    const shown = notice();
+    if (!shown || shown === lasting()) return;
+    const timer = setTimeout(() => {
+      if (notice() === shown) notice.set(null);
+    }, NOTICE_MS);
+    return () => clearTimeout(timer);
+  });
+  return () =>
+    notice() ? (
+      <View
+        role="button"
+        onPress={() => notice.set(null)}
+        class={`absolute rounded-2xl bg-card border border-border px-4 py-3 ${props.class}`}
+        style={props.style}
+      >
+        <Text class="text-sm text-foreground">{notice()}</Text>
+      </View>
+    ) : null;
+}
