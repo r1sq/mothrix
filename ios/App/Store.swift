@@ -525,15 +525,6 @@ final class Store: ObservableObject {
     /// An action the nsh screens made, as JSON: they name the room and
     /// thread themselves.
     func act(json: String) {
-        // An attachment the screens asked for opens in Quick Look when it
-        // comes (as one asked for here).
-        if let data = json.data(using: .utf8),
-           let action = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           action["type"] as? String == "open_media",
-           let eventId = action["event_id"] as? String
-        {
-            fetchingMedia = eventId
-        }
         do {
             try mothrix?.act(json: json)
         } catch {

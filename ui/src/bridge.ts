@@ -257,6 +257,14 @@ export const favourites = signal<string[]>([]);
 export const notice = signal<string | null>(null);
 export const searchHits = signal<{ query: string; hits: SearchHit[] } | null>(null);
 export const roomDetails = signal<RoomDetails | null>(null);
+/** The message whose file was asked for (`openMedia`), until it came. */
+let mediaAsked: string | null = null;
+
+/** Fetch a message's file and open it. */
+export function openMedia(eventId: string): void {
+  mediaAsked = eventId;
+  act("open_media", { event_id: eventId });
+}
 /** A new recovery key, shown until the user says it is kept. */
 export const recoveryKey = signal<string | null>(null);
 /** A message to scroll to (a search hit, a reply's original). */
@@ -326,6 +334,9 @@ function handle(event: Event) {
           members.set([]);
           pictures.set({});
         }
+        // A file asked for in the conversation shown before would open
+        // over this one.
+        if (event.room !== openRoom() || event.thread !== openThread()) mediaAsked = null;
         openRoom.set(event.room);
         openThread.set(event.thread);
         typing.set([]);
@@ -355,6 +366,8 @@ function handle(event: Event) {
     case "settings": {
       const { type: _, ...rest } = event;
       settings.set(rest as Settings);
+      // Pictures switched off: the ones loaded are not shown any more.
+      if (event.prefs?.images === "off") pictures.set({});
       break;
     }
     case "sign_in": {
@@ -410,7 +423,16 @@ function handle(event: Event) {
     case "raise":
       transport.raise?.();
       break;
+    case "media":
+      // The file the user asked to open is there. The iPhone shows it
+      // (Quick Look); on the desktop Rust opened it itself.
+      if (mediaAsked === event.event_id) {
+        mediaAsked = null;
+        if (!onDesktop()) void host.call("openFile", event.path).catch(() => {});
+      }
+      break;
     case "media_kept":
+      if (mediaAsked === event.event_id) mediaAsked = null;
       // Saved, not opened (a kind iOS does not show): the share sheet; on
       // the desktop, where it is.
       if (onDesktop()) notice.set(`Saved: ${event.path}`);

@@ -88,6 +88,14 @@ final class NshBridge {
             }
             reply.resolve()
         }
+        // A file the screens asked for and Rust fetched: shown in Quick
+        // Look (the app's root presents `store.mediaFile`).
+        view.handle("openFile") { [weak store] data, reply in
+            if let path = data as? String {
+                store?.mediaFile = URL(fileURLWithPath: path)
+            }
+            reply.resolve()
+        }
         view.handle("classic") { _, reply in
             UserDefaults.standard.set(true, forKey: "classicUI")
             reply.resolve()

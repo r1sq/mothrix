@@ -32,6 +32,7 @@ import {
   members,
   onDesktop,
   opened,
+  openMedia,
   pickToSend,
   pictures,
   reveal,
@@ -273,7 +274,7 @@ function Bubble(props: {
     else if (id === "edit") props.onMode({ edit: m });
     else if (id === "thread") act("open_thread", { event_id: m.event_id });
     else if (id === "copy") void Clipboard.writeText(m.copy);
-    else if (id === "open") act("open_media", { event_id: m.event_id });
+    else if (id === "open") openMedia(m.event_id);
     else if (id === "pin") act("toggle_pin", { event_id: m.event_id });
     else if (id === "delete") void confirmDelete(m);
   };
@@ -299,7 +300,7 @@ function Bubble(props: {
             // A picture fills its bubble; a tap shows it whole.
             <View
               role="button"
-              onPress={() => act("open_media", { event_id: m.event_id })}
+              onPress={() => openMedia(m.event_id)}
               class={`overflow-hidden ${own ? "rounded-[20px] rounded-br-md" : "rounded-[20px] rounded-bl-md"} ${bubbleClass}`}
               style={{ width: Math.min(width, 260) }}
             >
@@ -327,7 +328,7 @@ function Bubble(props: {
                 </View>
               ) : null}
               {m.kind === "Media" ? (
-                <View role="button" onPress={() => act("open_media", { event_id: m.event_id })} class="flex-row items-center gap-2.5">
+                <View role="button" onPress={() => openMedia(m.event_id)} class="flex-row items-center gap-2.5">
                   <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
                     <Text class="text-[18px]">{m.image ? "🖼" : m.body.startsWith("[voice]") ? "🎤" : "📄"}</Text>
                   </View>

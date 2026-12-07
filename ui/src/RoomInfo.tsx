@@ -71,6 +71,11 @@ function Member(props: { member: RoomMember; room: string; canKick: boolean; las
 export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: () => void; onLeft: () => void }) {
   roomDetails.set(null);
   act("room_details", { room: props.room });
+  // This room's only: an answer about the room shown before can come late.
+  const shown = () => {
+    const details = roomDetails();
+    return details?.room_id === props.room ? details : null;
+  };
   const entry = () => roomOf(props.room);
   // A rename, a topic or an invitation shows once Rust tells again.
   effect(() => {
@@ -95,7 +100,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
     <Page headerStyle={header()} title="Info" headerBackTitle="">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
         {() => {
-          const details = roomDetails();
+          const details = shown();
           const room = entry();
           const name = details?.name || room?.name || "";
           return (
@@ -144,7 +149,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
             />
           )}
           {() =>
-            roomDetails()?.can_rename ? (
+            shown()?.can_rename ? (
               <Row
                 label="Rename"
                 onPress={async () => {
@@ -158,14 +163,14 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
             ) : null
           }
           {() =>
-            roomDetails()?.can_set_avatar ? <Row label="Change picture…" onPress={changePicture} /> : null
+            shown()?.can_set_avatar ? <Row label="Change picture…" onPress={changePicture} /> : null
           }
           {() =>
-            roomDetails()?.can_set_topic ? (
+            shown()?.can_set_topic ? (
               <Row
                 label="Topic"
                 onPress={async () => {
-                  const topic = await ask("Topic", "What the room is about", roomDetails()?.topic ?? "");
+                  const topic = await ask("Topic", "What the room is about", shown()?.topic ?? "");
                   if (topic !== null) {
                     act("set_topic", { room: props.room, topic });
                     setTimeout(again, 1500);
@@ -177,7 +182,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
           <Row label="Leave" danger onPress={leave} last />
         </Group>
         {() => {
-          const details = roomDetails();
+          const details = shown();
           if (!details) return null;
           return (
             <Group title={`Members (${details.members.length})`}>
