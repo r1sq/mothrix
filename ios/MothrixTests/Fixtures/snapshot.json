@@ -8005,10 +8005,12 @@
     ],
     "lines": [
       {
+        "foldable": true,
         "folded": false,
         "indent": false,
         "label": "default",
         "mentions": 1,
+        "own": false,
         "row": {
           "index": 0,
           "type": "account"
@@ -8020,10 +8022,12 @@
         "unread": 2
       },
       {
+        "foldable": true,
         "folded": false,
         "indent": false,
         "label": "PEOPLE",
         "mentions": 0,
+        "own": false,
         "row": {
           "title": "PEOPLE",
           "type": "header"
@@ -8035,10 +8039,12 @@
         "unread": 0
       },
       {
+        "foldable": false,
         "folded": false,
         "indent": false,
         "label": "!a",
         "mentions": 1,
+        "own": false,
         "row": {
           "index": 0,
           "type": "room"
@@ -8050,10 +8056,12 @@
         "unread": 2
       },
       {
+        "foldable": true,
         "folded": false,
         "indent": false,
         "label": "work",
         "mentions": 0,
+        "own": false,
         "row": {
           "index": 1,
           "type": "account"
@@ -8065,10 +8073,12 @@
         "unread": 0
       },
       {
+        "foldable": true,
         "folded": false,
         "indent": false,
         "label": "ROOMS",
         "mentions": 0,
+        "own": false,
         "row": {
           "title": "ROOMS",
           "type": "header"
@@ -8080,10 +8090,12 @@
         "unread": 0
       },
       {
+        "foldable": false,
         "folded": false,
         "indent": false,
         "label": "work/!b",
         "mentions": 0,
+        "own": false,
         "row": {
           "index": 1,
           "type": "room"

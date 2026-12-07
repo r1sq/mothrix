@@ -25,6 +25,7 @@ impl ConfigExt for Config {
         app.theme = theme::by_name(&self.theme).unwrap_or(theme::THEMES[0]);
         self.name_accounts(&mut app.state.accounts);
         app.state.account_filter = self.account_filter(&app.state.accounts);
+        app.state.unread_only = self.unread_only;
         app.state.prefs = self.prefs.tidied(dictionaries);
         app.pictures.set_mode(&app.state.prefs.images);
         app.state.sections = crate::sections::OwnSections::new(self.sections.clone());

@@ -255,6 +255,11 @@ struct Line: Decodable, Hashable {
     var unread: Int
     var mentions: Int
     var folded: Bool
+    /// A header that folds: none does in the unread view. Not there in
+    /// older JSON.
+    var foldable: Bool?
+    /// A room in an own section, which keeps an order of its rooms.
+    var own: Bool?
     var target: Target
 
     enum Row: Decodable, Hashable {

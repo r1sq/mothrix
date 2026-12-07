@@ -463,6 +463,8 @@ final class Store: ObservableObject {
     func move(_ room: String, toSection section: String?) {
         act("move_to_section", ["room": room, "section": section ?? NSNull()])
     }
+    /// One place up or down among the rooms of its own section.
+    func move(_ room: String, down: Bool) { act("move_in_section", ["room": room, "down": down]) }
     func leave(_ room: String) { act("leave", ["room": room]) }
     func showAccount(_ account: Int?) { act("show_account", ["account": account ?? NSNull()]) }
     func setUnreadOnly(_ on: Bool) { act("unread_only", ["value": on]) }

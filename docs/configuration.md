@@ -56,6 +56,8 @@ no settings until the file is put right.
   `link_previews`, `updates` (look for a new release daily; see
   [updates.md](updates.md))
 - `long_messages` (lines before a message folds, `0` for never)
+- `unread_only` (`true`: the room list shows the unread view, as it was
+  left with `U` or `F4`)
 - what the unread view lists besides what is unread, read or not:
   `unread_pinned` (`true`: the pinned rooms) and `unread_sections`
   (names of your own sections, like `["Work", "Family/Kids"]`; a section

@@ -160,6 +160,12 @@ pub struct Line {
     pub mentions: usize,
     /// A folded section or account.
     pub folded: bool,
+    /// A header that folds: none does in the unread view.
+    pub foldable: bool,
+    /// A room in one of the user's own sections, which keep an order of
+    /// their rooms: it can be moved among them (not in the unread view,
+    /// which has its own order).
+    pub own: bool,
     pub target: Target,
 }
 
@@ -226,6 +232,8 @@ impl Sidebar<'_> {
             unread,
             mentions,
             folded,
+            foldable: !self.unread_view(),
+            own: false,
             target: Target::Fold(self.fold_key(account, title)),
         };
         match &row {
@@ -245,6 +253,8 @@ impl Sidebar<'_> {
                     unread,
                     mentions,
                     folded: self.folded.contains(&key),
+                    foldable: !self.unread_view(),
+                    own: false,
                     target: Target::Fold(key),
                     row,
                 }
@@ -265,6 +275,8 @@ impl Sidebar<'_> {
                     unread: room.unread as usize,
                     mentions: room.mentions as usize,
                     folded: false,
+                    foldable: false,
+                    own: !self.unread_view() && self.sections.iter().any(|own| own.name == section),
                     target: Target::Room(room.id.clone()),
                     row,
                 }

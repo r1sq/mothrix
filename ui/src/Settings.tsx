@@ -245,6 +245,13 @@ const switches: [string, string][] = [
   ["unread_pinned", "Pinned rooms in the unread view"],
 ];
 
+const sortModes: [string, string][] = [
+  ["recent", "Newest first"],
+  ["name", "By name"],
+  ["unread", "Unread first"],
+  ["own", "Your own order"],
+];
+
 const avatarModes: [string, string][] = [
   ["pictures", "Pictures"],
   ["initials", "Initials"],
@@ -329,6 +336,22 @@ export function SettingsPage() {
                 last={index === avatarModes.length - 1}
               >
                 {(prefs()?.avatars ?? "pictures") === mode ? <Text class="text-primary text-[17px]">✓</Text> : null}
+              </Row>
+            ))
+          }
+        </Group>
+        <Group title="Order of chats" footer="Your own order: in your own sections, as you moved the rooms (from a room's menu in the list); elsewhere newest first.">
+          {() =>
+            sortModes.map(([mode, label], index) => (
+              <Row
+                label={label}
+                onPress={() => {
+                  const current = prefs();
+                  if (current) act("prefs", { prefs: { ...current, sort: mode } });
+                }}
+                last={index === sortModes.length - 1}
+              >
+                {(prefs()?.sort ?? "recent") === mode ? <Text class="text-primary text-[17px]">✓</Text> : null}
               </Row>
             ))
           }

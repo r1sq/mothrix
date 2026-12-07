@@ -24,8 +24,9 @@ use mothrix_core::{
     message::{self, Offered},
     model::{Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, SearchHit, VerifyState},
     prefs::Prefs,
+    room_list::Moved,
     sections::OwnSections,
-    sidebar::{Folds, Line, Sidebar},
+    sidebar::{Folds, Line},
     theme::{self, Palette},
     verify::VerifyInput,
 };
@@ -417,6 +418,11 @@ pub enum Action {
         room: String,
         mode: Notify,
     },
+    /// One place up or down among the rooms of its own section.
+    MoveInSection {
+        room: String,
+        down: bool,
+    },
     /// Into one of the user's own sections (made if new), or out of them.
     MoveToSection {
         room: String,
@@ -617,6 +623,7 @@ impl Action {
             | Self::Favourite { .. }
             | Self::LowPriority { .. }
             | Self::Notify { .. }
+            | Self::MoveInSection { .. }
             | Self::MoveToSection { .. }
             | Self::RenameSection { .. }
             | Self::RemoveSection { .. }
@@ -733,6 +740,7 @@ impl View {
         let account_filter = config.account_filter(&accounts);
         let mut state = ClientState::new(accounts);
         state.account_filter = account_filter;
+        state.unread_only = config.unread_only;
         state.prefs = config.prefs.clone();
         state.sections = OwnSections::new(config.sections.clone());
         state.folded = Folds::new(config.folded.iter().cloned());
@@ -791,22 +799,8 @@ impl View {
         self.state.shown()
     }
 
-    fn sidebar(&self) -> Sidebar<'_> {
-        Sidebar {
-            rooms: &self.state.rooms,
-            accounts: &self.state.accounts,
-            sections: &self.state.sections,
-            prefs: &self.state.prefs,
-            folded: &self.state.folded,
-            filter: "",
-            unread_only: self.state.unread_only,
-            account_filter: self.state.account_filter,
-            open_room: self.state.open_room.as_deref(),
-        }
-    }
-
     fn lines(&self) -> Vec<Line> {
-        self.sidebar().lines()
+        self.state.sidebar("").lines()
     }
 
     fn settings(&self) -> Settings {
@@ -1242,26 +1236,33 @@ impl View {
             },
 
             Action::Fold { key } => {
-                self.state.folded.toggle(&key);
-                self.state.config_dirty = true;
+                self.state.fold(&key);
             }
-            Action::UnreadOnly { value } => self.state.unread_only = value,
-            Action::ShowAccount { account } => {
-                self.state.account_filter =
-                    account.filter(|account| *account < self.state.accounts.len());
-                self.state.config_dirty = true;
-            }
+            Action::UnreadOnly { value } => self.state.set_unread_only(value),
+            Action::ShowAccount { account } => self.state.show_account(account),
             Action::Favourite { room, value } => {
-                return vec![Command::SetFavourite {
-                    room_id: room,
-                    value,
-                }];
+                if self.state.set_favourite(&room, value) {
+                    return vec![Command::SetFavourite {
+                        room_id: room,
+                        value,
+                    }];
+                }
             }
+            Action::MoveInSection { room, down } => match self.state.move_in_section(&room, down) {
+                Moved::Done | Moved::Stays | Moved::NotListed => {}
+                Moved::OrderTurnedOn => self.notice("Sorted by your own order now."),
+                Moved::NotOwn => {
+                    self.notice("Only your own sections keep an order of their rooms.");
+                }
+                Moved::UnreadView => self.notice("The unread view has its own order."),
+            },
             Action::LowPriority { room, value } => {
-                return vec![Command::SetLowPriority {
-                    room_id: room,
-                    value,
-                }];
+                if self.state.set_low_priority(&room, value) {
+                    return vec![Command::SetLowPriority {
+                        room_id: room,
+                        value,
+                    }];
+                }
             }
             Action::Notify { room, mode } => {
                 return vec![Command::SetNotify {
@@ -1590,18 +1591,11 @@ impl View {
     }
 
     fn move_to_section(&mut self, room: String, section: Option<String>) {
-        let into_one = section
-            .as_deref()
-            .is_some_and(|name| !name.trim().is_empty());
-        if let Err(reason) = self.state.sections.assign(&room, section.as_deref()) {
-            self.notice(reason);
-            return;
+        match self.state.put_into_section(&room, section.as_deref()) {
+            Ok(Some(notice)) => self.notice(notice),
+            Ok(None) => {}
+            Err(reason) => self.notice(reason),
         }
-        if into_one && !self.state.prefs.mixed_list {
-            self.state.prefs.mixed_list = true;
-            self.notice("Your own sections show in the mixed list; it is on now.");
-        }
-        self.state.config_dirty = true;
     }
 
     fn start_sign_in(&mut self, server: String, user: String, password: String, name: String) {
@@ -3199,6 +3193,73 @@ mod tests {
         assert_eq!(names(&view), ["Family"]);
         assert!(view.shown().folded.is_empty());
         assert!(view.take_effects().contains(&Effect::SaveConfig));
+    }
+
+    #[test]
+    fn the_room_list_goes_by_the_rules_the_terminal_has() {
+        let mut view = view();
+        view.on_update(Update::Rooms(vec![
+            RoomEntry {
+                unread: 1,
+                ..room("!a", 0)
+            },
+            room("!b", 0),
+        ]));
+        for id in ["!a", "!b"] {
+            view.act(Action::MoveToSection {
+                room: id.into(),
+                section: Some("Team".into()),
+            });
+        }
+        let team = |view: &View| view.shown().sections[0].rooms.clone();
+        let fold = |view: &View| match &view.lines()[0].target {
+            mothrix_core::sidebar::Target::Fold(key) => key.clone(),
+            other => panic!("a header comes first, not {other:?}"),
+        };
+
+        // A room moves once the order is the user's own, which a setting
+        // (or the first move) turns on.
+        let down = |view: &mut View| {
+            view.act(Action::MoveInSection {
+                room: "!a".into(),
+                down: true,
+            });
+        };
+        down(&mut view);
+        assert_eq!(view.shown().prefs.sort, mothrix_core::prefs::SortMode::Own);
+        assert_eq!(team(&view), ["!a", "!b"]);
+        down(&mut view);
+        assert_eq!(team(&view), ["!b", "!a"]);
+        assert!(view.lines().iter().any(|line| line.own));
+
+        // A pin shows before the server answers.
+        let commands = view.act(Action::Favourite {
+            room: "!b".into(),
+            value: true,
+        });
+        assert_eq!(commands.len(), 1);
+        assert!(
+            view.state
+                .rooms
+                .iter()
+                .any(|room| room.id == "!b" && room.favourite)
+        );
+
+        // The unread view folds nothing, is kept with the config, and
+        // its lines say that they neither fold nor move.
+        view.take_effects();
+        act(
+            &mut view,
+            serde_json::json!({"type": "unread_only", "value": true}),
+        );
+        assert!(view.shown().unread_only);
+        assert!(view.take_effects().contains(&Effect::SaveConfig));
+        let key = fold(&view);
+        view.act(Action::Fold { key });
+        assert!(view.shown().folded.is_empty());
+        assert!(view.lines().iter().all(|line| !line.foldable && !line.own));
+        down(&mut view);
+        assert_eq!(team(&view), ["!b", "!a"]);
     }
 
     #[test]

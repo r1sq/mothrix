@@ -54,6 +54,10 @@ export interface Line {
   unread: number;
   mentions: number;
   folded: boolean;
+  /** A header that folds: none does in the unread view. */
+  foldable: boolean;
+  /** A room in an own section, which keeps an order of its rooms. */
+  own: boolean;
   target: { type: "fold"; key: string } | { type: "room"; key: string };
 }
 

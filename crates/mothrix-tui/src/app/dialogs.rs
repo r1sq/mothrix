@@ -154,12 +154,6 @@ impl App {
         let Some(room_id) = self.room_under_cursor() else {
             return;
         };
-        if !self.state.prefs.mixed_list {
-            // Own sections live in the mixed list.
-            self.toggle_mixed_list();
-            self.notice =
-                Some("Your own sections are part of the mixed list; switched to it.".to_owned());
-        }
         self.overlays.open(SectionPicker {
             room_id,
             ..SectionPicker::default()
@@ -169,9 +163,13 @@ impl App {
     /// Put a room into the section `name` (made if new), or into none.
     /// Returns whether it went; if not, the notice says why.
     pub fn assign_section(&mut self, room_id: &str, name: Option<&str>) -> bool {
-        match self.state.sections.assign(room_id, name) {
-            Ok(()) => {
-                self.state.config_dirty = true;
+        match self.state.put_into_section(room_id, name) {
+            Ok(notice) => {
+                // Own sections live in the mixed list: it is on now.
+                if let Some(notice) = notice {
+                    self.sidebar_scroll = 0;
+                    self.notice = Some(notice.to_owned());
+                }
                 true
             }
             Err(reason) => {
@@ -1441,15 +1439,21 @@ mod tests {
         app.focus = Focus::Sidebar;
         app.cursor = Cursor::Room("!b".into());
         app.on_event(key(KeyCode::Char('g')));
-        assert!(
-            app.state.prefs.mixed_list,
-            "own sections switch the mixed list on"
-        );
+        assert!(!app.state.prefs.mixed_list, "who only looks keeps the list");
         // Only "New section…" so far.
         app.on_event(key(KeyCode::Enter));
         type_text(&mut app, "Work");
         app.on_event(key(KeyCode::Enter));
         assert!(!app.overlays.is_open::<SectionPicker>() && app.state.config_dirty);
+        assert!(
+            app.state.prefs.mixed_list,
+            "a room in an own section switches the mixed list on"
+        );
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("mixed list"))
+        );
         assert_eq!(
             app.sidebar_rows(),
             [
@@ -1538,6 +1542,7 @@ mod tests {
     fn own_sections_are_not_used_outside_the_mixed_list() {
         let mut app = chat();
         app.assign_section("!b", Some("Work"));
+        app.toggle_mixed_list();
         assert_eq!(
             app.sidebar_rows()[0],
             SidebarRow::Header {

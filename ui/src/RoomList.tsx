@@ -30,7 +30,7 @@ function Badge(props: { unread: number; mentions: number }) {
 
 function SectionHeader(props: { line: Line }) {
   const fold = () => {
-    if (props.line.target.type === "fold") act("fold", { key: props.line.target.key });
+    if (props.line.foldable && props.line.target.type === "fold") act("fold", { key: props.line.target.key });
   };
   return (
     <View
@@ -50,7 +50,11 @@ function SectionHeader(props: { line: Line }) {
             <Badge unread={props.line.unread} mentions={props.line.mentions} />
           ) : null
         }
-        <Text class="text-[13px] text-muted-foreground">{props.line.folded ? "›" : "⌄"}</Text>
+        {() =>
+          props.line.foldable ? (
+            <Text class="text-[13px] text-muted-foreground">{props.line.folded ? "›" : "⌄"}</Text>
+          ) : null
+        }
       </View>
     </View>
   );
@@ -87,6 +91,16 @@ function RoomRow(props: { line: Line }) {
       { id: "read", label: "Mark as read", icon: "checkmark.message", disabled: !hasNews() },
       { id: "low", label: room?.low_priority ? "Not low priority" : "Low priority", icon: "arrow.down.to.line" },
       { id: "section", label: "Move to section…", icon: "folder" },
+      // An own section keeps an order of its rooms, shown when the list
+      // is sorted by it.
+      ...(!props.line.own
+        ? []
+        : settings()?.prefs.sort === "own"
+          ? [
+              { id: "up", label: "Move up", icon: "arrow.up" },
+              { id: "down", label: "Move down", icon: "arrow.down" },
+            ]
+          : [{ id: "order", label: "Order by hand", icon: "arrow.up.arrow.down" }]),
     ];
   };
   const choose = ({ id }: { id: string }) => {
@@ -96,6 +110,11 @@ function RoomRow(props: { line: Line }) {
     if (id === "read") act("mark_read", { room: room.id });
     if (id === "low") act("low_priority", { room: room.id, value: !room.low_priority });
     if (id === "section") void moveToSection(room.id, room.name);
+    if (id === "up" || id === "down") act("move_in_section", { room: room.id, down: id === "down" });
+    if (id === "order") {
+      const prefs = settings()?.prefs;
+      if (prefs) act("prefs", { prefs: { ...prefs, sort: "own" } });
+    }
   };
   // An invitation is asked about: joined, declined, or left as it is.
   const open = async () => {

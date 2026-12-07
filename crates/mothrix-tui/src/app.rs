@@ -960,22 +960,23 @@ impl App {
     }
 
     fn toggle_pin(&mut self, room_id: &str, commands: &mut Vec<Command>) {
-        if let Some(room) = self.state.rooms.iter_mut().find(|room| room.id == room_id) {
-            // Show the change right away; the server confirms on next sync.
-            room.favourite = !room.favourite;
+        let pinned = self.state.rooms.iter().find(|room| room.id == room_id);
+        let value = !pinned.is_some_and(|room| room.favourite);
+        if self.state.set_favourite(room_id, value) {
             commands.push(Command::SetFavourite {
                 room_id: room_id.to_owned(),
-                value: room.favourite,
+                value,
             });
         }
     }
 
     fn toggle_low_priority(&mut self, room_id: &str, commands: &mut Vec<Command>) {
-        if let Some(room) = self.state.rooms.iter_mut().find(|room| room.id == room_id) {
-            room.low_priority = !room.low_priority;
+        let low = self.state.rooms.iter().find(|room| room.id == room_id);
+        let value = !low.is_some_and(|room| room.low_priority);
+        if self.state.set_low_priority(room_id, value) {
             commands.push(Command::SetLowPriority {
                 room_id: room_id.to_owned(),
-                value: room.low_priority,
+                value,
             });
         }
     }

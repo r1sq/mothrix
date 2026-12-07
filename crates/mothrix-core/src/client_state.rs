@@ -196,6 +196,7 @@ impl ClientState {
             prefs: &self.prefs,
             accounts: &self.accounts,
             account_filter: self.account_filter,
+            unread_only: self.unread_only,
             sections: &self.sections,
             folded: &self.folded,
         }

@@ -33,6 +33,10 @@ pub struct Config {
     /// Empty (the default): all accounts, each under its own line.
     #[serde(default)]
     pub account: String,
+    /// The room list shows only chats with something unread, as it was
+    /// left (`U`, `F4`).
+    #[serde(default)]
+    pub unread_only: bool,
     /// The order of the accounts, as profile names. Accounts not named
     /// here follow, `default` first.
     #[serde(default)]
@@ -101,6 +105,7 @@ pub struct Shown<'a> {
     pub accounts: &'a [Account],
     /// The account shown alone, if any.
     pub account_filter: Option<usize>,
+    pub unread_only: bool,
     pub sections: &'a [Section],
     pub folded: &'a Folds,
 }
@@ -289,6 +294,7 @@ impl Config {
                 None if several => String::new(),
                 None => self.account.clone(),
             },
+            unread_only: shown.unread_only,
             sections: shown.sections.to_vec(),
             folded,
             ..self.clone()
@@ -627,9 +633,11 @@ mod tests {
             prefs: &prefs,
             accounts: &accounts,
             account_filter: Some(1),
+            unread_only: true,
             sections: &sections,
             folded: &folded,
         });
+        assert!(saved.unread_only);
         assert_eq!(saved.theme, "nord");
         assert_eq!(saved.keys.get("search").map(String::as_str), Some("ctrl+s"));
         assert!(saved.prefs.mixed_list);

@@ -69,6 +69,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `config.rs` | the config file; `Shown` is what of the UI it keeps; the proxy rules (`proxy_rules`: the config's proxy or the environment's, each for what it is for, `NO_PROXY`) and the HTTP clients that go by them (`http_client_at` for what is not Matrix, `matrix_http_client` for the SDK) |
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
+| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view, one account alone, a room into an own section or moved among its rooms (`Moved`), a pin; `ClientState::sidebar` builds the `Sidebar` |
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
 | `emoji.rs` | finding emoji by name, all of them by group, and `Usage`: the ones the user takes most (`emoji.json`) |
@@ -89,7 +90,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `notify.rs` | desktop notifications, and clicks on them in kitty and on Windows |
 | `config.rs` | the config file, and how it maps onto `App` and back |
 | `app.rs` | `App`: state, keys, mouse, slash commands |
-| `app/sidebar.rs` | the room list: rows, lines ready to draw, folding, the cursor |
+| `app/sidebar.rs` | the room list: lines ready to draw, and its cursor (`Cursor`: on a room or a header; a key about a room asks `room_under_cursor`) |
 | `app/overlay.rs` | which dialogs are open: the stack, keys and pasted text to the top one |
 | `app/settings.rs` | the settings dialog: one `Setting` per row |
 | `app/suggestions.rs` | the popup above the message box (commands, files, @, emoji, spelling) |
@@ -285,6 +286,11 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   person) wait for the encryption loop; `verify::nudge` wakes it. A room
   message can also arrive before its key: event handlers do not see it
   again once it decrypts later.
+- **The room list changes through `ClientState`** (`room_list.rs`): a
+  front end maps a key or an action onto `fold`, `set_unread_only`,
+  `show_account`, `put_into_section`, `move_in_section`, `set_favourite`
+  and words what came of it. A line says what can be done to it
+  (`Line::foldable`, `Line::own`), so the screens do not work that out.
 - **Fold state** of sidebar sections is kept per account when there are
   several. Only `Folds` (core `sidebar.rs`) knows how it is keyed: a click
   hands back the `action` of a `SidebarLine`, and renaming or removing an

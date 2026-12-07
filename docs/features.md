@@ -34,7 +34,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   theirs stand
 - Rooms of your own sections in an order you give them (`<` `>` move a
   room; the sort order "own"), which goes with the account to your other
-  devices; the other sections are then sorted by recent activity
+  devices; the other sections are then sorted by recent activity. In the
+  iPhone app and the desktop GUI: "Your own order" in the settings, then
+  "Move up" and "Move down" in a room's menu
 - Sort each section by recent activity, name, unread first or your own
   order (`s`, or
   click `sort:` below the list)
@@ -46,7 +48,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   sections you mark (`u` in the sections dialog, `G`) too, read or not,
   each under its header above the rest; this is kept per device. In the
   iPhone app: "pinned rooms in the unread view" and the `[x]` before a
-  section in the menu
+  section in the menu. The view is on again at the next start if that is
+  how it was left, and it folds nothing
 - Notifications per room: all messages, mentions only, or muted (`M`);
   muted rooms are dimmed
 

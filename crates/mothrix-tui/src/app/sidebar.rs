@@ -260,17 +260,7 @@ impl App {
 
     /// What the room list is made from, as it is now.
     fn sidebar(&self) -> Sidebar<'_> {
-        Sidebar {
-            rooms: &self.state.rooms,
-            accounts: &self.state.accounts,
-            sections: &self.state.sections,
-            prefs: &self.state.prefs,
-            folded: &self.state.folded,
-            filter: self.filter.text(),
-            unread_only: self.state.unread_only,
-            account_filter: self.state.account_filter,
-            open_room: self.state.open_room.as_deref(),
-        }
+        self.state.sidebar(self.filter.text())
     }
 
     /// The title of the sidebar section a room is listed in.
@@ -280,15 +270,14 @@ impl App {
 
     /// Show all accounts, or only one.
     pub(crate) fn set_account_filter(&mut self, filter: Option<usize>) {
-        self.state.account_filter = filter.filter(|account| *account < self.state.accounts.len());
+        self.state.show_account(filter);
         self.sidebar_scroll = 0;
-        self.state.config_dirty = true;
         self.keep_cursor_listed();
     }
 
     /// List only chats with something unread, or everything again.
     pub(crate) fn toggle_unread_only(&mut self) {
-        self.state.unread_only = !self.state.unread_only;
+        self.state.set_unread_only(!self.state.unread_only);
         self.sidebar_scroll = 0;
         self.keep_cursor_listed();
     }
@@ -320,12 +309,9 @@ impl App {
 
     /// Fold or unfold a sidebar section.
     pub(crate) fn toggle_section(&mut self, title: &str) {
-        if self.state.unread_only {
-            return;
+        if self.state.fold(title) {
+            self.keep_cursor_listed();
         }
-        self.state.folded.toggle(title);
-        self.state.config_dirty = true;
-        self.keep_cursor_listed();
     }
 
     /// Fold the section the sidebar cursor is in, or fold or unfold the
@@ -355,63 +341,23 @@ impl App {
     }
 
     /// Move the room under the cursor one place up or down among the
-    /// rooms of its section, which has to be one of the user's own: only
-    /// those keep a list of their rooms. The order shows when the list is
-    /// sorted by it, so the first press only turns that on.
+    /// rooms of its section (see [`ClientState::move_in_section`]).
     pub(super) fn move_room_in_section(&mut self, down: bool) {
-        use mothrix_core::prefs::SortMode;
+        use mothrix_core::room_list::Moved;
         let Some(id) = self.room_under_cursor() else {
             return;
         };
-        let Some(room) = self.state.rooms.iter().find(|room| room.id == id) else {
-            return;
-        };
-        let title = self.section_of(room);
-        if !self.state.sections.iter().any(|own| own.name == title) {
-            self.notice = Some(
+        let notice = match self.state.move_in_section(&id, down) {
+            Moved::Done | Moved::Stays | Moved::NotListed => return,
+            Moved::NotOwn => {
                 "Only your own sections keep an order of their rooms: g puts this one into one."
-                    .to_owned(),
-            );
-            return;
-        }
-        if self.state.unread_only {
-            self.notice = Some("The unread view has its own order (U for all chats).".to_owned());
-            return;
-        }
-        if self.state.prefs.sort != SortMode::Own {
-            self.state.prefs.sort = SortMode::Own;
-            self.state.config_dirty = true;
-            self.notice = Some(
+            }
+            Moved::UnreadView => "The unread view has its own order (U for all chats).",
+            Moved::OrderTurnedOn => {
                 "Sorted by your own order now: < and > move the room, s sorts otherwise."
-                    .to_owned(),
-            );
-            return;
-        }
-        // The room drawn above or under it, when that is one of the
-        // same section (of the same account, where each has its lines).
-        let lines = self.sidebar_lines();
-        let at = lines
-            .iter()
-            .position(|line| matches!(&line.action, HitAction::OpenRoom(room) if *room == id));
-        let beside = at
-            .and_then(|at| match down {
-                true => at.checked_add(1),
-                false => at.checked_sub(1),
-            })
-            .and_then(|at| lines.get(at))
-            .and_then(|line| match (&line.row, &line.action) {
-                (SidebarRow::Room { index }, HitAction::OpenRoom(other))
-                    if self.section_of(&self.state.rooms[*index]) == title =>
-                {
-                    Some(other.clone())
-                }
-                _ => None,
-            });
-        if let Some(beside) = beside
-            && self.state.sections.place(&id, &beside, down)
-        {
-            self.state.config_dirty = true;
-        }
+            }
+        };
+        self.notice = Some(notice.to_owned());
     }
 
     /// To the next or previous section's header (see [`Cursor::jump`]).

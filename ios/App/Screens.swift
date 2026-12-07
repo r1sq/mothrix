@@ -196,14 +196,16 @@ struct RoomList: View {
     /// accounts with a rule, rooms with `#` or `@`, counts at the right.
     @ViewBuilder
     private func row(_ line: Line) -> some View {
-        let arrow = line.folded ? "▸" : "▾"
+        // The unread view folds nothing: no arrow, and a tap does nothing.
+        let folds = line.foldable != false
+        let arrow = !folds ? " " : line.folded ? "▸" : "▾"
         let indent = line.indent ? "  " : ""
         switch line.row {
         // The line's label: what the terminal shows ("Class 7b" under
         // "School", where the section itself is "School/Class 7b").
         case .header:
             Button {
-                store.fold(line.target.key)
+                if folds { store.fold(line.target.key) }
             } label: {
                 Text("\(indent)\(arrow) \(line.label)")
                     .font(.mono(.footnote).bold())
@@ -214,7 +216,7 @@ struct RoomList: View {
             .buttonStyle(.plain)
         case .folded(_, let rooms):
             Button {
-                store.fold(line.target.key)
+                if folds { store.fold(line.target.key) }
             } label: {
                 HStack(spacing: 6) {
                     Text("\(indent)\(arrow) \(line.label)").bold().foregroundStyle(store.theme.faint)
@@ -228,7 +230,7 @@ struct RoomList: View {
             .buttonStyle(.plain)
         case .account(let index):
             Button {
-                store.fold(line.target.key)
+                if folds { store.fold(line.target.key) }
             } label: {
                 HStack(spacing: 6) {
                     Text("\(arrow) \(line.label)").bold().foregroundStyle(store.theme.accentColor)
@@ -268,7 +270,7 @@ struct RoomList: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-                if let room, !room.isInvite { roomMenu(room) }
+                if let room, !room.isInvite { roomMenu(room, own: line.own == true) }
             }
             .swipeActions(edge: .leading) {
                 if let room, !room.isInvite {
@@ -318,6 +320,7 @@ struct RoomList: View {
                     switch prefs.sort {
                     case "recent": changed.sort = "name"
                     case "name": changed.sort = "unread"
+                    case "unread": changed.sort = "own"
                     default: changed.sort = "recent"
                     }
                     store.setPrefs(changed)
@@ -336,7 +339,7 @@ struct RoomList: View {
 
     /// What can be done with a room in the list.
     @ViewBuilder
-    private func roomMenu(_ room: RoomEntry) -> some View {
+    private func roomMenu(_ room: RoomEntry, own: Bool) -> some View {
         Button(room.favourite ? "not a favourite" : "favourite") { store.setFavourite(room.id, !room.favourite) }
         Button(room.lowPriority ? "not low priority" : "low priority") {
             store.setLowPriority(room.id, !room.lowPriority)
@@ -353,6 +356,20 @@ struct RoomList: View {
                 Button(section) { store.move(room.id, toSection: section) }
             }
             Button("new section …") { naming = room }
+        }
+        // An own section keeps an order of its rooms, shown when the
+        // list is sorted by it.
+        if own, let prefs = store.prefs {
+            if prefs.sort == "own" {
+                Button("move up") { store.move(room.id, down: false) }
+                Button("move down") { store.move(room.id, down: true) }
+            } else {
+                Button("order by hand") {
+                    var changed = prefs
+                    changed.sort = "own"
+                    store.setPrefs(changed)
+                }
+            }
         }
         Button("leave", role: .destructive) { leaving = room }
     }
@@ -1130,13 +1147,15 @@ struct MenuView: View {
     /// The section to remove: asked about first.
     @State private var removingSection: String?
 
-    /// The room list's order: recent, then by name, then unread first.
+    /// The room list's order: recent, then by name, then unread first,
+    /// then the user's own (in their own sections).
     private func sortButton(_ prefs: Prefs) -> some View {
         Button {
             var changed = prefs
             switch prefs.sort {
             case "recent": changed.sort = "name"
             case "name": changed.sort = "unread"
+            case "unread": changed.sort = "own"
             default: changed.sort = "recent"
             }
             store.setPrefs(changed)
