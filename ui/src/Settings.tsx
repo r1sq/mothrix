@@ -236,6 +236,9 @@ export function AddAccount() {
 
 const switches: [string, string][] = [
   ["notifications", "Notifications"],
+  // The desktop's only: the iPhone's come from its notification
+  // extension, and iOS has "Show Previews" for them.
+  ["notification_text", "Notifications show the message"],
   ["read_receipts", "Read receipts"],
   ["typing_notices", "Typing notices"],
   ["room_events", "Joins and leaves"],
@@ -352,8 +355,10 @@ export function SettingsPage() {
         </Group>
         <Group title="Chats">
           {() =>
-            switches.map(([key, label], index) => (
-              <Row label={label} last={index === switches.length - 1}>
+            switches
+              .filter(([key]) => key !== "notification_text" || onDesktop())
+              .map(([key, label], index, shown) => (
+              <Row label={label} last={index === shown.length - 1}>
                 <Switch
                   checked={!!prefs()?.[key]}
                   onChange={() => toggle(key)}

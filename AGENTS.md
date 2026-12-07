@@ -221,6 +221,12 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   (`Command::Pause`, `Accounts::pause`, the `paused` watch in
   `matrix.rs`). Anything new that touches the store by itself (a timer,
   a task) has to wait while paused too.
+- **What is said of a message outside the conversation** is made in
+  core, finished: a room's newest message in one line
+  (`Latest::text`, by `message::one_line`: no quote, no Markdown marks)
+  with who wrote it, and a notification's text
+  (`client_state::Notification::body`). The front ends and the desktop
+  engine show these as they are.
 - **What a message is trusted for.** `Item::warning` says why one is
   not what the others of its room are (in an encrypted room: it came
   unencrypted, or its sender does not hold; from the SDK's shield, in

@@ -1287,6 +1287,7 @@ impl App {
                     self.effects.push(Effect::Notify {
                         room: news.room,
                         title: news.title,
+                        body: news.body,
                     });
                 }
                 self.keep_cursor_listed();

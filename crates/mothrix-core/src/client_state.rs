@@ -40,11 +40,20 @@ pub struct PrefsChanged {
     pub pictures_off: bool,
 }
 
+/// What a notification says where nothing of the message is shown.
+pub const NEW_MESSAGE: &str = "New message";
+
 /// A room with new messages, to tell the user about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notification {
     pub room: String,
+    /// The room's name.
     pub title: String,
+    /// The newest message as the room list shows it, after who wrote it
+    /// (not in a direct chat, whose name says that); [`NEW_MESSAGE`]
+    /// where the preferences ask for no text, or the message is not
+    /// known (yet).
+    pub body: String,
 }
 
 /// What came of opening a room ([`ClientState::open`]).
@@ -560,6 +569,31 @@ impl ClientState {
         self.goto.take()
     }
 
+    /// What a notification says of `room`'s news, which was listed as
+    /// `was` before: its newest message, if that is another one than
+    /// before and somebody else's. More unread messages with the same
+    /// newest one are news the list cannot read yet (not decrypted, a
+    /// thread's), and say only that there is some.
+    fn news_text(&self, room: &RoomEntry, was: Option<&RoomEntry>) -> String {
+        let before = was.and_then(|was| was.latest.as_ref());
+        match &room.latest {
+            Some(latest)
+                if self.prefs.notification_text
+                    && !latest.own
+                    && before.is_none_or(|before| before.ts_ms != latest.ts_ms) =>
+            {
+                // Other people's words, shown by programs that draw no
+                // screen of ours: nothing in them is obeyed.
+                crate::message::for_terminal(&if room.is_dm {
+                    latest.text.clone()
+                } else {
+                    format!("{}: {}", latest.sender, latest.text)
+                })
+            }
+            _ => NEW_MESSAGE.to_owned(),
+        }
+    }
+
     /// A new room list (of all accounts). Returns the rooms with new
     /// messages to tell the user about: with notifications on, once the
     /// start has settled, unless the room is on screen in front of them.
@@ -596,9 +630,11 @@ impl ClientState {
                 && !room.marked_unread
                 && !watching
             {
+                let was = self.rooms.iter().find(|known| known.id == room.id);
                 news.push(Notification {
                     room: room.id.clone(),
                     title: room.name.clone(),
+                    body: self.news_text(room, was),
                 });
             }
         }
@@ -654,6 +690,57 @@ mod tests {
         rooms[2].account = 1;
         state.set_rooms(rooms);
         state
+    }
+
+    #[test]
+    fn a_notification_says_who_wrote_and_the_newest_message() {
+        use crate::model::Latest;
+        let said = |unread, sender: &str, text: &str, ts_ms, own| RoomEntry {
+            latest: Some(Latest {
+                sender: sender.into(),
+                own,
+                text: text.into(),
+                ts_ms,
+            }),
+            ..room("!a", unread)
+        };
+        let mut state = ClientState {
+            started: Instant::now() - NOTIFICATION_WARMUP,
+            focused: false,
+            ..ClientState::default()
+        };
+        let news = |state: &mut ClientState, room: RoomEntry| -> Vec<String> {
+            let news = state.set_rooms(vec![room]);
+            news.into_iter().map(|news| news.body).collect()
+        };
+        assert!(news(&mut state, said(0, "Amy", "old", 1, false)).is_empty());
+        // In a room: who and what. In a direct chat its name says who.
+        assert_eq!(
+            news(&mut state, said(1, "Amy", "Lunch?", 2, false)),
+            ["Amy: Lunch?"]
+        );
+        let direct = RoomEntry {
+            is_dm: true,
+            ..said(2, "Amy", "At 12", 3, false)
+        };
+        assert_eq!(news(&mut state, direct), ["At 12"]);
+        // More unread with the same newest message: that one is not
+        // what is new (it cannot be read yet), so nothing of it is said.
+        assert_eq!(
+            news(&mut state, said(3, "Amy", "At 12", 3, false)),
+            [NEW_MESSAGE]
+        );
+        // Our own words from another device are not the news either.
+        assert_eq!(
+            news(&mut state, said(4, "Me", "fine", 4, true)),
+            [NEW_MESSAGE]
+        );
+        // Asked to show no text.
+        state.prefs.notification_text = false;
+        assert_eq!(
+            news(&mut state, said(5, "Amy", "secret", 5, false)),
+            [NEW_MESSAGE]
+        );
     }
 
     #[test]

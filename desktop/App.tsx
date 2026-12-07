@@ -11,8 +11,7 @@ import { effect, mount, Notifications, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
 import proc, { platform, spawn } from "process";
-import { act, accounts, notice, openRoom, openThread, room as roomOf, start, started, useTransport } from "../ui/src/bridge";
-import { plain } from "../ui/src/format";
+import { act, accounts, notice, openRoom, openThread, start, started, useTransport } from "../ui/src/bridge";
 import { Conversation, type Subpage } from "../ui/src/Conversation";
 import { EmojiPage, ForwardPage, PollPage } from "../ui/src/Pages";
 import { RoomInfo } from "../ui/src/RoomInfo";
@@ -55,21 +54,11 @@ useTransport({
       void Notifications.requestPermission().catch(() => {});
     }
   },
-  // The room's name, and its newest message as the text: read a moment
-  // later, as the room list with it comes just after the news.
-  notify(room, title) {
-    setTimeout(() => {
-      const entry = roomOf(room);
-      const latest = entry?.latest;
-      // A sender not known by name yet: the name part of the id.
-      const name = latest?.sender.startsWith("@") ? latest.sender.slice(1).split(":")[0] : latest?.sender;
-      const sender = latest && !entry?.is_dm ? `${name}: ` : "";
-      const body = latest ? `${sender}${plain(latest.text)}` : "New messages";
-      // On Linux the engine shows it (a click there does not activate
-      // the GTK app, whose host opened an empty window for that).
-      if (engineNotifies) engine?.write(`notify ${JSON.stringify({ room, title, body })}\n`);
-      else void Notifications.show({ id: room, title, body }).catch(() => {});
-    }, 300);
+  // A room's news, with what Rust says of it. On Linux the engine shows
+  // it itself and this is never called (a click on one of nsh's does not
+  // activate the GTK app, whose host opened an empty window for that).
+  notify(room, title, body) {
+    void Notifications.show({ id: room, title, body }).catch(() => {});
   },
   raise: () => raise?.(),
 });

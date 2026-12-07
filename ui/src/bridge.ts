@@ -405,7 +405,7 @@ function handle(event: Event) {
       verify.set(event.state ?? null);
       break;
     case "notify":
-      transport.notify?.(event.room, event.title);
+      transport.notify?.(event.room, event.title, event.body);
       break;
     case "raise":
       transport.raise?.();
@@ -432,9 +432,10 @@ export interface Transport {
   send(json: string): void;
   /** Calls `handle` with each event, as JSON; then asks for everything (a snapshot). */
   start(handle: (json: string) => void): void;
-  /** A room has news to notify (Rust decided: not the one being read).
-   * The iPhone's push does it there. */
-  notify?(room: string, title: string): void;
+  /** A room has news to notify (Rust decided: not the one being read),
+   * and what to say of it. The iPhone's push does it there, and on Linux
+   * the engine. */
+  notify?(room: string, title: string, body: string): void;
   /** Bring the window to the front (a notification of the engine's was clicked). */
   raise?(): void;
 }

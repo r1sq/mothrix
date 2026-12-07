@@ -46,10 +46,11 @@ fn icon_file() -> Option<PathBuf> {
     Some(file)
 }
 
-/// Show a toast about new messages in a room called `title`; `clicked`
+/// Show a toast about new messages in a room called `title`, saying
+/// `body` (the newest one, or that there is one); `clicked`
 /// runs when the user clicks it. Blocks a moment: call it off the UI's
 /// thread.
-pub fn show(title: &str, clicked: impl Fn() + Send + 'static) {
+pub fn show(title: &str, body: &str, clicked: impl Fn() + Send + 'static) {
     static REGISTERED: OnceLock<bool> = OnceLock::new();
     let app_id = if *REGISTERED.get_or_init(register) {
         APP_ID
@@ -58,7 +59,7 @@ pub fn show(title: &str, clicked: impl Fn() + Send + 'static) {
     };
     let result = Toast::new(app_id)
         .title(title)
-        .text1("New message")
+        .text1(body)
         .sound(Some(Sound::Default))
         .duration(Duration::Short)
         .on_activated(move |_| {

@@ -16,8 +16,6 @@ pub enum Input {
     Focus(bool),
     /// The notification of this room (shown by nsh) was clicked.
     Clicked(String),
-    /// Show a notification (Linux: the engine shows them; see `notify`).
-    Notify(Notification),
     /// The system's file dialog, for what is said.
     Pick(Pick),
     /// An action, as the iPhone app sends them (`{"type": "send", …}`):
@@ -25,18 +23,24 @@ pub enum Input {
     Act(String),
 }
 
-/// `notify {"room", "title", "body"}`.
+/// The View's `{"type": "notify", "room", "title", "body"}`: a room's
+/// news, with what a notification says of it.
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Notification {
     pub room: String,
-    #[serde(default = "mothrix")]
     pub title: String,
-    #[serde(default)]
     pub body: String,
 }
 
-fn mothrix() -> String {
-    "mothrix".to_owned()
+/// The notification an event of the View asks for, if it is one. (On
+/// Linux the engine shows it itself, and the screens never see it.)
+pub fn notification(event: &str) -> Option<Notification> {
+    // The kind comes first in what the View writes: most events are
+    // told apart without being read.
+    if !event.starts_with(r#"{"type":"notify""#) {
+        return None;
+    }
+    serde_json::from_str(event).ok()
 }
 
 /// `{"type": "pick", "what": …}`: a file or picture to send into the
@@ -93,8 +97,7 @@ struct Kind<'a> {
     kind: std::borrow::Cow<'a, str>,
 }
 
-/// What a line from the screens says; nothing for an empty one or a
-/// `notify` that cannot be read.
+/// What a line from the screens says; nothing for an empty one.
 pub fn parse(line: &str) -> Option<Input> {
     let line = line.trim();
     if line.is_empty() {
@@ -110,9 +113,6 @@ pub fn parse(line: &str) -> Option<Input> {
     // in a bare key would be the next line, read as an action.
     if let Some(room) = line.strip_prefix("clicked ") {
         return serde_json::from_str(room).ok().map(Input::Clicked);
-    }
-    if let Some(asked) = line.strip_prefix("notify ") {
-        return serde_json::from_str(asked).ok().map(Input::Notify);
     }
     if serde_json::from_str::<Kind>(line).is_ok_and(|kind| kind.kind == "pick")
         && let Ok(pick) = serde_json::from_str(line)
@@ -153,15 +153,6 @@ mod tests {
             parse(r#"clicked "work/!b""#),
             Some(Input::Clicked("work/!b".into()))
         );
-        assert_eq!(
-            parse(r#"notify {"room": "!a", "body": "hi"}"#),
-            Some(Input::Notify(Notification {
-                room: "!a".into(),
-                title: "mothrix".into(),
-                body: "hi".into(),
-            }))
-        );
-        assert_eq!(parse("notify {"), None);
         // An action, also when its text speaks of picking.
         let send = r#"{"text": "\"pick\" one", "type": "send", "in_room": "!a"}"#;
         assert_eq!(parse(send), Some(Input::Act(send.into())));
@@ -198,6 +189,27 @@ mod tests {
                 "room": null,
                 "path": "/me.png",
             })
+        );
+    }
+
+    #[test]
+    fn a_notification_is_told_from_the_view_s_other_events() {
+        // As the View writes it (its test
+        // `a_notification_s_event_names_its_kind_first` keeps it so).
+        let json = r#"{"type":"notify","room":"work/!b","title":"Standup","body":"Amy: Lunch?"}"#;
+        assert_eq!(
+            notification(json),
+            Some(Notification {
+                room: "work/!b".into(),
+                title: "Standup".into(),
+                body: "Amy: Lunch?".into(),
+            })
+        );
+        assert_eq!(notification(&Output::Raise.json()), None);
+        // A message that only speaks of one.
+        assert_eq!(
+            notification(r#"{"type":"notice","text":"{\"type\":\"notify\"}"}"#),
+            None
         );
     }
 

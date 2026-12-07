@@ -23,7 +23,7 @@ and start); it does not update itself.
   come back on stdout, both as JSON lines, the same JSON as the iPhone
   app's (`mothrix-ffi`'s `view.rs`); a long event comes in pieces
   (`+…` lines, then `=…`). The engine's own lines (`refresh`, `focus`,
-  `clicked`, `notify`, `pick` in; `notice`, `raise` out) are read and
+  `clicked`, `pick` in; `notice`, `raise` out) are read and
   written in `crates/mothrix-gui/src/lines.rs`. It ends when the window
   closes (stdin ends).
 - `Mothrix::desktop` (`mothrix-ffi`) starts the core the terminal's way:
@@ -35,10 +35,12 @@ and start); it does not update itself.
   (`rfd`, through the desktop portal on Linux) and sends by path
   (`upload_path`, `set_avatar` with `path`).
 - Notifications: the View decides as everywhere (a room with news that
-  is not the one being read; `focus true|false` from the window), the
-  screens compose them (the room's name, its newest message). On Linux
+  is not the one being read; `focus true|false` from the window) and
+  says what they say (the room's name; who wrote and the newest message,
+  or only that there is one: `ClientState::set_rooms`). On Linux
   the engine shows them through the desktop's notification service
-  (`notify-rust`, `notify {…}` lines) and hears the click itself: it opens
+  (the View's `notify` event never reaches the screens there) and hears
+  the click itself: it opens
   the room and asks the screens to bring the window forward (`raise`).
   With nsh's own notifications a click activated the GTK app, and nsh's
   host then opened an empty window of its own (one the app cannot see or

@@ -2,23 +2,6 @@
 //
 // Times as a chat list shows them.
 
-/** Markdown's marks taken out, for a one-line preview: also the quote a
- * reply carries of what it answers, and a code fence's language. */
-export function plain(text: string): string {
-  const lines = text.split("\n");
-  if (/^> \*? ?<@/.test(lines[0] ?? "")) {
-    while (lines.length && lines[0].startsWith(">")) lines.shift();
-  }
-  return lines
-    .map((line) => line.replace(/^```\S*/, ""))
-    .filter((line) => line.trim())
-    .join(" ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/(\*\*|__|~~|`+)/g, "")
-    .replace(/(^|\s)[*_]([^*_]+)[*_]/g, "$1$2")
-    .replace(/^#+\s*/, "");
-}
-
 const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export function clock(ms: number): string {

@@ -15,6 +15,7 @@ pub enum Setting {
     RoomOrder,
     Pictures,
     Notifications,
+    NotificationText,
     SpellCheck,
     RoomEvents,
     MixedList,
@@ -39,11 +40,12 @@ const IMAGE_MODES: [&str; 5] = ["auto", "kitty", "sixel", "blocks", "off"];
 
 impl Setting {
     /// The rows in display order.
-    pub const ALL: [Setting; 20] = [
+    pub const ALL: [Setting; 21] = [
         Self::Theme,
         Self::RoomOrder,
         Self::Pictures,
         Self::Notifications,
+        Self::NotificationText,
         Self::SpellCheck,
         Self::RoomEvents,
         Self::MixedList,
@@ -81,6 +83,7 @@ impl Setting {
             Self::RoomOrder => "Room order",
             Self::Pictures => "Pictures",
             Self::Notifications => "Notifications",
+            Self::NotificationText => "Notifications show",
             Self::SpellCheck => "Spell check",
             Self::RoomEvents => "Join and leave messages",
             Self::MixedList => "Rooms and people",
@@ -127,6 +130,9 @@ impl Setting {
             }
             Self::UnreadView => Some(
                 " Enter: pinned rooms in it or not. Own sections: u in the sections dialog (G).",
+            ),
+            Self::NotificationText => Some(
+                " The message: who wrote and its first line, also over a shared screen. Or only the room.",
             ),
             Self::Theme
             | Self::RoomOrder
@@ -202,6 +208,11 @@ impl App {
                 (other, _) => other.to_owned(),
             },
             Setting::Notifications => on_off(self.state.prefs.notifications),
+            Setting::NotificationText => shown(
+                self.state.prefs.notification_text,
+                "the message",
+                "only the room",
+            ),
             Setting::SpellCheck => {
                 match (self.state.prefs.spellcheck, self.spell_languages.is_empty()) {
                     (false, _) => "off".to_owned(),
@@ -298,6 +309,9 @@ impl App {
             }
             Setting::Notifications => {
                 self.state.prefs.notifications = !self.state.prefs.notifications
+            }
+            Setting::NotificationText => {
+                self.state.prefs.notification_text = !self.state.prefs.notification_text
             }
             Setting::SpellCheck => {
                 self.state.prefs.spellcheck = !self.state.prefs.spellcheck;

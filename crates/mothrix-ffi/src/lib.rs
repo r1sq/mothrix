@@ -722,7 +722,9 @@ fn carry_out(
         }
         // The app decides: in the foreground a banner, in the background
         // the push does it.
-        Effect::Notify { room, title } => emit(listener, &view::Event::Notify { room, title }),
+        Effect::Notify { room, title, body } => {
+            emit(listener, &view::Event::Notify { room, title, body });
+        }
         Effect::SignIn(request) => {
             let requests = requests.clone();
             // Browser sign-in (SSO) is not there yet in the app: always

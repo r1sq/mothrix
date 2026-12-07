@@ -7,7 +7,7 @@ import { List, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { act, openRoom, room as roomOf, searchHits } from "./bridge";
 import { Page } from "./Page";
-import { plain, when } from "./format";
+import { when } from "./format";
 import { header } from "./theme";
 
 export function SearchPage(props: { everywhere: boolean }) {
@@ -79,7 +79,7 @@ export function SearchPage(props: { everywhere: boolean }) {
                 </Text>
                 <Text class="text-[13px] text-muted-foreground">{when(hit().ts_ms)}</Text>
               </View>
-              <Text class="line-clamp-2 text-[15px] text-muted-foreground">{plain(hit().text)}</Text>
+              <Text class="line-clamp-2 text-[15px] text-muted-foreground">{hit().text}</Text>
             </View>
           )}
         </List>

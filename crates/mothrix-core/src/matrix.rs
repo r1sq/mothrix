@@ -1598,12 +1598,12 @@ fn latest_text(content: &TimelineItemContent) -> Option<String> {
     if let Some(message) = content.as_message() {
         let body = message.body();
         let words = || {
-            convert::reply_fallback(body)
+            let first = convert::reply_fallback(body)
                 .map_or(body, |fallback| fallback.rest)
                 .lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or_default()
-                .to_owned()
+                .find(|line| !line.trim().is_empty() && !line.trim().starts_with("```"))
+                .unwrap_or_default();
+            crate::message::one_line(first)
         };
         return Some(match message.msgtype() {
             MessageType::Image(_) => "Photo".to_owned(),
@@ -1637,8 +1637,9 @@ async fn latest_of(room: &Room) -> Option<Latest> {
         TimelineDetails::Ready(profile) => profile
             .display_name
             .clone()
-            .unwrap_or_else(|| sender.to_string()),
-        _ => sender.to_string(),
+            .unwrap_or_else(|| sender.localpart().to_owned()),
+        // A profile that is not there yet: the name part of the id.
+        _ => sender.localpart().to_owned(),
     };
     match room.latest_event().await {
         LatestEventValue::Remote {

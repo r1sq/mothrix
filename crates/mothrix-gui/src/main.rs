@@ -45,8 +45,28 @@ fn frame(json: &str) -> String {
 
 struct Stdout(Mutex<std::io::Stdout>);
 
+/// Where a room's news goes on Linux: to the thread that shows the
+/// notifications (see [`notify`]). Empty until the engine runs, and where
+/// nsh's notifications were asked for (`MOTHRIX_NSH_NOTIFICATIONS=1`).
+#[cfg(target_os = "linux")]
+static NOTIFICATIONS: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<lines::Notification>>> =
+    std::sync::OnceLock::new();
+
 impl Listener for Stdout {
     fn on_event(&self, json: String) {
+        // On Linux the engine shows a notification itself (a click on one
+        // of nsh's opened its host's empty window); elsewhere the screens
+        // do, with nsh's.
+        #[cfg(target_os = "linux")]
+        if let Some(shown) = NOTIFICATIONS.get()
+            && let Some(asked) = lines::notification(&json)
+        {
+            let _ = shown
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .send(asked);
+            return;
+        }
         let mut out = self
             .0
             .lock()
@@ -324,10 +344,6 @@ fn niri_focus_gui() {
     mothrix_ffi::log_warning(&format!("niri: the GUI (pid {gui}) is window {window:?}"));
 }
 
-/// Elsewhere the screens show notifications themselves.
-#[cfg(not(target_os = "linux"))]
-fn notify(_: Arc<Mothrix>, _: Arc<Stdout>, _: lines::Notification) {}
-
 #[cfg(unix)]
 fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
@@ -350,6 +366,19 @@ fn engine() {
             std::process::exit(1);
         }
     };
+    // One after the other, off the accounts' thread: the notification
+    // service is asked and answers.
+    #[cfg(target_os = "linux")]
+    if std::env::var("MOTHRIX_NSH_NOTIFICATIONS").as_deref() != Ok("1") {
+        let (send, asked) = std::sync::mpsc::channel();
+        let (mothrix, listener) = (mothrix.clone(), listener.clone());
+        std::thread::spawn(move || {
+            for asked in asked {
+                notify(mothrix.clone(), listener.clone(), asked);
+            }
+        });
+        let _ = NOTIFICATIONS.set(Mutex::new(send));
+    }
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let Some(input) = lines::parse(&line) else {
@@ -359,7 +388,6 @@ fn engine() {
             lines::Input::Refresh => mothrix.refresh(),
             lines::Input::Focus(focused) => mothrix.focus(focused),
             lines::Input::Clicked(room) => mothrix.open_from_notification(room),
-            lines::Input::Notify(asked) => notify(mothrix.clone(), listener.clone(), asked),
             lines::Input::Pick(asked) => pick(mothrix.clone(), asked),
             lines::Input::Act(json) => {
                 if let Err(error) = mothrix.act(json) {

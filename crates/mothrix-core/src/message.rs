@@ -209,6 +209,31 @@ pub fn mentions_kept(text: &str, mentions: Vec<Member>) -> Vec<Member> {
 /// written. Spaces in front do not make " /recover KEY" a message: it is
 /// not told to the room as typing, not sent to a grammar server, and its
 /// words are not for the spell checker either.
+/// A message's words in one line, as a list or a notification shows
+/// them: without the quote a reply carries, without Markdown's marks and
+/// a code block's fences, its lines joined by spaces.
+pub fn one_line(body: &str) -> String {
+    let body = crate::convert::reply_fallback(body).map_or(body, |fallback| fallback.rest);
+    let mut lines = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        // A fence, with the language it may name.
+        if line.starts_with("```") {
+            continue;
+        }
+        let line = line.trim_start_matches('#').trim_start();
+        let shown: String = crate::inline::parse_links(line)
+            .0
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
+        if !shown.trim().is_empty() {
+            lines.push(shown.trim().to_owned());
+        }
+    }
+    lines.join(" ")
+}
+
 pub fn is_command(text: &str) -> bool {
     text.trim_start().starts_with('/')
 }
@@ -217,6 +242,28 @@ pub fn is_command(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::model::PollAnswer;
+
+    #[test]
+    fn a_message_in_one_line_has_no_marks_no_quote_and_no_fences() {
+        assert_eq!(one_line("**Lunch** at `12`?"), "Lunch at 12?");
+        assert_eq!(
+            one_line("see [the plan](https://x.test/p) ~~now~~"),
+            // A link says where it goes, as in the conversation.
+            "see the plan (x.test) now"
+        );
+        assert_eq!(one_line("# Heading\n\nand text"), "Heading and text");
+        assert_eq!(
+            one_line("```rust\nlet a = 1;\n```\ndone"),
+            "let a = 1; done"
+        );
+        assert_eq!(
+            one_line("> <@amy:x.test> what she wrote\n> more\n\nmy answer"),
+            "my answer"
+        );
+        // What is no mark stays as typed.
+        assert_eq!(one_line("snake_case and 2 * 3"), "snake_case and 2 * 3");
+        assert_eq!(one_line("  \n"), "");
+    }
 
     #[test]
     fn only_an_emoji_given_counts_as_one_taken() {

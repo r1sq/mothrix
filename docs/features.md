@@ -175,7 +175,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Desktop notifications for new messages, with the moth, via
   `notify-send`; in kitty the terminal shows them itself, and clicking one
   brings mothrix to the front with that chat open. On Windows they are
-  toasts; a click opens the chat
+  toasts; a click opens the chat. They say who wrote and the message's
+  first line; "Notifications show" in the settings (`notification_text`)
+  makes them name only the room, for a screen others see
 
 ## Look and feel
 

@@ -20,6 +20,9 @@ pub enum Effect {
     Notify {
         room: String,
         title: String,
+        /// What it says: who wrote and the newest message, or only that
+        /// there is one (see `ClientState::set_rooms`).
+        body: String,
     },
     /// A room (its key) was opened: its notifications are read.
     RoomOpened(String),

@@ -46,10 +46,12 @@ pub enum Event {
     /// A room has something new that the user should hear of (the app
     /// decides how: in the foreground the room list shows it, in the
     /// background the push does). It leaves as an [`Effect`], in its
-    /// order.
+    /// order. `body` is what a notification says of it: who wrote and
+    /// the newest message, or only that there is one.
     Notify {
         room: String,
         title: String,
+        body: String,
     },
     Accounts {
         accounts: Vec<Account>,
@@ -679,6 +681,7 @@ pub enum Effect {
     Notify {
         room: String,
         title: String,
+        body: String,
     },
     SignIn(accounts::SignIn),
     SignOut(usize),
@@ -1635,6 +1638,7 @@ impl Frontend for View {
                     self.effects.push(Effect::Notify {
                         room: news.room,
                         title: news.title,
+                        body: news.body,
                     });
                 }
                 self.events.push(Event::Rooms {
@@ -1746,7 +1750,12 @@ impl Frontend for View {
             Update::RecoveryKey(key) => self.events.push(Event::RecoveryKey { key }),
             Update::RoomDetails(details) => self.events.push(Event::RoomDetails { details }),
             Update::Notice(text) => self.notice(text),
-            Update::SearchResults { query, hits } => {
+            Update::SearchResults { query, mut hits } => {
+                // In one line, without Markdown's marks, as the list
+                // shows them.
+                for hit in &mut hits {
+                    hit.text = mothrix_core::message::one_line(&hit.text);
+                }
                 self.events.push(Event::SearchResults { query, hits });
             }
             Update::Reveal(event_id) => self.events.push(Event::Reveal { event_id }),
@@ -2382,6 +2391,7 @@ mod tests {
         events.push(Event::Notify {
             room: "work/!b".into(),
             title: "Standup".into(),
+            body: "Amy: Lunch?".into(),
         });
         let mut failing = account("school");
         failing.sync = SyncStatus::Error("no answer".into());
@@ -2816,7 +2826,8 @@ mod tests {
             notified,
             [Effect::Notify {
                 room: "work/!b".into(),
-                title: "Standup".into()
+                title: "Standup".into(),
+                body: mothrix_core::client_state::NEW_MESSAGE.into(),
             }]
         );
         // With the app in the background, the open room counts too.
@@ -2825,8 +2836,24 @@ mod tests {
         view.on_update(Update::Rooms(rooms));
         assert!(view.take_effects().contains(&Effect::Notify {
             room: "!a".into(),
-            title: "!a".into()
+            title: "!a".into(),
+            body: mothrix_core::client_state::NEW_MESSAGE.into(),
         }));
+    }
+
+    #[test]
+    fn a_notification_s_event_names_its_kind_first() {
+        // The desktop engine tells it from the other events by how it
+        // begins, without reading them (`lines::notification`).
+        let event = Event::Notify {
+            room: "work/!b".into(),
+            title: "Standup".into(),
+            body: "Amy: Lunch?".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&event).unwrap(),
+            r#"{"type":"notify","room":"work/!b","title":"Standup","body":"Amy: Lunch?"}"#
+        );
     }
 
     #[test]

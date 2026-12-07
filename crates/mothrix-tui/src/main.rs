@@ -1385,8 +1385,8 @@ async fn run_tui(
                         }
                     }
                     Effect::Terminal(sequence) => write_terminal(&sequence)?,
-                    Effect::Notify { room, title } => {
-                        if let Some(sequence) = notifier.show(&room, &title) {
+                    Effect::Notify { room, title, body } => {
+                        if let Some(sequence) = notifier.show(&room, &title, &body) {
                             write_terminal(&sequence)?;
                         }
                     }

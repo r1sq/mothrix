@@ -51,7 +51,9 @@ no settings until the file is put right.
 - `theme`, `sort`, `images = "auto"|"kitty"|"sixel"|"blocks"|"off"` (set
   `"blocks"` if pictures show up as odd characters, e.g. inside a terminal
   multiplexer)
-- switches (`true`/`false`): `notifications`, `spellcheck`, `room_events`,
+- switches (`true`/`false`): `notifications`, `notification_text` (a
+  desktop notification says who wrote and the message's first line;
+  `false`: only the room), `spellcheck`, `room_events`,
   `mixed_list`, `spaces`, `typing_notices`, `read_receipts`,
   `link_previews`, `updates` (look for a new release daily; see
   [updates.md](updates.md))

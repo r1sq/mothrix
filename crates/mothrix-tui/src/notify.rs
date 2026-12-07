@@ -53,11 +53,12 @@ impl Notifier {
         }
     }
 
-    /// Tell about new messages in `room` (a key), called `title`. Returns
-    /// escape sequences for the terminal, where it shows the notification.
-    pub fn show(&mut self, room: &str, title: &str) -> Option<String> {
+    /// Tell about new messages in `room` (a key), called `title`: `body`
+    /// is what it says of them. Returns escape sequences for the
+    /// terminal, where it shows the notification.
+    pub fn show(&mut self, room: &str, title: &str, body: &str) -> Option<String> {
         if !self.kitty {
-            spawn_desktop_notification(room, title, &self.clicks);
+            spawn_desktop_notification(room, title, body, &self.clicks);
             return None;
         }
         let id = self.next_id;
@@ -68,7 +69,7 @@ impl Notifier {
             self.icon_sent = true;
             out.push_str(&kitty_icon(id, ICON));
         }
-        out.push_str(&kitty_notification(id, title, BODY));
+        out.push_str(&kitty_notification(id, title, body));
         Some(out)
     }
 
@@ -96,8 +97,6 @@ impl Notifier {
         Some(out)
     }
 }
-
-const BODY: &str = "New message";
 
 /// The moth, 128 pixels square.
 const ICON: &[u8] = include_bytes!("../../../assets/mothrix-128.png");
@@ -155,10 +154,11 @@ fn icon_file() -> Option<std::path::PathBuf> {
 /// A toast on Windows: a click opens `room` and brings the terminal to
 /// the front.
 #[cfg(windows)]
-fn spawn_desktop_notification(room: &str, title: &str, clicks: &Clicks) {
+fn spawn_desktop_notification(room: &str, title: &str, body: &str, clicks: &Clicks) {
     let (room, title, clicks) = (room.to_owned(), title.to_owned(), clicks.clone());
+    let body = body.to_owned();
     std::thread::spawn(move || {
-        mothrix_core::toast::show(&title, move || {
+        mothrix_core::toast::show(&title, &body, move || {
             bring_terminal_to_front();
             let _ = clicks.send(room.clone());
         });
@@ -196,24 +196,31 @@ fn bring_terminal_to_front() {
 /// text and may start with a dash, which would make it an option (`-i`
 /// starts an interactive osascript, `-e…` adds a line to the script).
 #[cfg(not(windows))]
-fn osascript(title: &str) -> std::process::Command {
+fn osascript(title: &str, body: &str) -> std::process::Command {
     let mut command = std::process::Command::new("osascript");
     command.args([
         "-e",
         "on run argv",
         "-e",
-        "display notification (item 1 of argv) with title \"mothrix\"",
+        "display notification (item 2 of argv) with title (item 1 of argv)",
         "-e",
         "end run",
         "--",
         title,
+        body,
     ]);
     command
 }
 
 /// `notify-send` showing a notification; "--" as for [`osascript`].
+/// The body is markup to most notification services: what would be read
+/// as a tag or an entity is written as text.
 #[cfg(not(windows))]
-fn notify_send(title: &str) -> std::process::Command {
+fn notify_send(title: &str, body: &str) -> std::process::Command {
+    let body = body
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
     let mut command = std::process::Command::new("notify-send");
     let icon = icon_file().map_or_else(
         || "mail-unread".to_owned(),
@@ -224,7 +231,7 @@ fn notify_send(title: &str) -> std::process::Command {
         &format!("--icon={icon}"),
         "--",
         title,
-        BODY,
+        &body,
     ]);
     command
 }
@@ -232,11 +239,11 @@ fn notify_send(title: &str) -> std::process::Command {
 /// `notify-send` or `osascript`. Best effort: without them, or over SSH,
 /// this does nothing; a click does nothing special.
 #[cfg(not(windows))]
-fn spawn_desktop_notification(_room: &str, title: &str, _clicks: &Clicks) {
+fn spawn_desktop_notification(_room: &str, title: &str, body: &str, _clicks: &Clicks) {
     let mut command = if cfg!(target_os = "macos") {
-        osascript(title)
+        osascript(title, body)
     } else {
-        notify_send(title)
+        notify_send(title, body)
     };
     if let Ok(mut child) = command
         // Not the terminal: neither tool is to read what the user types.
@@ -356,13 +363,26 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn a_room_s_name_is_never_an_option_of_osascript() {
-        let command = osascript("-i");
+        let command = osascript("-i", "-e");
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_string_lossy())
             .collect();
-        // The name is the last argument, and "--" stands before it.
-        assert_eq!(args[args.len() - 2..], ["--", "-i"], "{args:?}");
+        // The name and the text are the last arguments, and "--" stands
+        // before them.
+        assert_eq!(args[args.len() - 3..], ["--", "-i", "-e"], "{args:?}");
+
+        // A message's text is no markup of the notification service's.
+        let command = notify_send("Lunch", "Amy: <b>1 & 2</b>");
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
+        assert_eq!(
+            args[args.len() - 3..],
+            ["--", "Lunch", "Amy: &lt;b&gt;1 &amp; 2&lt;/b&gt;"],
+            "{args:?}"
+        );
     }
 
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
@@ -434,15 +454,19 @@ mod tests {
     #[test]
     fn notifications_carry_the_room_and_close_when_it_is_opened() {
         let mut notifier = Notifier::with_kitty(true, tokio::sync::mpsc::unbounded_channel().0);
-        let sequence = notifier.show("work/!a", "Stand;up\x1b").unwrap();
-        // The title travels in base64: no stray terminator or separator.
+        let sequence = notifier
+            .show("work/!a", "Stand;up\x1b", "Amy: at;9\x1b")
+            .unwrap();
+        // Title and text travel in base64: no stray terminator or
+        // separator.
         assert!(sequence.contains(&base64("Stand;up\x1b")));
+        assert!(sequence.contains(&base64("Amy: at;9\x1b")));
         assert!(sequence.contains("\x1b]99;i=1:d=0:e=1:a=focus,report:"));
         let pieces = ICON.len().div_ceil(2048);
         assert_eq!(sequence.matches("\x1b\\").count(), pieces + 2);
 
         // The moth went with the first; the next only names it.
-        let second = notifier.show("!b", "Lunch").unwrap();
+        let second = notifier.show("!b", "Lunch", "New message").unwrap();
         assert!(!second.contains("p=icon"));
         assert!(second.contains(&format!("g={ICON_KEY}:")));
         assert_eq!(notifier.clicked(2).as_deref(), Some("!b"));

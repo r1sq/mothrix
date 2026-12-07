@@ -457,6 +457,7 @@
     "type": "rooms"
   },
   {
+    "body": "Amy: Lunch?",
     "room": "work/!b",
     "title": "Standup",
     "type": "notify"
@@ -630,6 +631,7 @@
       "link_previews": false,
       "long_messages": 15,
       "mixed_list": false,
+      "notification_text": true,
       "notifications": true,
       "proxy": "",
       "read_receipts": true,

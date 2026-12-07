@@ -44,11 +44,12 @@ pub struct RoomEntry {
 /// A room's newest message, as a room list shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Latest {
-    /// Who wrote it: their name in the room, or their id.
+    /// Who wrote it: their name in the room, or the name part of their id.
     pub sender: String,
     /// Written by the user.
     pub own: bool,
-    /// Its words, or what it is ("Photo", "Encrypted message").
+    /// Its words in one line as they are shown ([`crate::message::one_line`]
+    /// of its first line), or what it is ("Photo", "Encrypted message").
     pub text: String,
     pub ts_ms: u64,
 }

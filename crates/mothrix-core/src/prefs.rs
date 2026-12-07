@@ -64,6 +64,12 @@ pub struct Prefs {
     /// How pictures are drawn: "auto", "kitty", "sixel", "blocks" or "off".
     #[serde(default = "default_images")]
     pub images: String,
+    /// A desktop notification says who wrote and the message's first
+    /// line (default on); off: only the room and "New message". The
+    /// iPhone's come from its notification extension, and iOS has "Show
+    /// Previews" for them.
+    #[serde(default = "default_true")]
+    pub notification_text: bool,
     /// Underline misspelled words in the message box (default on).
     #[serde(default = "default_true")]
     pub spellcheck: bool,
