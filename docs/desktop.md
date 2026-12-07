@@ -6,6 +6,8 @@ accounts. From 0.5.1 on, a release carries it for
 Linux (`mothrix-gui-VERSION-x86_64-linux`, one file to make executable
 and start); it does not update itself.
 
+![the desktop GUI: the room list beside a conversation](screenshots/desktop.png)
+
 ## How it is put together
 
 - `desktop/` is an nsh app: `App.tsx` lays the iPhone's screens

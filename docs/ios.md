@@ -4,6 +4,10 @@ An iPhone app (iOS 26 or newer) on the same Rust core as the terminal
 client, in its look: monospace, the themes, words in brackets rather than
 icons, made for the thumb.
 
+![the iPhone app's nsh screens: room list and a conversation](screenshots/iphone-nsh.png)
+
+The classic screens, the terminal's look:
+
 ![the iPhone app: room list, conversation, a message's menu](screenshots/iphone.png)
 
 It has the room list with sections, pins and several accounts;

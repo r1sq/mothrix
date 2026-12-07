@@ -94,6 +94,22 @@ reactions, threads and polls, push notifications decrypted on the phone,
 and "mothrix" in other apps' share sheet. It is not in the App Store;
 how it is built, and how to build your own, is in [docs/ios.md](docs/ios.md).
 
+<p align="center">
+  <img src="docs/screenshots/iphone-nsh.png" alt="the iPhone app: the room list, and a conversation with a picture, reactions and a code block" width="70%">
+</p>
+
+The app has two looks: the one above, and the terminal's (the picture
+further up), chosen in its settings.
+
+## On the desktop
+
+A window instead of a terminal, on Linux: the iPhone's screens with the
+room list beside the conversation, and the terminal client's accounts
+and settings. A release carries it as one file (`mothrix-gui`); it is
+new, and [docs/desktop.md](docs/desktop.md) says what was tried.
+
+![the desktop GUI: the room list beside a conversation with a poll and a picture](docs/screenshots/desktop.png)
+
 ## Documentation
 
 - [Features](docs/features.md): everything mothrix does, and what it does not do yet

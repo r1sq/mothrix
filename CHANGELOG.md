@@ -3,6 +3,34 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.5.2
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Notifications say who wrote and what.** On the desktop a notification was the room's name and "New message". Now it is "Name: the message's first line" in a room and the line alone in a direct chat, in the terminal client and the GUI. The new setting "Notifications show" (`notification_text`) brings back the room alone, for a screen others look at. A message that cannot be read yet (not decrypted, a thread's) is still only announced.
+- **The unread view is kept.** Whether only unread chats are listed is remembered over a restart (`unread_only`), in the terminal, the GUI and the iPhone app.
+- **Your own order in the app's screens.** "Your own order" is among the orders of chats in the settings, and a room's menu moves it up or down in your own sections ("Order by hand" turns the order on), on the iPhone and in the GUI.
+
+### Changed
+
+- **Messages under one name.** Whether a message goes on under the name above it is decided in one place: by the same person, within five minutes, and the one above an ordinary message. In the terminal the message after a poll or a deleted one shows its name again; on the iPhone's classic screens a reply no longer does.
+- Putting a room into one of your own sections switches rooms and people to the mixed list only when the room really went there, not when the list of sections opens.
+- After `z` folded a section the cursor is on its header, and `↓` goes to the first room below it.
+- In the GUI a notice goes by itself after six seconds, as on the iPhone (a click sooner).
+
+### Fixed
+
+- **Shift+↑ and Shift+↓ on a section's header** moved a room the cursor was not on, or switched the order of chats (0.5.1). Every key that is about a room now says to move to a room first.
+- **"Joins and leaves" in the app's screens.** Switched off, the lines were still shown on the iPhone and in the GUI.
+- In the app's screens' unread view a tap on a section's header folded it without anything to see; nothing folds there now, as in the terminal.
+- A room's info page on the iPhone and in the GUI could show what was said about the room looked at before.
+- Pictures switched off stayed in the open conversation until another room was opened (iPhone, GUI).
+- The GUI shows the settings when a new recovery key is made; it was made and not shown.
+- Two switches pressed quickly in the app's settings could undo each other: a screen sent all settings back, now the one that changed.
+- A pin or "low priority" shows at once in the app's screens, not when the server has answered.
+
 ## 0.5.1
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. The desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6) is new and does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.

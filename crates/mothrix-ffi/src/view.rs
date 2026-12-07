@@ -232,6 +232,13 @@ impl Message {
     /// room's conversation. Join and leave lines are left out where the
     /// preferences ask for none (`room_events`).
     fn of(items: &[Item], in_thread: bool, room_events: bool, theme: &Palette) -> Vec<Self> {
+        // The "new" line with nothing shown below it (only join lines
+        // that are left out) would stand at the end alone.
+        let kept = |item: &Item| room_events || item.kind != ItemKind::State;
+        let items = match items.iter().rposition(kept) {
+            Some(last) if items[last].kind == ItemKind::ReadMarker => &items[..last],
+            _ => items,
+        };
         items
             .iter()
             .zip(message::continues(items, room_events))
@@ -3283,6 +3290,18 @@ mod tests {
             value: false.into(),
         });
         assert_eq!(shown(&view), [said("one", false), said("two", true)]);
+        // The "new" line goes when only a join line is below it.
+        let marker = Message::of(
+            &[
+                by(ItemKind::Text, "one"),
+                by(ItemKind::ReadMarker, ""),
+                by(ItemKind::State, "Ben joined"),
+            ],
+            false,
+            false,
+            &theme::default_palette(),
+        );
+        assert_eq!(marker.len(), 1);
         assert!(
             view.take_events()
                 .iter()
