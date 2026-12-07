@@ -346,7 +346,10 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   old process); Windows cannot, and says to start it again.
 - **Versions** are SemVer, in one place: `[workspace.package] version`
   in `Cargo.toml` (the iOS app takes it from there, `build-rust.sh`). A
-  release raises it and is tagged `vX.Y.Z`; its notes go into
+  release raises it (and where it is written by hand: `docs/mothrix.1`,
+  the PKGBUILD, both `nsh.json`; `crates/mothrix-tui/tests/versions.rs`
+  fails until they agree, and until `CHANGELOG.md` has its section) and
+  is tagged `vX.Y.Z`; its notes go into
   `CHANGELOG.md` first, and onto the release's page on GitHub with
   `gh release edit` once it is published (the workflow writes only the
   first paragraph). `crates/build-version.rs`
