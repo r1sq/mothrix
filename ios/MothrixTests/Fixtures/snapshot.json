@@ -7765,6 +7765,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "continues": false,
         "copy": "**Hello** _there_, see https://example.org\n\n```rust\nfn main() {}\n```",
         "edited": false,
         "event_id": "$1",
@@ -7791,6 +7792,7 @@
         "sender_name": "Amy",
         "thread": null,
         "ts_ms": 1763500000000,
+        "voice": false,
         "warning": ""
       },
       {
@@ -7824,6 +7826,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "continues": false,
         "copy": "Yes!",
         "edited": false,
         "event_id": "$2",
@@ -7852,6 +7855,7 @@
           ]
         ],
         "ts_ms": 0,
+        "voice": false,
         "warning": ""
       },
       {
@@ -7874,6 +7878,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "continues": true,
         "copy": "photo.jpg",
         "edited": false,
         "event_id": "$3",
@@ -7893,6 +7898,7 @@
         "sender_name": "",
         "thread": null,
         "ts_ms": 0,
+        "voice": false,
         "warning": ""
       },
       {
@@ -7915,6 +7921,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "continues": true,
         "copy": "Lunch?\n- Pizza\n- Soup",
         "edited": false,
         "event_id": "$4",
@@ -7959,6 +7966,7 @@
         "sender_name": "",
         "thread": null,
         "ts_ms": 0,
+        "voice": false,
         "warning": ""
       },
       {
@@ -7981,6 +7989,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "continues": false,
         "copy": "Today",
         "edited": false,
         "event_id": "",
@@ -8000,6 +8009,7 @@
         "sender_name": "",
         "thread": null,
         "ts_ms": 0,
+        "voice": false,
         "warning": ""
       }
     ],
@@ -8111,6 +8121,7 @@
     "members": [],
     "open_room": "!a",
     "pictures": {},
+    "pinned": false,
     "problems": [
       {
         "profile": "old",

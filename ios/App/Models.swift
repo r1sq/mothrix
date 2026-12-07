@@ -22,7 +22,8 @@ enum MothrixEvent: Decodable {
     case accounts([Account])
     case rooms([RoomEntry])
     case sidebar([Line])
-    case opened(room: String?, thread: String?)
+    /// `pinned`: the thread shown is the room's pinned messages.
+    case opened(room: String?, thread: String?, pinned: Bool)
     /// `dropped`: how many of its messages could not be read.
     case timeline(room: String, thread: String?, items: [Message], dropped: Int)
     case picture(eventId: String, url: String)
@@ -55,7 +56,7 @@ enum MothrixEvent: Decodable {
     private enum Keys: String, CodingKey {
         case type, snapshot, accounts, rooms, lines, room, thread, items, eventId, url, names,
              text, emoji, title, query, hits, details, state, key, members, path, description,
-             problems, name
+             problems, name, pinned
     }
 
     init(from decoder: Decoder) throws {
@@ -69,7 +70,8 @@ enum MothrixEvent: Decodable {
         case "opened":
             self = .opened(
                 room: try c.decodeIfPresent(String.self, forKey: .room),
-                thread: try c.decodeIfPresent(String.self, forKey: .thread))
+                thread: try c.decodeIfPresent(String.self, forKey: .thread),
+                pinned: try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false)
         case "timeline":
             let items = try c.decode(Lossy<Message>.self, forKey: .items)
             self = .timeline(
@@ -163,6 +165,9 @@ struct Snapshot: Decodable {
     var lines: [Line]
     var openRoom: String?
     var thread: String?
+    /// The thread shown is the room's pinned messages. Not there in
+    /// older JSON.
+    var pinned: Bool?
     /// The conversation's messages (`items` in the JSON), read one by one.
     private var messages: Lossy<Message>
     var items: [Message] { messages.kept }
@@ -177,7 +182,7 @@ struct Snapshot: Decodable {
     var emoji: [EmojiGroup]
 
     private enum CodingKeys: String, CodingKey {
-        case accounts, rooms, lines, openRoom, thread
+        case accounts, rooms, lines, openRoom, thread, pinned
         case messages = "items"
         case settings, signIn, problems, favourites, emoji
     }
@@ -327,6 +332,12 @@ struct Message: Decodable, Hashable, Identifiable {
     /// as for the terminal).
     var can: Offered
     var copy: String
+    /// It goes on under the name above it (Rust decides, as for the
+    /// terminal): sender and time are not shown again. Not there in
+    /// older JSON, like `voice`.
+    var continues: Bool?
+    /// A voice message.
+    var voice: Bool?
 
     var id: String { eventId.isEmpty ? key + body : eventId }
 }

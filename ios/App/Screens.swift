@@ -455,7 +455,7 @@ struct RoomView: View {
                 }
             }
             // Nothing is written among the pinned messages.
-            if store.thread != "pinned" {
+            if !store.pinned {
                 composer
             }
         }
@@ -515,7 +515,7 @@ struct RoomView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             Header { EmptyView() } title: {
                 Text(store.thread == nil ? (store.room(store.openRoom)?.name ?? "")
-                     : store.thread == "pinned" ? "pinned" : "thread")
+                     : store.pinned ? "pinned" : "thread")
             } trailing: { EmptyView() }
         }
         // A swipe from the left edge goes back, as elsewhere on iOS.
@@ -718,24 +718,10 @@ struct RoomView: View {
     }
 
     /// The messages newest first (the list is upside down), each with
-    /// whether it shows its sender and time: not when the one before is by
-    /// the same person within five minutes, as in the terminal.
+    /// whether it shows its sender and time: not when it goes on under
+    /// the one before, which Rust decides as for the terminal.
     private var rows: [(message: Message, header: Bool)] {
-        let items = store.items
-        let plain: (Message) -> Bool = { message in
-            switch message.kind {
-            case .dateDivider, .readMarker, .state: return false
-            default: return true
-            }
-        }
-        return items.indices.map { index in
-            let message = items[index]
-            guard index > 0, plain(message), message.reply == nil else { return (message, true) }
-            let before = items[index - 1]
-            let grouped = plain(before) && before.senderId == message.senderId
-                && message.tsMs >= before.tsMs && message.tsMs - before.tsMs < 300_000
-            return (message, !grouped)
-        }.reversed()
+        store.items.map { ($0, $0.continues != true) }.reversed()
     }
 
     private var draftKey: String { (store.openRoom ?? "") + "|" + (store.thread ?? "") }
@@ -1024,7 +1010,8 @@ struct MessageRow: View {
 
     /// "[▶ voice 0:03]" for a voice message, "[open [file] name]" else.
     private var mediaLabel: String {
-        if message.body.hasPrefix("[voice]") {
+        // Its body is "[voice]" and its length.
+        if message.voice == true {
             return "[▶ voice" + message.body.dropFirst("[voice]".count) + "]"
         }
         return "[open \(message.body)]"

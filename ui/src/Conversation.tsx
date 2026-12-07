@@ -33,6 +33,7 @@ import {
   onDesktop,
   opened,
   openMedia,
+  openPinned,
   pickToSend,
   pictures,
   reveal,
@@ -56,20 +57,6 @@ import { colorOf, header } from "./theme";
  * item key (`key`) only while it is being sent (no id yet). */
 function keyOf(m: Message): string {
   return m.event_id || `local:${m.key}`;
-}
-
-/** Whether the message at `index` (oldest first) follows one of the same
- * sender closely: one group, the name shown once. */
-function continues(list: Message[], index: number): boolean {
-  const before = list[index - 1];
-  const message = list[index];
-  return (
-    !!before &&
-    before.sender_id === message.sender_id &&
-    typeof before.kind === "string" &&
-    ["Text", "Emote", "Notice", "Media"].includes(before.kind) &&
-    message.ts_ms - before.ts_ms < 5 * 60 * 1000
-  );
 }
 
 /** A page the conversation opens above itself. */
@@ -330,7 +317,7 @@ function Bubble(props: {
               {m.kind === "Media" ? (
                 <View role="button" onPress={() => openMedia(m.event_id)} class="flex-row items-center gap-2.5">
                   <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
-                    <Text class="text-[18px]">{m.image ? "🖼" : m.body.startsWith("[voice]") ? "🎤" : "📄"}</Text>
+                    <Text class="text-[18px]">{m.image ? "🖼" : m.voice ? "🎤" : "📄"}</Text>
                   </View>
                   <View class="shrink">
                     <Text class={`line-clamp-2 text-[15px] font-medium ${textClass}`}>{m.body}</Text>
@@ -749,7 +736,9 @@ export function Conversation(props: {
   onPage: (page: Subpage) => void;
 }) {
   const mode = signal<Mode>(null);
-  const pinnedView = props.thread === "pinned";
+  // Rust says whether the thread shown is the pinned messages (this
+  // page is made once it is open).
+  const pinnedView = !!props.thread && openPinned();
   const title = () =>
     props.thread ? (pinnedView ? "Pinned" : "Thread") : roomOf(props.room)?.name ?? "";
   const subtitle = () => {
@@ -766,7 +755,7 @@ export function Conversation(props: {
   // The messages that start a group (their sender's name above them).
   const firsts = computed(() => {
     const list = items();
-    return new Set(list.filter((_, index) => !continues(list, index)).map(keyOf));
+    return new Set(list.filter((m) => !m.continues).map(keyOf));
   });
   // At the end, the view stays at the end as messages come.
   let scroller: ScrollRef | undefined;

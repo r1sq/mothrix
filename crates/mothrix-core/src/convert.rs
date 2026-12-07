@@ -353,6 +353,7 @@ pub fn convert(
                                 .and_then(|info| info.duration)
                                 .or(audio.audio.as_ref().map(|details| details.duration));
                             out.body = length.map(clock).unwrap_or_default();
+                            out.voice = true;
                             media(&mut out.body, "voice")
                         }
                         MessageType::Audio(_) => media(&mut out.body, "audio"),

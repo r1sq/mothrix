@@ -65,10 +65,12 @@ pub enum Event {
         lines: Vec<Line>,
     },
     /// The room shown (by key), and the thread in it (its first
-    /// message's id, or "pinned" for the pinned messages).
+    /// message's id). `pinned`: what is shown as its thread is the
+    /// room's pinned messages, among which nothing is written.
     Opened {
         room: Option<String>,
         thread: Option<String>,
+        pinned: bool,
     },
     /// The conversation shown, oldest first.
     Timeline {
@@ -180,6 +182,9 @@ pub struct Message {
     /// What can be done to it, and what "copy" takes.
     pub can: Offered,
     pub copy: String,
+    /// It goes on under the name above it ([`message::continues`]): its
+    /// sender and time are not shown again.
+    pub continues: bool,
 }
 
 /// Other people's text for the app's screens. The terminal cleans its
@@ -224,11 +229,14 @@ fn members_shown(members: &[mothrix_core::model::Member]) -> Vec<mothrix_core::m
 
 impl Message {
     /// `in_thread`: they are a thread's (or the pinned ones), not the
-    /// room's conversation.
-    fn of(items: &[Item], in_thread: bool, theme: &Palette) -> Vec<Self> {
+    /// room's conversation. Join and leave lines are left out where the
+    /// preferences ask for none (`room_events`).
+    fn of(items: &[Item], in_thread: bool, room_events: bool, theme: &Palette) -> Vec<Self> {
         items
             .iter()
-            .map(|item| {
+            .zip(message::continues(items, room_events))
+            .filter(|(item, _)| room_events || item.kind != ItemKind::State)
+            .map(|(item, continues)| {
                 let can = message::offered(item, in_thread);
                 let copy = message::copy_text(item);
                 // Other people's words as the screens may draw them.
@@ -245,6 +253,7 @@ impl Message {
                 Self {
                     can,
                     copy,
+                    continues,
                     sender_color: theme.sender_color(&item.sender_id).to_string(),
                     blocks: match item.kind {
                         ItemKind::Text | ItemKind::Notice | ItemKind::Emote => {
@@ -289,6 +298,8 @@ pub struct Snapshot {
     pub lines: Vec<Line>,
     pub open_room: Option<String>,
     pub thread: Option<String>,
+    /// The thread shown is the room's pinned messages.
+    pub pinned: bool,
     pub items: Vec<Message>,
     pub pictures: HashMap<String, String>,
     /// The rooms' pictures by room key, as `data:` addresses.
@@ -781,11 +792,8 @@ impl View {
             lines: self.lines(),
             open_room: self.state.open_room.clone(),
             thread: self.state.open_thread.clone(),
-            items: Message::of(
-                &self.state.items,
-                self.state.open_thread.is_some(),
-                &self.theme,
-            ),
+            pinned: self.state.pinned_view(),
+            items: self.messages(),
             pictures: self.pictures.clone(),
             avatars: self.avatars.clone(),
             link_previews: self.state.link_previews.clone(),
@@ -869,6 +877,7 @@ impl View {
             events.push(Event::Opened {
                 room: opened.0,
                 thread: opened.1,
+                pinned: self.state.pinned_view(),
             });
             events.extend(self.timeline());
         }
@@ -1445,8 +1454,13 @@ impl View {
                 }
             }
             Action::SetPref { name, value } => {
+                let room_events = self.state.prefs.room_events;
                 match self.state.set_pref(&name, value, &self.dictionaries) {
                     Ok(changed) => {
+                        // Join and leave lines come or go.
+                        if room_events != self.state.prefs.room_events {
+                            self.events.extend(self.timeline());
+                        }
                         if changed.pictures_off {
                             self.pictures.clear();
                         }
@@ -1549,12 +1563,18 @@ impl View {
         Some(Event::Timeline {
             room: self.state.open_room.clone()?,
             thread: self.state.open_thread.clone(),
-            items: Message::of(
-                &self.state.items,
-                self.state.open_thread.is_some(),
-                &self.theme,
-            ),
+            items: self.messages(),
         })
+    }
+
+    /// The conversation as the screens show it.
+    fn messages(&self) -> Vec<Message> {
+        Message::of(
+            &self.state.items,
+            self.state.open_thread.is_some(),
+            self.state.prefs.room_events,
+            &self.theme,
+        )
     }
 
     /// A click on a notification about this room.
@@ -1943,12 +1963,12 @@ mod tests {
             [Event::Timeline {
                 room: "work/!b".into(),
                 thread: None,
-                items: Message::of(&[item("hi")], false, &theme::default_palette())
+                items: Message::of(&[item("hi")], false, true, &theme::default_palette())
             }]
         );
         assert_eq!(
             view.snapshot().items,
-            Message::of(&[item("hi")], false, &theme::default_palette())
+            Message::of(&[item("hi")], false, true, &theme::default_palette())
         );
         assert_eq!(view.snapshot().items[0].blocks.len(), 1);
         // Commands without a room go to the open room's account.
@@ -1961,7 +1981,8 @@ mod tests {
         view.act(Action::Open { room: "!a".into() });
         assert!(view.take_events().contains(&Event::Opened {
             room: Some("!a".into()),
-            thread: None
+            thread: None,
+            pinned: false,
         }));
     }
 
@@ -1994,7 +2015,8 @@ mod tests {
             opened,
             &Event::Opened {
                 room: Some("work/!b".into()),
-                thread: None
+                thread: None,
+                pinned: false,
             }
         );
         assert_eq!(
@@ -2028,7 +2050,8 @@ mod tests {
             Some((
                 &Event::Opened {
                     room: Some("work/!b".into()),
-                    thread: Some("$root".into())
+                    thread: Some("$root".into()),
+                    pinned: false,
                 },
                 Some(&Event::Timeline {
                     room: "work/!b".into(),
@@ -2045,7 +2068,8 @@ mod tests {
             Some((
                 &Event::Opened {
                     room: None,
-                    thread: None
+                    thread: None,
+                    pinned: false,
                 },
                 None
             ))
@@ -2098,7 +2122,8 @@ mod tests {
         });
         assert!(view.take_events().contains(&Event::Opened {
             room: Some("!a".into()),
-            thread: None
+            thread: None,
+            pinned: false,
         }));
         // The room's conversation, which the account follows again.
         view.on_update(Update::Timeline {
@@ -2600,7 +2625,8 @@ mod tests {
         ));
         assert!(view.take_events().contains(&Event::Opened {
             room: None,
-            thread: None
+            thread: None,
+            pinned: false,
         }));
         assert!(view.act(Action::Close).is_empty());
     }
@@ -3214,6 +3240,54 @@ mod tests {
         assert_eq!(names(&view), ["Family"]);
         assert!(view.shown().folded.is_empty());
         assert!(view.take_effects().contains(&Effect::SaveConfig));
+    }
+
+    #[test]
+    fn messages_say_whether_they_go_on_and_join_lines_go_when_not_wanted() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        let by = |kind: ItemKind, body: &str| Item {
+            sender_id: "@amy:x.test".into(),
+            kind,
+            ..item(body)
+        };
+        view.on_update(Update::Timeline {
+            room_id: "!a".into(),
+            items: vec![
+                by(ItemKind::Text, "one"),
+                by(ItemKind::State, "Ben joined"),
+                by(ItemKind::Text, "two"),
+            ],
+        });
+        let shown = |view: &View| -> Vec<(String, bool)> {
+            view.snapshot()
+                .items
+                .into_iter()
+                .map(|message| (message.item.body, message.continues))
+                .collect()
+        };
+        let said = |body: &str, continues| (body.to_owned(), continues);
+        assert_eq!(
+            shown(&view),
+            [
+                said("one", false),
+                said("Ben joined", false),
+                said("two", false)
+            ]
+        );
+        // Without join and leave lines the second message goes on under
+        // the first, and the screens are told the conversation again.
+        view.take_events();
+        view.act(Action::SetPref {
+            name: "room_events".into(),
+            value: false.into(),
+        });
+        assert_eq!(shown(&view), [said("one", false), said("two", true)]);
+        assert!(
+            view.take_events()
+                .iter()
+                .any(|event| matches!(event, Event::Timeline { items, .. } if items.len() == 2))
+        );
     }
 
     #[test]

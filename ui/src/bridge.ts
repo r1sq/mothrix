@@ -119,6 +119,10 @@ export interface Message {
   body: string;
   /** What Copy takes: the text as Rust made it fit for a clipboard. */
   copy: string;
+  /** It goes on under the name above it: sender and time are not shown again. */
+  continues: boolean;
+  /** A voice message. */
+  voice: boolean;
   blocks: Block[];
   caption: string;
   image: boolean;
@@ -245,6 +249,8 @@ export const rooms = signal<Room[]>([]);
 export const lines = signal<Line[]>([]);
 export const openRoom = signal<string | null>(null);
 export const openThread = signal<string | null>(null);
+/** The thread shown is the room's pinned messages: nothing is written there. */
+export const openPinned = signal(false);
 export const items = signal<Message[]>([]);
 /** Pictures by event id, as `data:` URLs. */
 export const pictures = signal<Record<string, string>>({});
@@ -303,6 +309,7 @@ function handle(event: Event) {
         lines.set(s.lines);
         openRoom.set(s.open_room);
         openThread.set(s.thread);
+        openPinned.set(!!s.pinned);
         items.set(s.items);
         pictures.set(s.pictures ?? {});
         avatars.set(s.avatars ?? {});
@@ -339,6 +346,7 @@ function handle(event: Event) {
         if (event.room !== openRoom() || event.thread !== openThread()) mediaAsked = null;
         openRoom.set(event.room);
         openThread.set(event.thread);
+        openPinned.set(!!event.pinned);
         typing.set([]);
         opened.update((count) => count + 1);
       });

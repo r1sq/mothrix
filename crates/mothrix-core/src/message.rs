@@ -209,6 +209,42 @@ pub fn mentions_kept(text: &str, mentions: Vec<Member>) -> Vec<Member> {
 /// written. Spaces in front do not make " /recover KEY" a message: it is
 /// not told to the room as typing, not sent to a grammar server, and its
 /// words are not for the spell checker either.
+/// Messages by one person that follow each other within this time are
+/// one group, the name shown once.
+const GROUP_WINDOW_MS: u64 = 5 * 60 * 1000;
+
+/// For each of `items` (oldest first), whether it continues the message
+/// shown above it: by the same person, soon after, and that one an
+/// ordinary message (words, a picture, a file). The name and time are
+/// then not shown again. A date, the "new" line, a join or leave line
+/// that is shown (`show_room_events`), a poll, a deleted or unreadable
+/// message: what comes after any of these begins anew. A reply continues
+/// like any other message.
+pub fn continues(items: &[Item], show_room_events: bool) -> Vec<bool> {
+    // (sender, time) of the message above, if it is one to continue.
+    let mut above: Option<(&str, u64)> = None;
+    items
+        .iter()
+        .map(|item| {
+            let ordinary = match item.kind {
+                ItemKind::Text | ItemKind::Emote | ItemKind::Notice | ItemKind::Media => true,
+                // Not shown: as if it were not there.
+                ItemKind::State if !show_room_events => return false,
+                ItemKind::DateDivider | ItemKind::ReadMarker | ItemKind::State => {
+                    above = None;
+                    return false;
+                }
+                ItemKind::Poll(_) | ItemKind::Redacted | ItemKind::Undecryptable => false,
+            };
+            let continues = above.is_some_and(|(sender, ts)| {
+                sender == item.sender_id && item.ts_ms.saturating_sub(ts) < GROUP_WINDOW_MS
+            });
+            above = ordinary.then_some((item.sender_id.as_str(), item.ts_ms));
+            continues
+        })
+        .collect()
+}
+
 /// A message's words in one line, as a list or a notification shows
 /// them: without the quote a reply carries, without Markdown's marks and
 /// a code block's fences, its lines joined by spaces.
@@ -242,6 +278,46 @@ pub fn is_command(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::model::PollAnswer;
+
+    #[test]
+    fn a_message_continues_the_one_above_by_the_same_person_soon_after() {
+        let said = |kind: ItemKind, sender: &str, minute: u64| Item {
+            sender_id: sender.into(),
+            ts_ms: minute * 60_000,
+            ..item(kind, "x")
+        };
+        let text = |sender: &str, minute| said(ItemKind::Text, sender, minute);
+        let items = [
+            text("@amy", 0),
+            text("@amy", 1),
+            text("@ben", 2),
+            text("@ben", 9),
+            said(ItemKind::Media, "@ben", 10),
+            text("@ben", 11),
+            said(ItemKind::Redacted, "@ben", 12),
+            text("@ben", 13),
+            said(ItemKind::State, "@ben", 13),
+            text("@ben", 14),
+            said(ItemKind::DateDivider, "", 14),
+            text("@ben", 15),
+        ];
+        // Another person; too long after; after a picture it goes on; a
+        // deleted message joins its group and ends it; a date ends it.
+        let shown = [
+            false, true, false, false, true, true, true, false, false, false, false, false,
+        ];
+        assert_eq!(continues(&items, true), shown);
+        // A join line that is not shown ends nothing.
+        let mut hidden = shown;
+        hidden[9] = true;
+        assert_eq!(continues(&items, false), hidden);
+        // A reply continues like any other message.
+        let reply = Item {
+            reply: Some(("Amy".into(), "what".into())),
+            ..text("@amy", 2)
+        };
+        assert_eq!(continues(&[text("@amy", 1), reply], true), [false, true]);
+    }
 
     #[test]
     fn a_message_in_one_line_has_no_marks_no_quote_and_no_fences() {

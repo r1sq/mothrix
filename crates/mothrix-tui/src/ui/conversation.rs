@@ -13,9 +13,6 @@ use chrono::{Local, TimeZone};
 use super::*;
 use crate::{app::Pictures, model::Reaction};
 
-/// Messages from the same sender within this window share one header.
-const GROUP_WINDOW_MS: u64 = 5 * 60 * 1000;
-
 /// One rendered line of the conversation, plus what clicking it does.
 #[derive(Clone, Default)]
 pub(crate) struct Row {
@@ -233,13 +230,12 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
     } = *options;
     let dim = Style::new().fg(theme.dim);
     let mut lines: Vec<Row> = Vec::new();
-    // (sender, timestamp) of the previous chat message, for grouping.
-    let mut previous: Option<(&str, u64)> = None;
+    // Which messages go on under the name above them.
+    let continues = crate::message::continues(items, show_room_events);
 
-    for item in items {
+    for (item, grouped) in items.iter().zip(continues) {
         match &item.kind {
             ItemKind::DateDivider => {
-                previous = None;
                 if !lines.is_empty() {
                     lines.push(Row::plain(Line::default()));
                 }
@@ -250,7 +246,6 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
                 continue;
             }
             ItemKind::ReadMarker => {
-                previous = None;
                 lines.push(Row::plain(
                     Line::from(Span::styled("── new ──", Style::new().fg(theme.unread)))
                         .alignment(Alignment::Center),
@@ -259,7 +254,6 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
             }
             ItemKind::State if !show_room_events => continue,
             ItemKind::State => {
-                previous = None;
                 for text in wrap(&item.body, width.saturating_sub(4)) {
                     lines.push(Row::plain(Line::from(Span::styled(
                         format!("  · {text}"),
@@ -270,11 +264,6 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
             }
             _ => {}
         }
-
-        let grouped = previous.is_some_and(|(sender, ts)| {
-            sender == item.sender_id && item.ts_ms.saturating_sub(ts) < GROUP_WINDOW_MS
-        });
-        previous = Some((&item.sender_id, item.ts_ms));
 
         if !grouped {
             if !lines.is_empty() {

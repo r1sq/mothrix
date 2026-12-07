@@ -137,6 +137,9 @@ final class Store: ObservableObject {
     @Published var lines: [Line] = []
     @Published var openRoom: String?
     @Published var thread: String?
+    /// The thread shown is the room's pinned messages: nothing is
+    /// written among them.
+    @Published var pinned = false
     @Published var items: [Message] = []
     @Published var pictures: [String: UIImage] = [:]
     @Published var typing: [String] = []
@@ -206,7 +209,8 @@ final class Store: ObservableObject {
     /// Another room or thread is shown (or none): what was known about the
     /// last one goes, as it does in Rust (`ClientState::open`, `close`,
     /// and the pictures of `View`).
-    private func show(room: String?, thread: String?) {
+    private func show(room: String?, thread: String?, pinned: Bool) {
+        self.pinned = pinned
         if room != openRoom {
             typing = []
             members = []
@@ -258,7 +262,7 @@ final class Store: ObservableObject {
             accounts = snapshot.accounts
             rooms = snapshot.rooms
             lines = snapshot.lines
-            show(room: snapshot.openRoom, thread: snapshot.thread)
+            show(room: snapshot.openRoom, thread: snapshot.thread, pinned: snapshot.pinned ?? false)
             items = snapshot.items
             leftOut(snapshot.dropped)
             theme = snapshot.settings.theme
@@ -282,8 +286,8 @@ final class Store: ObservableObject {
             rooms = list
             notificationsFollowRooms()
         case .sidebar(let list): lines = list
-        case .opened(let room, let thread):
-            show(room: room, thread: thread)
+        case .opened(let room, let thread, let pinned):
+            show(room: room, thread: thread, pinned: pinned)
             if let room { Self.clearNotifications(of: [room]) }
         case .timeline(let room, let thread, let list, let dropped):
             // The conversation `opened` named, which comes before its

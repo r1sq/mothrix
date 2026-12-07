@@ -199,6 +199,8 @@ pub struct Item {
     /// from the file's name; empty without one.
     #[serde(default)]
     pub caption: String,
+    /// A voice message (`body` then holds its length after "[voice]").
+    pub voice: bool,
     pub image: bool,
     pub pending: bool,
     pub failed: bool,

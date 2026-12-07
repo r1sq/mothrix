@@ -227,6 +227,13 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   with who wrote it, and a notification's text
   (`client_state::Notification::body`). The front ends and the desktop
   engine show these as they are.
+- **What a message is, the screens are told.** Whether it goes on
+  under the name above it is `message::continues` (the terminal's layout
+  and the app's `Message::continues` both go by it); a voice message is
+  `Item::voice`; the pinned view is `Opened::pinned`. Join and leave
+  lines the preferences ask not to show never reach the app's screens
+  (`Message::of`). No screen matches a message's text or the thread's
+  name to find these out.
 - **What a message is trusted for.** `Item::warning` says why one is
   not what the others of its room are (in an encrypted room: it came
   unencrypted, or its sender does not hold; from the SDK's shield, in
