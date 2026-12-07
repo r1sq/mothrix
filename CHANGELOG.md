@@ -3,6 +3,22 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.5.1
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. The desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6) is new and does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Your own order for the rooms of your sections.** `<` and `>` (or Shift+↑ and Shift+↓) move the room under the cursor up or down among the rooms of its section. The first press turns the new sort order "own" on (`s` goes through it too): your own sections then list their rooms as you ordered them, the other sections by recent activity. The order goes with the account to your other devices.
+- **Sections by keyboard.** `z` leaves the cursor on the header of the section it folded, where `z` or Enter unfolds it again; before, only `Z` (all of them) or the mouse brought it back. `J` and `K` go to the next and the previous section's header.
+- **Finding a room by name looks through all chats.** Ctrl+K and `/` find a room also when the unread view or a single account's list does not show it; Esc brings the list back as it was.
+- **The desktop GUI for Linux is among the release's files** (`mothrix-gui-0.5.1-x86_64-linux`): one file to make executable and start, with the terminal client's accounts and settings (not both at once for one account). It is new and was tried only in a container, not yet on a real desktop.
+
+### Fixed
+
+- **A setting's note is read whole.** In the settings, the note under the rows wraps to the dialog's width; the one of "Link previews" ended at the dialog's edge, before what it warns of (#1).
+- Rooms of two accounts in one of your sections keep their places among each other when an account tells what it stores.
+
 ## 0.5.0
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.

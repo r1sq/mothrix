@@ -2,7 +2,7 @@
 
 Built on the iPhone's nsh screens ([nsh-spike.md](nsh-spike.md)). The
 terminal client stays as it is; this is a second way to use the same
-accounts. From the release after 0.5.0 on, a release carries it for
+accounts. From 0.5.1 on, a release carries it for
 Linux (`mothrix-gui-VERSION-x86_64-linux`, one file to make executable
 and start); it does not update itself.
 

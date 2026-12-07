@@ -1,7 +1,7 @@
 {
   "name": "mothrix",
   "id": "de.tmrk.mothrix.desktop",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "build": 1,
   "capabilities": {
     "process": {
