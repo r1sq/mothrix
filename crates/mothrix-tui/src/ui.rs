@@ -1646,9 +1646,26 @@ fn dialog(
 fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &SettingsDialog) {
     let theme = app.theme;
     let rows = Setting::ALL.len() as u16;
-    let Some(inner) = dialog(frame, app, area, "Settings", 76, rows + 7) else {
+    // A note is read whole: it wraps to the dialog's width, and the
+    // dialog is as tall as the longest one asks for at that width, so
+    // that it keeps its size while the cursor moves.
+    let width = 76u16.min(area.width.saturating_sub(2));
+    // The frame and its padding take four cells, the note's margins two.
+    let note_width = usize::from(width.saturating_sub(6));
+    let note_of = |setting: Setting| match setting.note() {
+        Some(note) => wrap(note.trim(), note_width),
+        None => Vec::new(),
+    };
+    let tallest = Setting::ALL
+        .into_iter()
+        .map(|setting| rows_for(note_of(setting).len(), 0))
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let Some(inner) = dialog(frame, app, area, "Settings", width, rows + 6 + tallest) else {
         return;
     };
+    let note_lines = note_of(Setting::at(settings.cursor));
     let dim = Style::new().fg(theme.dim);
     let label_width = 26usize;
     let editing = settings.edit.clone();
@@ -1656,10 +1673,16 @@ fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &Settin
     // Where there is no room for all of them, the rows around the cursor
     // (a row that is not seen is not changed either), above the note
     // and the help.
-    let roomy = inner.height >= rows + 5;
+    let roomy = inner.height >= rows + 4 + tallest;
+    // On a low terminal the note takes the lines it has, as long as one
+    // setting and the help stay.
+    let note_rows = match roomy {
+        true => tallest,
+        false => rows_for(note_lines.len(), 0).min(inner.height.saturating_sub(3)),
+    };
     let shown = match roomy {
         true => rows,
-        false => inner.height.saturating_sub(3).max(1),
+        false => inner.height.saturating_sub(2 + note_rows).max(1),
     } as usize;
     let first = (settings.cursor + 1).saturating_sub(shown);
     for (index, setting) in Setting::ALL.into_iter().enumerate().skip(first).take(shown) {
@@ -1699,19 +1722,21 @@ fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &Settin
         });
     }
 
-    let note_text = Setting::at(settings.cursor).note().unwrap_or_default();
-    if !note_text.is_empty() && inner.height >= 4 {
-        let note = Rect {
-            y: inner.bottom() - 2,
-            height: 1,
-            ..inner
-        };
-        put(
-            frame,
-            Paragraph::new(Span::styled(note_text, Style::new().fg(theme.mention))),
-            note,
-        );
-    }
+    let note = Rect {
+        y: inner.bottom().saturating_sub(1 + note_rows),
+        height: note_rows,
+        ..inner
+    };
+    let lines: Vec<Line> = note_lines
+        .iter()
+        .take(usize::from(note_rows))
+        .map(|line| Line::from(format!(" {line}")))
+        .collect();
+    put(
+        frame,
+        Paragraph::new(lines).style(Style::new().fg(theme.mention)),
+        note,
+    );
     let help = Rect {
         y: inner.bottom() - 1,
         height: 1,
@@ -1725,7 +1750,7 @@ fn draw_settings(frame: &mut Frame, app: &mut App, area: Rect, settings: &Settin
     put(frame, Paragraph::new(Span::styled(text, dim)), help);
     // Which mothrix this is, on the free line under the settings.
     let version = Rect {
-        y: inner.bottom().saturating_sub(3),
+        y: inner.bottom().saturating_sub(2 + note_rows),
         height: 1,
         ..inner
     };
@@ -3218,6 +3243,39 @@ mod tests {
         assert!(rows < Setting::ALL.len());
         let all = render_to_text(&mut app, 80, 40);
         assert!(all.contains(Setting::ALL[0].label()) && all.contains(Setting::ALL[last].label()));
+    }
+
+    #[test]
+    fn a_setting_s_note_is_read_whole_at_any_width() {
+        // Every word of every note is on the screen, in order, on a wide
+        // terminal, a narrow one and a low one (GitHub #1: the note of
+        // "Link previews" ended at the dialog's edge, before what it
+        // warns of).
+        for (width, height) in [(100, 40), (60, 40), (40, 40), (80, 24), (50, 16)] {
+            for (cursor, setting) in Setting::ALL.into_iter().enumerate() {
+                let Some(note) = setting.note() else { continue };
+                let mut app = sample();
+                app.overlays.open(SettingsDialog { cursor, edit: None });
+                let screen = render_to_text(&mut app, width, height);
+                let mut rest = screen.as_str();
+                // A word is whole, or (a web address) goes on in the
+                // next line.
+                let after = |rest: &str, part: &str| rest.find(part).map(|at| at + part.len());
+                for word in note.split_whitespace() {
+                    let found = after(rest, word).or_else(|| {
+                        (1..word.len()).find_map(|cut| {
+                            let first = after(rest, &word[..cut])?;
+                            Some(first + after(&rest[first..], &word[cut..])?)
+                        })
+                    });
+                    let Some(end) = found else {
+                        panic!("{width}x{height}: {word:?} of {note:?} is missing\n{screen}");
+                    };
+                    rest = &rest[end..];
+                }
+                assert!(screen.contains(setting.label()), "{screen}");
+            }
+        }
     }
 
     #[test]
