@@ -170,6 +170,28 @@ impl Prefs {
         }
     }
 
+    /// The same with one preference changed: `name` as the config file
+    /// spells it, `value` as it is written there (a switch `true` or
+    /// `false`, the order "recent", a list of names). Who changes a
+    /// setting names that one, and need not know the others. The error
+    /// says what is wrong; then there is nothing new.
+    pub fn with(&self, name: &str, value: serde_json::Value) -> Result<Self, String> {
+        let mut all = serde_json::to_value(self).map_err(|error| error.to_string())?;
+        match all.as_object_mut().and_then(|all| all.get_mut(name)) {
+            Some(old) => *old = value.clone(),
+            None => return Err(format!("There is no setting called “{name}”.")),
+        }
+        let wrong = || format!("“{name}” cannot be {value}.");
+        let changed: Self = serde_json::from_value(all).map_err(|_| wrong())?;
+        // The config file is read leniently (an order it does not know is
+        // "recent"); a change that would not be kept as given is refused.
+        let kept = serde_json::to_value(&changed).map_err(|error| error.to_string())?;
+        if kept.get(name) != Some(&value) {
+            return Err(wrong());
+        }
+        Ok(changed)
+    }
+
     /// Whether the unread view lists the own section `name` too: picked
     /// itself, or its parent is.
     pub fn unread_keeps_section(&self, name: &str) -> bool {

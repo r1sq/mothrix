@@ -193,6 +193,12 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   `app.state.prefs` holds them, the config file stores them as they are) and
   a `Setting` variant for its row (`app/settings.rs`; the compiler asks
   for its label, value and change). Snapshot mode never saves the config.
+  The app's screens change one preference by its name in the config file
+  (`Action::SetPref`, `ClientState::set_pref`, which goes by
+  `Prefs::with`), so a new one needs nothing in Swift or TypeScript
+  until a screen shows it. What follows from a change (asked link
+  previews, typing notices) is `ClientState::prefs_changed`, which the
+  terminal's dialog calls too.
 - **Effects.** Everything `App` wants done outside (commands that came
   up outside a key press, terminal sequences, notifications, clipboard,
   saving, quitting) is an `Effect` and leaves through `take_effects()`,

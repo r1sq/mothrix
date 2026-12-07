@@ -268,6 +268,7 @@ impl App {
         if let Some(settings) = self.overlays.get_mut::<SettingsDialog>() {
             settings.edit = None;
         }
+        let before = self.state.prefs.clone();
         match setting {
             Setting::Theme => {
                 let themes = theme::all();
@@ -354,11 +355,21 @@ impl App {
                 return;
             }
         }
-        self.state.config_dirty = true;
+        self.prefs_changed(&before);
+    }
+
+    /// The preferences changed here: what follows from that (see
+    /// [`ClientState::prefs_changed`]), as in every front end.
+    fn prefs_changed(&mut self, before: &mothrix_core::prefs::Prefs) {
+        // Typing notices off: the open room hears that nobody writes.
+        if self.state.prefs_changed(before).stop_typing {
+            self.tell_typing();
+        }
     }
 
     /// Take what was typed for a setting.
     fn set_typed_setting(&mut self, setting: Setting, typed: String) {
+        let before = self.state.prefs.clone();
         if setting == Setting::Proxy {
             self.state.prefs.proxy = typed;
             self.notice = Some("The proxy is used from the next start.".to_owned());
@@ -378,7 +389,7 @@ impl App {
         }
         // Check again with what changed.
         self.set_languagetool_url(url);
-        self.state.config_dirty = true;
+        self.prefs_changed(&before);
     }
 
     pub(super) fn on_settings_key(&mut self, key: KeyEvent) {

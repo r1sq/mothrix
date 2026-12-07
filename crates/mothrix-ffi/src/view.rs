@@ -541,8 +541,10 @@ pub enum Action {
     RemoveAccount {
         profile: String,
     },
-    Prefs {
-        prefs: Prefs,
+    /// One preference, by its name in the config file, to a new value.
+    SetPref {
+        name: String,
+        value: serde_json::Value,
     },
 
     // Searching, polls, help with writing.
@@ -649,7 +651,7 @@ impl Action {
             | Self::RegisterPush { .. }
             | Self::SignOut { .. }
             | Self::RemoveAccount { .. }
-            | Self::Prefs { .. }
+            | Self::SetPref { .. }
             | Self::Search { .. }
             | Self::ShowHit { .. }
             | Self::Reveal { .. }
@@ -1439,24 +1441,20 @@ impl View {
                     self.effects.push(Effect::Remove(profile));
                 }
             }
-            Action::Prefs { prefs } => {
-                let prefs = prefs.tidied(&self.dictionaries);
-                if !prefs.link_previews {
-                    self.state.link_previews_asked.clear();
+            Action::SetPref { name, value } => {
+                match self.state.set_pref(&name, value, &self.dictionaries) {
+                    Ok(changed) => {
+                        if changed.pictures_off {
+                            self.pictures.clear();
+                        }
+                        let mut commands = self.ask_avatars();
+                        if changed.stop_typing {
+                            commands.push(Command::Typing(false));
+                        }
+                        return commands;
+                    }
+                    Err(problem) => self.notice(problem),
                 }
-                if prefs.images == "off" {
-                    self.pictures.clear();
-                }
-                let stop_typing = !prefs.typing_notices
-                    && self.state.prefs.typing_notices
-                    && self.state.open_room.is_some();
-                self.state.prefs = prefs;
-                self.state.config_dirty = true;
-                let mut commands = self.ask_avatars();
-                if stop_typing {
-                    commands.push(Command::Typing(false));
-                }
-                return commands;
             }
         }
         Vec::new()
@@ -2870,11 +2868,9 @@ mod tests {
             view.snapshot().pictures.get("$1").map(String::as_str),
             Some("data:image/png;base64,AQID")
         );
-        view.act(Action::Prefs {
-            prefs: Prefs {
-                images: "off".into(),
-                ..Prefs::default()
-            },
+        view.act(Action::SetPref {
+            name: "images".into(),
+            value: "off".into(),
         });
         view.on_update(Update::Preview {
             event_id: "$2".into(),
@@ -2937,11 +2933,9 @@ mod tests {
 
         // With initials (or none), nothing is asked; back to pictures, the
         // ones not asked for yet are.
-        let avatars = |mode: &str| Action::Prefs {
-            prefs: Prefs {
-                avatars: mode.into(),
-                ..Prefs::default()
-            },
+        let avatars = |mode: &str| Action::SetPref {
+            name: "avatars".into(),
+            value: mode.into(),
         };
         assert!(view.act(avatars("initials")).is_empty());
         view.on_update(Update::Rooms(vec![
@@ -3196,6 +3190,49 @@ mod tests {
     }
 
     #[test]
+    fn one_preference_changes_and_the_others_stay() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        let set = |view: &mut View, name: &str, value: serde_json::Value| {
+            view.act(Action::SetPref {
+                name: name.into(),
+                value,
+            })
+        };
+        // Two switches one after the other: neither undoes the other.
+        set(&mut view, "read_receipts", false.into());
+        set(&mut view, "sort", "name".into());
+        let prefs = view.settings().prefs;
+        assert!(!prefs.read_receipts);
+        assert_eq!(prefs.sort, mothrix_core::prefs::SortMode::Name);
+        assert!(view.take_effects().contains(&Effect::SaveConfig));
+
+        // Typing notices off with a room open: the room is told.
+        let commands = set(&mut view, "typing_notices", false.into());
+        assert!(matches!(commands.as_slice(), [Command::Typing(false)]));
+
+        // What is no setting, or no value for one, changes nothing and
+        // is said.
+        view.take_events();
+        set(&mut view, "no_such", true.into());
+        set(&mut view, "sort", "upside down".into());
+        set(&mut view, "notifications", "yes".into());
+        assert_eq!(
+            view.settings().prefs,
+            Prefs {
+                typing_notices: false,
+                ..prefs
+            }
+        );
+        let notices = view
+            .take_events()
+            .into_iter()
+            .filter(|event| matches!(event, Event::Notice { .. }))
+            .count();
+        assert_eq!(notices, 3);
+    }
+
+    #[test]
     fn the_room_list_goes_by_the_rules_the_terminal_has() {
         let mut view = view();
         view.on_update(Update::Rooms(vec![
@@ -3292,14 +3329,18 @@ mod tests {
         };
         assert_eq!(labels(&view), ["UNREAD", "!news"]);
 
-        // The app sends the preferences back whole, in Rust's spelling.
-        let mut prefs = serde_json::to_value(view.settings().prefs).unwrap();
-        prefs["unread_pinned"] = true.into();
-        prefs["unread_sections"] = serde_json::json!(["Family"]);
-        act(
-            &mut view,
-            serde_json::json!({"type": "prefs", "prefs": prefs}),
-        );
+        // The app names the one preference it changes, in Rust's
+        // spelling; the others stay as they are.
+        for (name, value) in [
+            ("unread_pinned", serde_json::json!(true)),
+            ("unread_sections", serde_json::json!(["Family"])),
+        ] {
+            act(
+                &mut view,
+                serde_json::json!({"type": "set_pref", "name": name, "value": value}),
+            );
+        }
+        assert!(view.settings().prefs.unread_pinned);
         assert_eq!(
             labels(&view),
             ["PINNED", "!pinned", "Family", "!family", "UNREAD", "!news"]

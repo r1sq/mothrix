@@ -316,14 +316,7 @@ struct RoomList: View {
             Spacer()
             if let prefs = store.prefs {
                 WordButton("sort: \(prefs.sort)") {
-                    var changed = prefs
-                    switch prefs.sort {
-                    case "recent": changed.sort = "name"
-                    case "name": changed.sort = "unread"
-                    case "unread": changed.sort = "own"
-                    default: changed.sort = "recent"
-                    }
-                    store.setPrefs(changed)
+                    store.setPref("sort", nextSort(after: prefs.sort))
                 }
             }
             Button {
@@ -364,11 +357,7 @@ struct RoomList: View {
                 Button("move up") { store.move(room.id, down: false) }
                 Button("move down") { store.move(room.id, down: true) }
             } else {
-                Button("order by hand") {
-                    var changed = prefs
-                    changed.sort = "own"
-                    store.setPrefs(changed)
-                }
+                Button("order by hand") { store.setPref("sort", "own") }
             }
         }
         Button("leave", role: .destructive) { leaving = room }
@@ -1151,14 +1140,7 @@ struct MenuView: View {
     /// then the user's own (in their own sections).
     private func sortButton(_ prefs: Prefs) -> some View {
         Button {
-            var changed = prefs
-            switch prefs.sort {
-            case "recent": changed.sort = "name"
-            case "name": changed.sort = "unread"
-            case "unread": changed.sort = "own"
-            default: changed.sort = "recent"
-            }
-            store.setPrefs(changed)
+            store.setPref("sort", nextSort(after: prefs.sort))
         } label: {
             Text("sort: \(prefs.sort)")
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1169,13 +1151,12 @@ struct MenuView: View {
     }
 
     /// A switch for one of the preferences.
-    private func toggle(_ label: String, _ field: WritableKeyPath<Prefs, Bool>, _ prefs: Prefs) -> some View {
+    /// `name` is the preference as Rust spells it, `on` what it is now.
+    private func toggle(_ label: String, _ name: String, _ on: Bool) -> some View {
         Button {
-            var changed = prefs
-            changed[keyPath: field].toggle()
-            store.setPrefs(changed)
+            store.setPref(name, !on)
         } label: {
-            Text((prefs[keyPath: field] ? "[x] " : "[ ] ") + label)
+            Text((on ? "[x] " : "[ ] ") + label)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -1215,14 +1196,14 @@ struct MenuView: View {
                 }
                 if let prefs = store.prefs {
                     Section {
-                        toggle("notifications", \.notifications, prefs)
-                        toggle("read receipts", \.readReceipts, prefs)
-                        toggle("typing notices", \.typingNotices, prefs)
-                        toggle("joins and leaves", \.roomEvents, prefs)
-                        toggle("rooms grouped by space", \.spaces, prefs)
-                        toggle("rooms and people together", \.mixedList, prefs)
-                        toggle("link previews", \.linkPreviews, prefs)
-                        toggle("pinned rooms in the unread view", \.unreadPinned, prefs)
+                        toggle("notifications", "notifications", prefs.notifications)
+                        toggle("read receipts", "read_receipts", prefs.readReceipts)
+                        toggle("typing notices", "typing_notices", prefs.typingNotices)
+                        toggle("joins and leaves", "room_events", prefs.roomEvents)
+                        toggle("rooms grouped by space", "spaces", prefs.spaces)
+                        toggle("rooms and people together", "mixed_list", prefs.mixedList)
+                        toggle("link previews", "link_previews", prefs.linkPreviews)
+                        toggle("pinned rooms in the unread view", "unread_pinned", prefs.unreadPinned)
                         sortButton(prefs)
                     } header: {
                         Text("SETTINGS").foregroundStyle(store.theme.faint)
@@ -1285,13 +1266,13 @@ struct MenuView: View {
                             HStack(spacing: 12) {
                                 // Ticked: the unread view lists it too, read or not.
                                 Button {
-                                    var changed = prefs
-                                    if let at = changed.unreadSections.firstIndex(of: name) {
-                                        changed.unreadSections.remove(at: at)
+                                    var kept = prefs.unreadSections
+                                    if let at = kept.firstIndex(of: name) {
+                                        kept.remove(at: at)
                                     } else {
-                                        changed.unreadSections.append(name)
+                                        kept.append(name)
                                     }
-                                    store.setPrefs(changed)
+                                    store.setPref("unread_sections", kept)
                                 } label: {
                                     Text((prefs.unreadSections.contains(name) ? "[x] " : "[ ] ") + name)
                                         .contentShape(Rectangle())
@@ -2161,4 +2142,15 @@ func copyText(_ text: String, secret: Bool = false) {
     UIPasteboard.general.setItems(
         [["public.utf8-plain-text": text]],
         options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+}
+
+/// The room list's next order: recent, by name, unread first, the user's
+/// own (in their own sections), and round again.
+func nextSort(after sort: String) -> String {
+    switch sort {
+    case "recent": return "name"
+    case "name": return "unread"
+    case "unread": return "own"
+    default: return "recent"
+    }
 }

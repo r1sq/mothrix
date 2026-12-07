@@ -179,7 +179,7 @@ async function sectionActions(name: string, index: number, count: number) {
   });
   if (answer.action === "unread" && prefs) {
     const sections = kept ? prefs.unread_sections.filter((s) => s !== name) : [...prefs.unread_sections, name];
-    act("prefs", { prefs: { ...prefs, unread_sections: sections } });
+    act("set_pref", { name: "unread_sections", value: sections });
   }
   if (answer.action === "up") act("move_section", { name, down: false });
   if (answer.action === "down") act("move_section", { name, down: true });
@@ -270,7 +270,7 @@ export function SettingsPage() {
   const prefs = () => settings()?.prefs;
   const toggle = (key: string) => {
     const current = prefs();
-    if (current) act("prefs", { prefs: { ...current, [key]: !current[key] } });
+    if (current) act("set_pref", { name: key, value: !current[key] });
   };
   return (
     <Page headerStyle={header()} title="Settings" headerBackTitle="mothrix">
@@ -329,10 +329,7 @@ export function SettingsPage() {
             avatarModes.map(([mode, label], index) => (
               <Row
                 label={label}
-                onPress={() => {
-                  const current = prefs();
-                  if (current) act("prefs", { prefs: { ...current, avatars: mode } });
-                }}
+                onPress={() => act("set_pref", { name: "avatars", value: mode })}
                 last={index === avatarModes.length - 1}
               >
                 {(prefs()?.avatars ?? "pictures") === mode ? <Text class="text-primary text-[17px]">✓</Text> : null}
@@ -345,10 +342,7 @@ export function SettingsPage() {
             sortModes.map(([mode, label], index) => (
               <Row
                 label={label}
-                onPress={() => {
-                  const current = prefs();
-                  if (current) act("prefs", { prefs: { ...current, sort: mode } });
-                }}
+                onPress={() => act("set_pref", { name: "sort", value: mode })}
                 last={index === sortModes.length - 1}
               >
                 {(prefs()?.sort ?? "recent") === mode ? <Text class="text-primary text-[17px]">✓</Text> : null}

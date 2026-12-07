@@ -503,16 +503,11 @@ final class Store: ObservableObject {
         if let room = openRoom { act("room_details", ["room": room]) }
     }
 
-    /// Changed preferences, sent back whole in Rust's spelling.
-    func setPrefs(_ changed: Prefs) {
-        prefs = changed
-        pushFollowsPrefs()
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        guard let data = try? encoder.encode(changed),
-              let object = try? JSONSerialization.jsonObject(with: data)
-        else { return }
-        act("prefs", ["prefs": object])
+    /// One preference changed: its name as Rust spells it (the config
+    /// file's), and its new value. Rust answers with the settings, which
+    /// is when it shows here (and push follows it).
+    func setPref(_ name: String, _ value: Any) {
+        act("set_pref", ["name": name, "value": value])
     }
 
     /// Any file, under its own name.

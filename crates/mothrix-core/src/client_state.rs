@@ -29,6 +29,17 @@ pub const NOTIFICATION_WARMUP: Duration = Duration::from_secs(12);
 /// slip an hour later is asked again.
 pub const INVITATION_ASKED: Duration = Duration::from_secs(60);
 
+/// What a front end is to do once the preferences changed
+/// ([`ClientState::prefs_changed`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PrefsChanged {
+    /// Typing notices went off while a room is open: tell it that nobody
+    /// is writing (`Command::Typing(false)`).
+    pub stop_typing: bool,
+    /// Pictures went off: the ones loaded are not shown any more.
+    pub pictures_off: bool,
+}
+
 /// A room with new messages, to tell the user about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notification {
@@ -187,6 +198,37 @@ impl ClientState {
         Self {
             accounts,
             ..Self::default()
+        }
+    }
+
+    /// Change one preference (see [`Prefs::with`]); what was typed by
+    /// hand is tidied (`dictionaries`: the spelling languages in use).
+    /// Returns what the front end is to do about it.
+    pub fn set_pref(
+        &mut self,
+        name: &str,
+        value: serde_json::Value,
+        dictionaries: &[String],
+    ) -> Result<PrefsChanged, String> {
+        let prefs = self.prefs.with(name, value)?.tidied(dictionaries);
+        let before = std::mem::replace(&mut self.prefs, prefs);
+        Ok(self.prefs_changed(&before))
+    }
+
+    /// The preferences are no longer what they were (`before`): what
+    /// follows from that here, and what the front end is to do. Every
+    /// front end calls this after a change, however it made it.
+    pub fn prefs_changed(&mut self, before: &Prefs) -> PrefsChanged {
+        self.config_dirty = true;
+        // Asked again when previews are wanted again.
+        if !self.prefs.link_previews {
+            self.link_previews_asked.clear();
+        }
+        PrefsChanged {
+            stop_typing: before.typing_notices
+                && !self.prefs.typing_notices
+                && self.open_room.is_some(),
+            pictures_off: self.prefs.images == "off" && before.images != "off",
         }
     }
 

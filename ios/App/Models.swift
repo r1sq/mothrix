@@ -453,9 +453,9 @@ struct Settings: Decodable {
     var themes: [String]
 }
 
-/// The preferences, all of them: the app sends them back whole (Rust
-/// fills what is missing with defaults, which would undo settings).
-struct Prefs: Codable, Equatable {
+/// The preferences the app shows or goes by. It changes one by its name
+/// (`Store.setPref`), so what Rust keeps besides these is not listed.
+struct Prefs: Decodable, Equatable {
     var sort: String
     var notifications: Bool
     var images: String
@@ -472,17 +472,10 @@ struct Prefs: Codable, Equatable {
     var languagetoolApiKey: String
     var proxy: String
     var longMessages: Int
-    /// The terminal's (looking for new releases): kept so that sending
-    /// the preferences back does not reset it. Not there in older JSON.
-    var updates: Bool?
     /// The unread view lists the pinned rooms too, read or not.
     var unreadPinned: Bool
     /// Own sections the unread view lists too, with their subsections.
     var unreadSections: [String]
-    /// The new screens' room list: "pictures", "initials" or "off". Kept
-    /// so that sending the preferences back does not reset it; not there
-    /// in older JSON.
-    var avatars: String?
 }
 
 struct SearchHit: Decodable, Hashable, Identifiable {

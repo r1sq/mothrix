@@ -111,10 +111,7 @@ function RoomRow(props: { line: Line }) {
     if (id === "low") act("low_priority", { room: room.id, value: !room.low_priority });
     if (id === "section") void moveToSection(room.id, room.name);
     if (id === "up" || id === "down") act("move_in_section", { room: room.id, down: id === "down" });
-    if (id === "order") {
-      const prefs = settings()?.prefs;
-      if (prefs) act("prefs", { prefs: { ...prefs, sort: "own" } });
-    }
+    if (id === "order") act("set_pref", { name: "sort", value: "own" });
   };
   // An invitation is asked about: joined, declined, or left as it is.
   const open = async () => {
