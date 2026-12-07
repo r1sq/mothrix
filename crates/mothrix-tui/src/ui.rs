@@ -381,6 +381,7 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let height = list.height as usize;
     app.follow_sidebar_cursor(&lines, height);
+    let header_cursor = app.section_cursor();
     let width = list.width as usize;
     let bold = Modifier::BOLD;
     let badge_style = |badge: Badge| {
@@ -406,13 +407,18 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
         let indent = if line.indent { "  " } else { "" };
         let arrow = if line.folded { "▸" } else { "▾" };
         let badge = line.badge.text();
+        // The cursor on a header (J, K, z), as on a room.
+        let mark = match &line.action {
+            HitAction::ToggleSection(key) if focused && header_cursor.as_ref() == Some(key) => "›",
+            _ => " ",
+        };
         let drawn = match &line.row {
             SidebarRow::Header { title: _ } => Line::from(Span::styled(
-                format!(" {indent}{arrow} {}", line.label),
+                format!("{mark}{indent}{arrow} {}", line.label),
                 Style::new().fg(theme.dim).add_modifier(bold),
             )),
             SidebarRow::Folded { rooms, .. } => {
-                let head = format!(" {indent}{arrow} {} ", line.label);
+                let head = format!("{mark}{indent}{arrow} {} ", line.label);
                 let count = rooms.to_string();
                 let gap = width.saturating_sub(head.width() + count.width() + badge.width());
                 Line::from(vec![
@@ -435,7 +441,7 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
                 let rule =
                     width.saturating_sub(1 + head.width() + state.content.width() + badge.width());
                 Line::from(vec![
-                    Span::raw(" "),
+                    Span::raw(mark),
                     Span::styled(head, Style::new().fg(theme.accent).add_modifier(bold)),
                     state,
                     Span::styled("─".repeat(rule), Style::new().fg(theme.border)),
@@ -445,7 +451,9 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
             SidebarRow::Room { index } => {
                 let room = &app.state.rooms[*index];
                 let is_open = app.state.open_room.as_deref() == Some(room.id.as_str());
-                let is_cursor = focused && app.cursor_room.as_deref() == Some(room.id.as_str());
+                let is_cursor = focused
+                    && header_cursor.is_none()
+                    && app.cursor_room.as_deref() == Some(room.id.as_str());
                 let marker = if is_open {
                     "▌"
                 } else if is_cursor {
@@ -3933,6 +3941,22 @@ mod tests {
 
     fn click(app: &mut App, needle: &str, screen: &str) -> Vec<Command> {
         click_at(app, needle, screen, MouseButton::Left)
+    }
+
+    #[test]
+    fn the_cursor_shows_on_a_section_s_header() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        app.focus = Focus::Sidebar;
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(!screen.contains("›▾") && !screen.contains("›▸"), "{screen}");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('J'))));
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains("›▾"), "{screen}");
+        assert!(!screen.contains("›#") && !screen.contains("›@"), "{screen}");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('z'))));
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains("›▸"), "{screen}");
     }
 
     #[test]

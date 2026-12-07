@@ -26,7 +26,10 @@ pub enum HelpLine {
 const ROOM_LIST: &[(&str, &str)] = &[
     ("↑ ↓  j k", "move"),
     ("Enter", "open the room"),
-    ("/", "find a room by name"),
+    (
+        "/",
+        "find a room by name, among all chats (also in the unread view)",
+    ),
     ("p", "pin to the top, or unpin"),
     ("l", "low priority, or normal"),
     ("i", "the room's info"),
@@ -40,7 +43,11 @@ const ROOM_LIST: &[(&str, &str)] = &[
         "G",
         "rename, reorder or remove your sections, or keep one in the unread view",
     ),
-    ("z", "fold the section the cursor is in"),
+    ("J K", "to the next or previous section's header"),
+    (
+        "z",
+        "fold the section the cursor is in; on its header (Enter too): unfold it again",
+    ),
     ("Z", "unfold all"),
     ("right-click", "the room's menu"),
 ];

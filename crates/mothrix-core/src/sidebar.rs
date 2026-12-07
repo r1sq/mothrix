@@ -182,13 +182,31 @@ pub struct Sidebar<'a> {
 }
 
 impl Sidebar<'_> {
+    /// A name is being typed to find a chat by. That looks through all
+    /// chats, whatever the list is narrowed to otherwise: the unread view
+    /// and a single account's list are for reading, and a chat that is
+    /// looked for by name is as often one of the others.
+    fn finding(&self) -> bool {
+        !self.filter.trim().is_empty()
+    }
+
+    /// The unread view is what is shown.
+    fn unread_view(&self) -> bool {
+        self.unread_only && !self.finding()
+    }
+
+    /// The one account whose chats are shown.
+    fn one_account(&self) -> Option<usize> {
+        self.account_filter.filter(|_| !self.finding())
+    }
+
     /// The room list as it is drawn, line by line.
     pub fn lines(&self) -> Vec<Line> {
         // Section headers fold for the account they are under; the unread
         // view mixes the accounts.
         let mut account = self
-            .account_filter
-            .filter(|_| self.accounts.len() > 1 && !self.unread_only);
+            .one_account()
+            .filter(|_| self.accounts.len() > 1 && !self.unread_view());
         self.rows()
             .into_iter()
             .map(|row| {
@@ -234,7 +252,7 @@ impl Sidebar<'_> {
             Row::Room { index } => {
                 let room = &self.rooms[*index];
                 // The unread view mixes the accounts: say whose it is.
-                let label = if self.unread_only && self.accounts.len() > 1 {
+                let label = if self.unread_view() && self.accounts.len() > 1 {
                     let account = &self.accounts[room.account.min(self.accounts.len() - 1)];
                     format!("{} · {}", room.name, account.label)
                 } else {
@@ -243,7 +261,7 @@ impl Sidebar<'_> {
                 let section = self.section_of(room);
                 Line {
                     label,
-                    indent: section.contains('/') && (!self.unread_only || self.kept(&section)),
+                    indent: section.contains('/') && (!self.unread_view() || self.kept(&section)),
                     unread: room.unread as usize,
                     mentions: room.mentions as usize,
                     folded: false,
@@ -274,7 +292,7 @@ impl Sidebar<'_> {
     /// under a line of their own, unless only one account is shown.
     pub fn rows(&self) -> Vec<Row> {
         let needle = self.filter.trim().to_lowercase();
-        if self.unread_only {
+        if self.unread_view() {
             return self.unread_rows(&needle);
         }
         let listed = |account: Option<usize>| -> Vec<(usize, String)> {
@@ -290,7 +308,7 @@ impl Sidebar<'_> {
         if self.accounts.len() < 2 {
             return self.section_rows(&listed(None), None, &needle, true);
         }
-        if let Some(account) = self.account_filter {
+        if let Some(account) = self.one_account() {
             return self.section_rows(&listed(Some(account)), Some(account), &needle, true);
         }
         let mut rows = Vec::new();

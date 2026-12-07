@@ -17,8 +17,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Pin a room or person to the top (the menu, or `p`); pins use the
   standard Matrix "favourite" tag, so other clients show them too
 - Rooms and people in separate sections, or mixed in one list (`m`, or in
-  the settings); fold a section by clicking its header or with `z` (`Z`
-  unfolds all); a folded section shows its room and unread counts
+  the settings); fold a section by clicking its header or with `z`, which
+  leaves the cursor on the header to unfold it again (`Z` unfolds all);
+  `J` and `K` go from section to section; a folded section shows its room
+  and unread counts
 - Your own sections in the mixed list: `g` puts a room or person into a
   section you name ("Work", "Family", …); `G` (or a right-click on a
   section header) renames, reorders or removes them. Subsections one level

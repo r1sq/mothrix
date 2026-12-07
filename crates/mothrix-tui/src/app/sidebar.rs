@@ -108,12 +108,18 @@ impl App {
     /// cursor, but only when the cursor moved, so that the mouse wheel can
     /// scroll the list freely.
     pub fn follow_sidebar_cursor(&mut self, lines: &[SidebarLine], height: usize) {
-        if self.cursor_room != self.sidebar_cursor_seen {
-            self.sidebar_cursor_seen = self.cursor_room.clone();
-            let cursor_row = self.cursor_room.as_ref().and_then(|id| {
-                lines.iter().position(
-                    |line| matches!(&line.action, HitAction::OpenRoom(room) if room == id),
-                )
+        // A header's mark begins with a line end, which no room id has.
+        let header = self.section_cursor();
+        let at = match &header {
+            Some(key) => Some(format!("\n{key}")),
+            None => self.cursor_room.clone(),
+        };
+        if at != self.sidebar_cursor_seen {
+            self.sidebar_cursor_seen = at;
+            let cursor_row = lines.iter().position(|line| match (&header, &line.action) {
+                (Some(key), HitAction::ToggleSection(title)) => title == key,
+                (None, HitAction::OpenRoom(room)) => Some(room) == self.cursor_room.as_ref(),
+                _ => false,
             });
             if let Some(row) = cursor_row {
                 if row < self.sidebar_scroll + 1 {
@@ -205,16 +211,60 @@ impl App {
         self.keep_cursor_listed();
     }
 
-    /// Fold the section the sidebar cursor is in.
+    /// The header the cursor rests on, as what a click on it folds;
+    /// nothing once that header is no longer listed.
+    pub fn section_cursor(&self) -> Option<String> {
+        let key = self.cursor_header.as_ref()?;
+        self.sidebar_lines()
+            .iter()
+            .any(|line| matches!(&line.action, HitAction::ToggleSection(title) if title == key))
+            .then(|| key.clone())
+    }
+
+    /// Fold the section the sidebar cursor is in, or fold or unfold the
+    /// one whose header it is on. The cursor stays on (or goes to) that
+    /// header, so that the same key brings the rooms back.
     pub(super) fn fold_cursor_section(&mut self) {
-        let title = self
-            .cursor_room
-            .as_ref()
-            .and_then(|id| self.state.rooms.iter().find(|room| room.id == *id))
-            .map(|room| self.fold_key(Some(room.account), &self.section_of(room)));
+        let title = self.section_cursor().or_else(|| {
+            self.cursor_room
+                .as_ref()
+                .and_then(|id| self.state.rooms.iter().find(|room| room.id == *id))
+                .map(|room| self.fold_key(Some(room.account), &self.section_of(room)))
+        });
         match title {
-            Some(title) => self.toggle_section(&title),
+            Some(title) => {
+                self.toggle_section(&title);
+                self.cursor_header = Some(title);
+                if self.state.unread_only {
+                    self.notice = Some("The unread view folds nothing (U for all chats).".into());
+                }
+            }
             None => self.notice = Some("Move to a room first; Z unfolds everything.".to_owned()),
+        }
+    }
+
+    /// To the header of the next section (or account) down or up the
+    /// list, folded or not. From a room, up is its own section's header.
+    pub(super) fn jump_section(&mut self, delta: isize) {
+        let lines = self.sidebar_lines();
+        let header = self.section_cursor();
+        let at = lines.iter().position(|line| match (&header, &line.action) {
+            (Some(key), HitAction::ToggleSection(title)) => title == key,
+            (None, HitAction::OpenRoom(room)) => Some(room) == self.cursor_room.as_ref(),
+            _ => false,
+        });
+        let key_of = |line: &SidebarLine| match &line.action {
+            HitAction::ToggleSection(title) => Some(title.clone()),
+            _ => None,
+        };
+        let next = match (at, delta < 0) {
+            (Some(at), true) => lines[..at].iter().rev().find_map(key_of),
+            (Some(at), false) => lines[at + 1..].iter().find_map(key_of),
+            (None, true) => lines.iter().rev().find_map(key_of),
+            (None, false) => lines.iter().find_map(key_of),
+        };
+        if let Some(key) = next {
+            self.cursor_header = Some(key);
         }
     }
 
@@ -238,6 +288,30 @@ impl App {
     }
 
     pub(super) fn move_cursor(&mut self, delta: isize) {
+        // From a header: the room under it, or the one above.
+        if let Some(key) = self.section_cursor() {
+            let lines = self.sidebar_lines();
+            let at = lines
+                .iter()
+                .position(
+                    |line| matches!(&line.action, HitAction::ToggleSection(title) if *title == key),
+                )
+                .unwrap_or(0);
+            let room_of = |line: &SidebarLine| match &line.action {
+                HitAction::OpenRoom(room) => Some(room.clone()),
+                _ => None,
+            };
+            let room = match delta < 0 {
+                true => lines[..at].iter().rev().find_map(room_of),
+                false => lines[at + 1..].iter().find_map(room_of),
+            };
+            if let Some(room) = room {
+                self.cursor_room = Some(room);
+                self.cursor_header = None;
+            }
+            return;
+        }
+        self.cursor_header = None;
         let ids = self.visible_room_ids();
         if ids.is_empty() {
             self.cursor_room = None;

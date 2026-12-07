@@ -10,7 +10,7 @@ there is to find is in [features.md](features.md); the config file in
 |-----|--------|
 | `F1`, `?` or `/help` | every key and command, narrowed by what you type (`?` not while typing) |
 | `Tab` | switch between the room list and the message box |
-| `Ctrl+K` or `/` | find a room |
+| `Ctrl+K` or `/` | find a room by name, among all chats (also in the unread view or with one account shown) |
 | `Ctrl+F` | search messages |
 | `Ctrl+V` | paste a picture or text from the clipboard |
 | `F2` | settings |
@@ -29,8 +29,9 @@ its notifications, `s` changes the sort order, `U` lists only unread
 chats (or all again), `a` goes through the
 accounts, `m` mixes rooms and people into one list, `g` chooses its
 section, `G` manages the sections (`u` there: the unread view lists the
-section too, read or not), `z` folds the current section, `Z` unfolds
-all.
+section too, read or not), `z` folds the current section and leaves the
+cursor on its header, where `z` or `Enter` unfolds it again, `J` and `K`
+go to the next and the previous section's header, `Z` unfolds all.
 
 **In the conversation:** `↑` from the message box selects the newest
 message, `↑` `↓` move the selection, then `r` reply, `a` react (then

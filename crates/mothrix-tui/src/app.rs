@@ -349,6 +349,9 @@ pub struct App {
     pub state_dirty: bool,
     /// Room id the sidebar cursor is on (keyboard navigation).
     pub cursor_room: Option<String>,
+    /// The section or account header the cursor rests on instead of a
+    /// room, by what a click on it folds (see [`App::section_cursor`]).
+    pub cursor_header: Option<String>,
     /// Cursor position the sidebar last scrolled into view.
     pub sidebar_cursor_seen: Option<String>,
     pub sidebar_scroll: usize,
@@ -450,6 +453,7 @@ impl App {
             reopen: None,
             state_dirty: false,
             cursor_room: None,
+            cursor_header: None,
             sidebar_cursor_seen: None,
             sidebar_scroll: 0,
             filter: Input::default(),
@@ -594,6 +598,7 @@ impl App {
                         "{name} is an invitation: Enter or a click again joins it; its menu (right click, m) has \"Leave\" to turn it down."
                     ));
                 }
+                self.cursor_header = None;
                 self.cursor_room = Some(room_id);
                 return;
             }
@@ -670,6 +675,7 @@ impl App {
 
     /// The cursor and the keys go to the room just opened (or again).
     fn went_to_room(&mut self, room_id: &str) {
+        self.cursor_header = None;
         self.cursor_room = Some(room_id.to_owned());
         self.focus = Focus::Composer;
         self.filtering = false;
@@ -729,6 +735,7 @@ impl App {
             .iter()
             .find(|entry| entry.id == room)
             .map_or_else(|| "The room".to_owned(), |entry| entry.name.clone());
+        self.cursor_header = None;
         self.cursor_room = Some(room);
         self.notice = Some(format!("{name} is there: marked in the list."));
     }
@@ -1588,6 +1595,18 @@ impl App {
     }
 
     fn on_sidebar_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
+        // On a section's header, Enter folds or unfolds it, and the keys
+        // that are about a room have none.
+        if !self.filtering && self.section_cursor().is_some() {
+            match key.code {
+                KeyCode::Enter => return self.fold_cursor_section(),
+                KeyCode::Char('p' | 'l' | 'M' | 'i' | 'g') => {
+                    self.notice = Some("Move to a room first (↑ ↓).".to_owned());
+                    return;
+                }
+                _ => {}
+            }
+        }
         match key.code {
             KeyCode::Up => self.move_cursor(-1),
             KeyCode::Down => self.move_cursor(1),
@@ -1613,10 +1632,13 @@ impl App {
             _ if self.filtering && self.filter.edit(key) => self.snap_cursor_to_filter(),
             KeyCode::Char('/') => {
                 self.filtering = true;
+                self.cursor_header = None;
                 self.filter.clear();
             }
             KeyCode::Char('k') => self.move_cursor(-1),
             KeyCode::Char('j') => self.move_cursor(1),
+            KeyCode::Char('K') => self.jump_section(-1),
+            KeyCode::Char('J') => self.jump_section(1),
             KeyCode::Char('p') => {
                 if let Some(room_id) = self.cursor_room.clone() {
                     self.toggle_pin(&room_id, commands);
@@ -2515,6 +2537,50 @@ mod tests {
     }
 
     #[test]
+    fn finding_a_room_by_name_looks_through_all_chats() {
+        // A read room of each account: the unread view lists neither,
+        // and one account's list not the other's.
+        let mut app = two_accounts();
+        let mut rooms = app.state.rooms.clone();
+        for room in &mut rooms {
+            room.unread = 0;
+            room.mentions = 0;
+        }
+        let name_of = |account: usize| {
+            let room = rooms.iter().find(|room| room.account == account);
+            room.expect("a room of each account").name.clone()
+        };
+        let (here, there) = (name_of(0), name_of(1));
+        app.on_update(Update::Rooms(rooms));
+        let find = |app: &mut App, name: &str| {
+            app.on_event(Event::Key(KeyEvent::new(
+                KeyCode::Char('k'),
+                KeyModifiers::CONTROL,
+            )));
+            for c in name.chars() {
+                app.on_event(key(KeyCode::Char(c)));
+            }
+            row_names(app)
+        };
+
+        app.focus = Focus::Sidebar;
+        app.on_event(key(KeyCode::Char('U')));
+        assert!(!row_names(&app).contains(&here));
+        assert!(find(&mut app, &here).contains(&here));
+        // Esc ends it, and the unread view is as it was.
+        app.on_event(key(KeyCode::Esc));
+        assert!(app.state.unread_only && !row_names(&app).contains(&here));
+        app.on_event(key(KeyCode::Char('U')));
+
+        app.set_account_filter(Some(0));
+        assert!(!row_names(&app).contains(&there));
+        assert!(find(&mut app, &there).contains(&there));
+        app.on_event(key(KeyCode::Esc));
+        assert_eq!(app.state.account_filter, Some(0));
+        assert!(!row_names(&app).contains(&there));
+    }
+
+    #[test]
     fn the_unread_view_lists_only_unread_chats_of_all_accounts() {
         let mut app = two_accounts();
         let mut rooms = app.state.rooms.clone();
@@ -3117,6 +3183,65 @@ mod tests {
                 SidebarRow::Room { index: 2 },
             ]
         );
+    }
+
+    #[test]
+    fn a_section_folded_by_key_unfolds_by_key_and_the_cursor_jumps_between_sections() {
+        // Rows: ROOMS, Lunch Club, Dev Chat, PEOPLE, Amy Winter.
+        let mut app = app();
+        app.focus = Focus::Sidebar;
+        app.cursor_room = Some("!c".into());
+        let press = |app: &mut App, c| app.on_event(key(KeyCode::Char(c)));
+
+        // z folds the room's section and leaves the cursor on its
+        // header; z or Enter there brings the rooms back.
+        press(&mut app, 'z');
+        assert_eq!(row_names(&app)[0], "ROOMS (folded)");
+        let rooms = app.section_cursor().expect("on the header");
+        press(&mut app, 'z');
+        assert_eq!(row_names(&app)[0], "ROOMS");
+        assert_eq!(app.section_cursor(), Some(rooms.clone()));
+        assert!(app.on_event(key(KeyCode::Enter)).is_empty());
+        assert_eq!(row_names(&app)[0], "ROOMS (folded)");
+        assert_eq!(app.state.open_room, None);
+        // The keys about a room have none there.
+        assert!(press(&mut app, 'p').is_empty());
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("room first"))
+        );
+
+        // J and K go from header to header, folded or not, and stop at
+        // the list's ends.
+        press(&mut app, 'J');
+        let people = app.section_cursor().expect("on the next header");
+        assert_ne!(people, rooms);
+        press(&mut app, 'J');
+        assert_eq!(app.section_cursor(), Some(people.clone()));
+        press(&mut app, 'K');
+        assert_eq!(app.section_cursor(), Some(rooms.clone()));
+        press(&mut app, 'K');
+        assert_eq!(app.section_cursor(), Some(rooms.clone()));
+
+        // Down from a header is the first room under it (here past the
+        // folded rooms), up from one the room above it.
+        app.on_event(key(KeyCode::Down));
+        assert_eq!(app.section_cursor(), None);
+        assert_eq!(app.cursor_room.as_deref(), Some("!b"));
+        // From a room, K is its own section's header.
+        press(&mut app, 'K');
+        assert_eq!(app.section_cursor(), Some(people.clone()));
+        press(&mut app, 'K');
+        press(&mut app, 'z');
+        press(&mut app, 'J');
+        app.on_event(key(KeyCode::Up));
+        assert_eq!(app.cursor_room.as_deref(), Some("!c"));
+
+        // Opening a room takes the cursor to it.
+        press(&mut app, 'K');
+        click_row(&mut app, "Amy Winter");
+        assert_eq!(app.section_cursor(), None);
     }
 
     #[test]
