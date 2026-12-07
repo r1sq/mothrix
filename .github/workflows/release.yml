@@ -2,7 +2,8 @@
 #
 # A release of the terminal client, when a tag `vX.Y.Z` naming Cargo.toml's
 # version is pushed: the Linux binary and .deb, the Windows .exe
-# (cross-compiled with MinGW, as it is tried), signed for the self-updater
+# (cross-compiled with MinGW, as it is tried), and the desktop GUI for
+# Linux (which does not update itself), signed for the self-updater
 # (crates/mothrix-core/src/update.rs) and published. Every installed copy
 # will offer it, so signing runs in the "release" environment: add required
 # reviewers there (Settings > Environments) to make publishing take an
@@ -51,11 +52,19 @@ jobs:
           }
       - name: Windows
         run: cargo build --release --locked -p mothrix-tui --target x86_64-pc-windows-gnu
+      # The desktop GUI as one program (docs/desktop.md): nsh's runner and
+      # the screens of desktop/, packed into mothrix-gui. nsh comes from
+      # its release, checked against the sha256 in dev/fetch-nsh.sh.
+      - name: Desktop GUI (Linux)
+        run: |
+          nsh=$(dev/fetch-nsh.sh | tail -1)
+          PATH="$nsh:$PATH" dev/gui-build.sh --locked
       - name: The release's files
         run: |
           version=${GITHUB_REF_NAME#v}
           mkdir dist
           cp target/release/mothrix "dist/mothrix-$version-x86_64-linux"
+          cp target/release/mothrix-gui "dist/mothrix-gui-$version-x86_64-linux"
           cp target/x86_64-pc-windows-gnu/release/mothrix.exe "dist/mothrix-$version-x86_64-windows.exe"
       # The package's mothrix leaves updating to the package manager; only
       # the terminal crate is built again for it.
@@ -126,4 +135,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "mothrix ${GITHUB_REF_NAME#v}" \
-            --notes "The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight."
+            --notes "The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. The desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6) is new and does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight."

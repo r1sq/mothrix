@@ -2,7 +2,9 @@
 
 Built on the iPhone's nsh screens ([nsh-spike.md](nsh-spike.md)). The
 terminal client stays as it is; this is a second way to use the same
-accounts. No release carries it yet: it is built from the source.
+accounts. From the release after 0.5.0 on, a release carries it for
+Linux (`mothrix-gui-VERSION-x86_64-linux`, one file to make executable
+and start); it does not update itself.
 
 ## How it is put together
 
@@ -59,8 +61,12 @@ accounts. No release carries it yet: it is built from the source.
 ## Building it
 
 ```sh
-dev/gui-build.sh      # target/release/mothrix-gui, one file (about 100 MB)
+dev/gui-build.sh      # target/release/mothrix-gui, one file (about 120 MB)
 ```
+
+`dev/fetch-nsh.sh` fetches the nsh it is made with (Linux x86_64, checked
+against a sha256 written there) and prints the folder to put on `PATH`.
+The release workflow on GitHub builds it the same way.
 
 It runs where GTK 4 and WebKitGTK 6 are installed (Debian, Ubuntu:
 `libgtk-4-1 libwebkitgtk-6.0-4`; Arch: `gtk4 webkitgtk-6.0`); nsh is only
