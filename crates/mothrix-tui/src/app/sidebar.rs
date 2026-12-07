@@ -55,6 +55,112 @@ pub struct SidebarLine {
     pub action: HitAction,
 }
 
+/// Where the room list's cursor is: on a room (its key), on the header
+/// of a section or an account (what a click on it folds), or nowhere yet.
+/// Everything that asks where it is or moves it goes by the lines drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
+    #[default]
+    Nowhere,
+    Room(String),
+    Header(String),
+}
+
+impl Cursor {
+    /// The room it is on; none while it is on a header.
+    pub fn room(&self) -> Option<&str> {
+        match self {
+            Self::Room(room) => Some(room),
+            Self::Nowhere | Self::Header(_) => None,
+        }
+    }
+
+    /// The header it is on, as what a click on it folds.
+    pub fn header(&self) -> Option<&str> {
+        match self {
+            Self::Header(key) => Some(key),
+            Self::Nowhere | Self::Room(_) => None,
+        }
+    }
+
+    pub fn on_header(&self) -> bool {
+        self.header().is_some()
+    }
+
+    /// Whether `line` is the one it is on.
+    pub fn is_on(&self, line: &SidebarLine) -> bool {
+        match (self, &line.action) {
+            (Self::Room(room), HitAction::OpenRoom(other)) => room == other,
+            (Self::Header(key), HitAction::ToggleSection(other)) => key == other,
+            _ => false,
+        }
+    }
+
+    /// Which of `lines` it is on, if that one is listed.
+    pub fn at(&self, lines: &[SidebarLine]) -> Option<usize> {
+        lines.iter().position(|line| self.is_on(line))
+    }
+
+    /// One room up or down: from a room to the next one listed (staying
+    /// at the ends), from a header to the room above or under it, from
+    /// nowhere (or a line no longer listed) to the first or last room.
+    fn step(&mut self, lines: &[SidebarLine], delta: isize) {
+        let room_of = |line: &SidebarLine| match &line.action {
+            HitAction::OpenRoom(room) => Some(room.clone()),
+            _ => None,
+        };
+        let next = match (self.at(lines), delta < 0) {
+            (Some(at), true) => lines[..at].iter().rev().find_map(room_of),
+            (Some(at), false) => lines[at + 1..].iter().find_map(room_of),
+            (None, true) => lines.iter().rev().find_map(room_of),
+            (None, false) => lines.iter().find_map(room_of),
+        };
+        match next {
+            Some(room) => *self = Self::Room(room),
+            // No room that way: it stays, unless what it was on is gone.
+            None if self.at(lines).is_none() => *self = Self::Nowhere,
+            None => {}
+        }
+    }
+
+    /// To the header of the next section (or account) down or up the
+    /// list, folded or not. From a room, up is its own section's header.
+    fn jump(&mut self, lines: &[SidebarLine], delta: isize) {
+        let key_of = |line: &SidebarLine| match &line.action {
+            HitAction::ToggleSection(key) => Some(key.clone()),
+            _ => None,
+        };
+        let next = match (self.at(lines), delta < 0) {
+            (Some(at), true) => lines[..at].iter().rev().find_map(key_of),
+            (Some(at), false) => lines[at + 1..].iter().find_map(key_of),
+            (None, true) => lines.iter().rev().find_map(key_of),
+            (None, false) => lines.iter().find_map(key_of),
+        };
+        if let Some(key) = next {
+            *self = Self::Header(key);
+        }
+    }
+
+    /// Stay on a listed line: when its room was folded away, filtered out
+    /// or is gone, or its header is, it goes to the first room listed.
+    fn keep_listed(&mut self, lines: &[SidebarLine]) {
+        if self.at(lines).is_none() {
+            *self = Self::Nowhere;
+            self.step(lines, 1);
+        }
+    }
+
+    /// The account the line it is on belongs to, where each account has
+    /// its own lines: the account's header above it.
+    fn account(&self, lines: &[SidebarLine]) -> Option<usize> {
+        let at = self.at(lines)?;
+        lines[..=at].iter().rev().find_map(|line| match line.row {
+            SidebarRow::Account { index } => Some(index),
+            _ => None,
+        })
+    }
+}
+
 impl App {
     /// The sidebar as it is drawn, line by line.
     pub fn sidebar_lines(&self) -> Vec<SidebarLine> {
@@ -108,20 +214,9 @@ impl App {
     /// cursor, but only when the cursor moved, so that the mouse wheel can
     /// scroll the list freely.
     pub fn follow_sidebar_cursor(&mut self, lines: &[SidebarLine], height: usize) {
-        // A header's mark begins with a line end, which no room id has.
-        let header = self.section_cursor();
-        let at = match &header {
-            Some(key) => Some(format!("\n{key}")),
-            None => self.cursor_room.clone(),
-        };
-        if at != self.sidebar_cursor_seen {
-            self.sidebar_cursor_seen = at;
-            let cursor_row = lines.iter().position(|line| match (&header, &line.action) {
-                (Some(key), HitAction::ToggleSection(title)) => title == key,
-                (None, HitAction::OpenRoom(room)) => Some(room) == self.cursor_room.as_ref(),
-                _ => false,
-            });
-            if let Some(row) = cursor_row {
+        if self.cursor != self.sidebar_cursor_seen {
+            self.sidebar_cursor_seen = self.cursor.clone();
+            if let Some(row) = self.cursor.at(lines) {
                 if row < self.sidebar_scroll + 1 {
                     self.sidebar_scroll = row.saturating_sub(1);
                 } else if row >= self.sidebar_scroll + height {
@@ -132,12 +227,34 @@ impl App {
         self.sidebar_scroll = self.sidebar_scroll.min(lines.len().saturating_sub(height));
     }
 
-    /// Keep the cursor on a listed room: when its room was folded away,
-    /// filtered out or is gone, it moves to the first one listed.
+    /// Keep the cursor on a listed line (see [`Cursor::keep_listed`]).
     pub(super) fn keep_cursor_listed(&mut self) {
-        let ids = self.visible_room_ids();
-        if !self.cursor_room.as_ref().is_some_and(|id| ids.contains(id)) {
-            self.cursor_room = ids.first().cloned();
+        let lines = self.sidebar_lines();
+        self.cursor.keep_listed(&lines);
+    }
+
+    /// The room a key of the room list is about: the one under the
+    /// cursor. On a header (or with no room listed) there is none, and
+    /// the user is told.
+    pub(super) fn room_under_cursor(&mut self) -> Option<String> {
+        let room = self.cursor.room().map(str::to_owned);
+        if room.is_none() {
+            self.notice = Some("Move to a room first (↑ ↓).".to_owned());
+        }
+        room
+    }
+
+    /// The account the cursor's line belongs to.
+    pub(super) fn cursor_account(&self) -> Option<usize> {
+        match &self.cursor {
+            Cursor::Nowhere => None,
+            Cursor::Room(id) => self
+                .state
+                .rooms
+                .iter()
+                .find(|room| room.id == *id)
+                .map(|room| room.account),
+            Cursor::Header(_) => self.cursor.account(&self.sidebar_lines()),
         }
     }
 
@@ -211,30 +328,24 @@ impl App {
         self.keep_cursor_listed();
     }
 
-    /// The header the cursor rests on, as what a click on it folds;
-    /// nothing once that header is no longer listed.
-    pub fn section_cursor(&self) -> Option<String> {
-        let key = self.cursor_header.as_ref()?;
-        self.sidebar_lines()
-            .iter()
-            .any(|line| matches!(&line.action, HitAction::ToggleSection(title) if title == key))
-            .then(|| key.clone())
-    }
-
     /// Fold the section the sidebar cursor is in, or fold or unfold the
     /// one whose header it is on. The cursor stays on (or goes to) that
     /// header, so that the same key brings the rooms back.
     pub(super) fn fold_cursor_section(&mut self) {
-        let title = self.section_cursor().or_else(|| {
-            self.cursor_room
-                .as_ref()
-                .and_then(|id| self.state.rooms.iter().find(|room| room.id == *id))
-                .map(|room| self.fold_key(Some(room.account), &self.section_of(room)))
-        });
+        let title = match &self.cursor {
+            Cursor::Header(key) => Some(key.clone()),
+            Cursor::Room(id) => self
+                .state
+                .rooms
+                .iter()
+                .find(|room| room.id == *id)
+                .map(|room| self.fold_key(Some(room.account), &self.section_of(room))),
+            Cursor::Nowhere => None,
+        };
         match title {
             Some(title) => {
                 self.toggle_section(&title);
-                self.cursor_header = Some(title);
+                self.cursor = Cursor::Header(title);
                 if self.state.unread_only {
                     self.notice = Some("The unread view folds nothing (U for all chats).".into());
                 }
@@ -249,15 +360,13 @@ impl App {
     /// sorted by it, so the first press only turns that on.
     pub(super) fn move_room_in_section(&mut self, down: bool) {
         use mothrix_core::prefs::SortMode;
-        let room = self
-            .cursor_room
-            .as_ref()
-            .and_then(|id| self.state.rooms.iter().find(|room| room.id == *id));
-        let Some(room) = room else {
-            self.notice = Some("Move to a room first (↑ ↓).".to_owned());
+        let Some(id) = self.room_under_cursor() else {
             return;
         };
-        let (id, title) = (room.id.clone(), self.section_of(room));
+        let Some(room) = self.state.rooms.iter().find(|room| room.id == id) else {
+            return;
+        };
+        let title = self.section_of(room);
         if !self.state.sections.iter().any(|own| own.name == title) {
             self.notice = Some(
                 "Only your own sections keep an order of their rooms: g puts this one into one."
@@ -305,29 +414,10 @@ impl App {
         }
     }
 
-    /// To the header of the next section (or account) down or up the
-    /// list, folded or not. From a room, up is its own section's header.
+    /// To the next or previous section's header (see [`Cursor::jump`]).
     pub(super) fn jump_section(&mut self, delta: isize) {
         let lines = self.sidebar_lines();
-        let header = self.section_cursor();
-        let at = lines.iter().position(|line| match (&header, &line.action) {
-            (Some(key), HitAction::ToggleSection(title)) => title == key,
-            (None, HitAction::OpenRoom(room)) => Some(room) == self.cursor_room.as_ref(),
-            _ => false,
-        });
-        let key_of = |line: &SidebarLine| match &line.action {
-            HitAction::ToggleSection(title) => Some(title.clone()),
-            _ => None,
-        };
-        let next = match (at, delta < 0) {
-            (Some(at), true) => lines[..at].iter().rev().find_map(key_of),
-            (Some(at), false) => lines[at + 1..].iter().find_map(key_of),
-            (None, true) => lines.iter().rev().find_map(key_of),
-            (None, false) => lines.iter().find_map(key_of),
-        };
-        if let Some(key) = next {
-            self.cursor_header = Some(key);
-        }
+        self.cursor.jump(&lines, delta);
     }
 
     /// Show rooms and people in one section, or in two.
@@ -349,51 +439,18 @@ impl App {
             .collect()
     }
 
+    /// One room up or down (see [`Cursor::step`]).
     pub(super) fn move_cursor(&mut self, delta: isize) {
-        // From a header: the room under it, or the one above.
-        if let Some(key) = self.section_cursor() {
-            let lines = self.sidebar_lines();
-            let at = lines
-                .iter()
-                .position(
-                    |line| matches!(&line.action, HitAction::ToggleSection(title) if *title == key),
-                )
-                .unwrap_or(0);
-            let room_of = |line: &SidebarLine| match &line.action {
-                HitAction::OpenRoom(room) => Some(room.clone()),
-                _ => None,
-            };
-            let room = match delta < 0 {
-                true => lines[..at].iter().rev().find_map(room_of),
-                false => lines[at + 1..].iter().find_map(room_of),
-            };
-            if let Some(room) = room {
-                self.cursor_room = Some(room);
-                self.cursor_header = None;
-            }
-            return;
-        }
-        self.cursor_header = None;
-        let ids = self.visible_room_ids();
-        if ids.is_empty() {
-            self.cursor_room = None;
-            return;
-        }
-        let current = self
-            .cursor_room
-            .as_ref()
-            .and_then(|id| ids.iter().position(|candidate| candidate == id));
-        let next = match current {
-            Some(index) => (index as isize + delta).clamp(0, ids.len() as isize - 1) as usize,
-            None if delta < 0 => ids.len() - 1,
-            None => 0,
-        };
-        self.cursor_room = Some(ids[next].clone());
+        let lines = self.sidebar_lines();
+        self.cursor.step(&lines, delta);
     }
 
     /// While filtering, keep the cursor on a room that is still listed,
     /// and the list at its top.
     pub(super) fn snap_cursor_to_filter(&mut self) {
+        if self.cursor.on_header() {
+            self.cursor = Cursor::Nowhere;
+        }
         self.keep_cursor_listed();
         self.sidebar_scroll = 0;
     }
@@ -678,19 +735,19 @@ mod tests {
     #[test]
     fn the_cursor_moves_on_when_its_room_goes_away() {
         let mut app = app();
-        app.cursor_room = Some("work/!b".into());
+        app.cursor = Cursor::Room("work/!b".into());
         app.on_update(Update::Rooms(vec![
             room("!x", "Lunch Club", 0),
             room("work/!a", "Standup", 1),
         ]));
-        assert_eq!(app.cursor_room.as_deref(), Some("!x"));
+        assert_eq!(app.cursor.room(), Some("!x"));
     }
 
     #[test]
     fn the_list_scrolls_to_the_cursor_only_when_it_moved() {
         let mut app = app();
         let lines = app.sidebar_lines();
-        app.cursor_room = Some("work/!b".into());
+        app.cursor = Cursor::Room("work/!b".into());
         app.follow_sidebar_cursor(&lines, 3);
         assert_eq!(app.sidebar_scroll, 5);
         // The wheel scrolls freely while the cursor stays.

@@ -243,8 +243,8 @@ impl App {
             self.clear_selection();
             self.focus = super::Focus::Sidebar;
         }
-        if self.cursor_room.as_deref() == Some(room_id) {
-            self.cursor_room = None;
+        if self.cursor.room() == Some(room_id) {
+            self.cursor = super::Cursor::Nowhere;
         }
         self.drafts.remove(room_id);
         self.state_dirty = true;

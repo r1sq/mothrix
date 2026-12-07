@@ -381,7 +381,6 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let height = list.height as usize;
     app.follow_sidebar_cursor(&lines, height);
-    let header_cursor = app.section_cursor();
     let width = list.width as usize;
     let bold = Modifier::BOLD;
     let badge_style = |badge: Badge| {
@@ -409,7 +408,7 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
         let badge = line.badge.text();
         // The cursor on a header (J, K, z), as on a room.
         let mark = match &line.action {
-            HitAction::ToggleSection(key) if focused && header_cursor.as_ref() == Some(key) => "›",
+            HitAction::ToggleSection(_) if focused && app.cursor.is_on(&line) => "›",
             _ => " ",
         };
         let drawn = match &line.row {
@@ -451,9 +450,7 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
             SidebarRow::Room { index } => {
                 let room = &app.state.rooms[*index];
                 let is_open = app.state.open_room.as_deref() == Some(room.id.as_str());
-                let is_cursor = focused
-                    && header_cursor.is_none()
-                    && app.cursor_room.as_deref() == Some(room.id.as_str());
+                let is_cursor = focused && app.cursor.is_on(&line);
                 let marker = if is_open {
                     "▌"
                 } else if is_cursor {

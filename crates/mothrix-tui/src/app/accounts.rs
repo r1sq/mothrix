@@ -85,9 +85,7 @@ impl crate::accounts::Frontend for App {
     }
 
     fn account_hint(&self) -> Option<usize> {
-        let cursor = self.cursor_room.as_ref()?;
-        let room = self.state.rooms.iter().find(|room| room.id == *cursor)?;
-        Some(room.account)
+        self.cursor_account()
     }
 
     fn account_gone(&mut self, closed: bool) {
@@ -157,7 +155,7 @@ impl App {
             self.cancel_compose();
             self.focus = Focus::Sidebar;
         }
-        self.cursor_room = None;
+        self.cursor = super::Cursor::Nowhere;
         let last = self.state.accounts.len().saturating_sub(1);
         if let Some(dialog) = self.overlays.get_mut::<AccountsDialog>() {
             dialog.cursor = dialog.cursor.min(last);

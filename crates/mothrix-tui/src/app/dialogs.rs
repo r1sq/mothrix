@@ -151,8 +151,7 @@ impl App {
 
     /// Ask which section the room under the sidebar cursor should go in.
     pub(super) fn open_section_picker(&mut self) {
-        let Some(room_id) = self.cursor_room.clone() else {
-            self.notice = Some("Move to a room first.".to_owned());
+        let Some(room_id) = self.room_under_cursor() else {
             return;
         };
         if !self.state.prefs.mixed_list {
@@ -225,7 +224,7 @@ impl App {
             RoomMenuItem::Open => self.open(menu.room_id, commands),
             RoomMenuItem::Pin => self.toggle_pin(&menu.room_id, commands),
             RoomMenuItem::Section => {
-                self.cursor_room = Some(menu.room_id);
+                self.cursor = Cursor::Room(menu.room_id);
                 self.open_section_picker();
             }
             RoomMenuItem::Priority => self.toggle_low_priority(&menu.room_id, commands),
@@ -1440,7 +1439,7 @@ mod tests {
     fn rooms_go_into_own_sections_of_the_mixed_list() {
         let mut app = chat();
         app.focus = Focus::Sidebar;
-        app.cursor_room = Some("!b".into());
+        app.cursor = Cursor::Room("!b".into());
         app.on_event(key(KeyCode::Char('g')));
         assert!(
             app.state.prefs.mixed_list,
@@ -1466,7 +1465,7 @@ mod tests {
         );
 
         // The other room joins the same section through the list.
-        app.cursor_room = Some("!a".into());
+        app.cursor = Cursor::Room("!a".into());
         app.on_event(key(KeyCode::Char('g')));
         assert_eq!(app.section_picker_rows()[0], ("Work".to_owned(), false));
         app.on_event(key(KeyCode::Enter));
@@ -1502,7 +1501,7 @@ mod tests {
         assert_eq!(rooms(&app), [a.clone(), b.clone()]);
 
         // The first press only turns the own order on: as they were put in.
-        app.cursor_room = Some("!b".into());
+        app.cursor = Cursor::Room("!b".into());
         app.on_event(key(KeyCode::Char('>')));
         assert_eq!(app.state.prefs.sort, SortMode::Own);
         assert!(app.state.config_dirty);
@@ -1514,7 +1513,7 @@ mod tests {
         app.on_event(key(KeyCode::Char('>')));
         assert_eq!(app.state.sections[0].rooms, ["!a", "!b"]);
         assert_eq!(rooms(&app), [a.clone(), b.clone()]);
-        assert_eq!(app.cursor_room.as_deref(), Some("!b"));
+        assert_eq!(app.cursor.room(), Some("!b"));
         app.on_event(key(KeyCode::Char('>')));
         assert_eq!(app.state.sections[0].rooms, ["!a", "!b"]);
         app.on_event(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
@@ -1524,7 +1523,7 @@ mod tests {
 
         // A room of no own section has no place to move to.
         assert!(app.assign_section("!a", None));
-        app.cursor_room = Some("!a".into());
+        app.cursor = Cursor::Room("!a".into());
         app.notice = None;
         app.on_event(key(KeyCode::Char('<')));
         assert!(

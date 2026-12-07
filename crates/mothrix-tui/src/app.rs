@@ -47,7 +47,7 @@ pub use emoji_picker::{CELL_WIDTH, EmojiPicker, GridRow, PickFor, reveal as emoj
 
 pub use overlay::{Overlay, Overlays, RecoveryKey, ResetPrompt, SettingsDialog};
 
-pub use sidebar::{Badge, SidebarRow};
+pub use sidebar::{Badge, Cursor, SidebarRow};
 
 pub use roominfo::{InfoAction, InfoConfirm, InfoInput, InfoMode, RoomInfo};
 
@@ -347,13 +347,10 @@ pub struct App {
     reopen: Option<String>,
     /// Drafts or the open room changed; the main loop saves them.
     pub state_dirty: bool,
-    /// Room id the sidebar cursor is on (keyboard navigation).
-    pub cursor_room: Option<String>,
-    /// The section or account header the cursor rests on instead of a
-    /// room, by what a click on it folds (see [`App::section_cursor`]).
-    pub cursor_header: Option<String>,
+    /// Where the room list's cursor is (keyboard navigation).
+    pub cursor: Cursor,
     /// Cursor position the sidebar last scrolled into view.
-    pub sidebar_cursor_seen: Option<String>,
+    pub sidebar_cursor_seen: Cursor,
     pub sidebar_scroll: usize,
     pub filter: Input,
     pub filtering: bool,
@@ -452,9 +449,8 @@ impl App {
             drafts: HashMap::new(),
             reopen: None,
             state_dirty: false,
-            cursor_room: None,
-            cursor_header: None,
-            sidebar_cursor_seen: None,
+            cursor: Cursor::Nowhere,
+            sidebar_cursor_seen: Cursor::Nowhere,
             sidebar_scroll: 0,
             filter: Input::default(),
             filtering: false,
@@ -598,8 +594,7 @@ impl App {
                         "{name} is an invitation: Enter or a click again joins it; its menu (right click, m) has \"Leave\" to turn it down."
                     ));
                 }
-                self.cursor_header = None;
-                self.cursor_room = Some(room_id);
+                self.cursor = Cursor::Room(room_id);
                 return;
             }
             Opening::Opened { previous, .. } => previous,
@@ -675,8 +670,7 @@ impl App {
 
     /// The cursor and the keys go to the room just opened (or again).
     fn went_to_room(&mut self, room_id: &str) {
-        self.cursor_header = None;
-        self.cursor_room = Some(room_id.to_owned());
+        self.cursor = Cursor::Room(room_id.to_owned());
         self.focus = Focus::Composer;
         self.filtering = false;
         self.filter.clear();
@@ -735,8 +729,7 @@ impl App {
             .iter()
             .find(|entry| entry.id == room)
             .map_or_else(|| "The room".to_owned(), |entry| entry.name.clone());
-        self.cursor_header = None;
-        self.cursor_room = Some(room);
+        self.cursor = Cursor::Room(room);
         self.notice = Some(format!("{name} is there: marked in the list."));
     }
 
@@ -1544,6 +1537,7 @@ impl App {
                 self.focus = Focus::Sidebar;
                 self.filtering = true;
                 self.filter.clear();
+                self.snap_cursor_to_filter();
                 return;
             }
             KeyCode::Char('t') if ctrl => {
@@ -1595,17 +1589,11 @@ impl App {
     }
 
     fn on_sidebar_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
-        // On a section's header, Enter folds or unfolds it, and the keys
-        // that are about a room have none.
-        if !self.filtering && self.section_cursor().is_some() {
-            match key.code {
-                KeyCode::Enter => return self.fold_cursor_section(),
-                KeyCode::Char('p' | 'l' | 'M' | 'i' | 'g' | '<' | '>') => {
-                    self.notice = Some("Move to a room first (↑ ↓).".to_owned());
-                    return;
-                }
-                _ => {}
-            }
+        // On a section's header, Enter folds or unfolds it. The keys that
+        // are about a room ask for the one under the cursor
+        // (`room_under_cursor`), which is none there.
+        if !self.filtering && self.cursor.on_header() && key.code == KeyCode::Enter {
+            return self.fold_cursor_section();
         }
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
@@ -1616,8 +1604,9 @@ impl App {
             KeyCode::Enter => {
                 let ids = self.visible_room_ids();
                 let target = self
-                    .cursor_room
-                    .clone()
+                    .cursor
+                    .room()
+                    .map(str::to_owned)
                     .filter(|id| ids.contains(id))
                     .or_else(|| ids.first().cloned());
                 if let Some(room_id) = target {
@@ -1635,8 +1624,8 @@ impl App {
             _ if self.filtering && self.filter.edit(key) => self.snap_cursor_to_filter(),
             KeyCode::Char('/') => {
                 self.filtering = true;
-                self.cursor_header = None;
                 self.filter.clear();
+                self.snap_cursor_to_filter();
             }
             KeyCode::Char('k') => self.move_cursor(-1),
             KeyCode::Char('j') => self.move_cursor(1),
@@ -1645,12 +1634,12 @@ impl App {
             KeyCode::Char('K') => self.jump_section(-1),
             KeyCode::Char('J') => self.jump_section(1),
             KeyCode::Char('p') => {
-                if let Some(room_id) = self.cursor_room.clone() {
+                if let Some(room_id) = self.room_under_cursor() {
                     self.toggle_pin(&room_id, commands);
                 }
             }
             KeyCode::Char('l') => {
-                if let Some(room_id) = self.cursor_room.clone() {
+                if let Some(room_id) = self.room_under_cursor() {
                     self.toggle_low_priority(&room_id, commands);
                 }
             }
@@ -1660,7 +1649,7 @@ impl App {
             KeyCode::Char('U') => self.toggle_unread_only(),
             // Notifications of the room: all, mentions only, muted.
             KeyCode::Char('M') => {
-                let cursor = self.cursor_room.clone();
+                let cursor = self.room_under_cursor();
                 if let Some(room) = self
                     .state
                     .rooms
@@ -1676,7 +1665,7 @@ impl App {
                 }
             }
             KeyCode::Char('i') => {
-                if let Some(room_id) = self.cursor_room.clone() {
+                if let Some(room_id) = self.room_under_cursor() {
                     self.open_room_info(room_id, commands);
                 }
             }
@@ -2506,7 +2495,7 @@ mod tests {
         app.on_event(key(KeyCode::Char('a')));
         assert_eq!(row_names(&app), ["ROOMS", "Standup", "PEOPLE", "Boss"]);
         // The cursor moved along to a room that is listed.
-        assert_eq!(app.cursor_room.as_deref(), Some("work/!a"));
+        assert_eq!(app.cursor.room(), Some("work/!a"));
         assert_eq!(app.active_account(), 1);
         app.on_event(Event::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)));
         assert_eq!(app.state.account_filter, None);
@@ -2517,7 +2506,7 @@ mod tests {
     fn folding_a_section_of_one_account_leaves_the_others_open() {
         let mut app = two_accounts();
         // The cursor is in the first account's ROOMS.
-        app.cursor_room = Some("!a".into());
+        app.cursor = Cursor::Room("!a".into());
         app.focus = Focus::Sidebar;
         app.on_event(key(KeyCode::Char('z')));
         assert_eq!(
@@ -2856,7 +2845,7 @@ mod tests {
         );
         // Nothing was asked that one Enter would answer: the first asks.
         app.focus = Focus::Sidebar;
-        assert_eq!(app.cursor_room.as_deref(), Some("!party"));
+        assert_eq!(app.cursor.room(), Some("!party"));
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
         assert_eq!(app.state.open_room, None);
         let commands = app.on_event(key(KeyCode::Enter));
@@ -2878,7 +2867,7 @@ mod tests {
         });
         app.on_update(Update::Rooms(rooms));
         app.focus = Focus::Sidebar;
-        app.cursor_room = Some("!party".into());
+        app.cursor = Cursor::Room("!party".into());
         app
     }
 
@@ -2891,7 +2880,7 @@ mod tests {
         app.on_event(key(KeyCode::Down));
         assert!(app.state.invitation_asked().is_none());
         app.on_event(key(KeyCode::Up));
-        assert_eq!(app.cursor_room.as_deref(), Some("!party"));
+        assert_eq!(app.cursor.room(), Some("!party"));
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
         assert_eq!(app.state.open_room.as_deref(), Some("!a"));
         // Enter right again joins.
@@ -2944,7 +2933,7 @@ mod tests {
         app.on_update(Update::Rooms(rooms.clone()));
         assert_eq!(app.state.open_room.as_deref(), Some("!a"));
         assert_eq!(app.composer.text(), "still writing here");
-        assert_eq!(app.cursor_room.as_deref(), Some("!new"));
+        assert_eq!(app.cursor.room(), Some("!new"));
         assert_eq!(
             app.notice.as_deref(),
             Some("Book Club is there: marked in the list.")
@@ -3195,17 +3184,21 @@ mod tests {
         // Rows: ROOMS, Lunch Club, Dev Chat, PEOPLE, Amy Winter.
         let mut app = app();
         app.focus = Focus::Sidebar;
-        app.cursor_room = Some("!c".into());
+        app.cursor = Cursor::Room("!c".into());
         let press = |app: &mut App, c| app.on_event(key(KeyCode::Char(c)));
 
         // z folds the room's section and leaves the cursor on its
         // header; z or Enter there brings the rooms back.
         press(&mut app, 'z');
         assert_eq!(row_names(&app)[0], "ROOMS (folded)");
-        let rooms = app.section_cursor().expect("on the header");
+        let rooms = app
+            .cursor
+            .header()
+            .map(str::to_owned)
+            .expect("on the header");
         press(&mut app, 'z');
         assert_eq!(row_names(&app)[0], "ROOMS");
-        assert_eq!(app.section_cursor(), Some(rooms.clone()));
+        assert_eq!(app.cursor.header().map(str::to_owned), Some(rooms.clone()));
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
         assert_eq!(row_names(&app)[0], "ROOMS (folded)");
         assert_eq!(app.state.open_room, None);
@@ -3217,36 +3210,55 @@ mod tests {
                 .is_some_and(|notice| notice.contains("room first"))
         );
 
+        // Shift+arrows too (as < and >): no room is moved, and the sort
+        // order is not turned to the own one.
+        let sort = app.state.prefs.sort;
+        for code in [KeyCode::Down, KeyCode::Up] {
+            app.notice = None;
+            app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::SHIFT)));
+            assert!(
+                app.notice
+                    .as_deref()
+                    .is_some_and(|n| n.contains("room first"))
+            );
+            assert_eq!(app.state.prefs.sort, sort);
+            assert_eq!(app.cursor.header().map(str::to_owned), Some(rooms.clone()));
+        }
+
         // J and K go from header to header, folded or not, and stop at
         // the list's ends.
         press(&mut app, 'J');
-        let people = app.section_cursor().expect("on the next header");
+        let people = app
+            .cursor
+            .header()
+            .map(str::to_owned)
+            .expect("on the next header");
         assert_ne!(people, rooms);
         press(&mut app, 'J');
-        assert_eq!(app.section_cursor(), Some(people.clone()));
+        assert_eq!(app.cursor.header().map(str::to_owned), Some(people.clone()));
         press(&mut app, 'K');
-        assert_eq!(app.section_cursor(), Some(rooms.clone()));
+        assert_eq!(app.cursor.header().map(str::to_owned), Some(rooms.clone()));
         press(&mut app, 'K');
-        assert_eq!(app.section_cursor(), Some(rooms.clone()));
+        assert_eq!(app.cursor.header().map(str::to_owned), Some(rooms.clone()));
 
         // Down from a header is the first room under it (here past the
         // folded rooms), up from one the room above it.
         app.on_event(key(KeyCode::Down));
-        assert_eq!(app.section_cursor(), None);
-        assert_eq!(app.cursor_room.as_deref(), Some("!b"));
+        assert_eq!(app.cursor.header().map(str::to_owned), None);
+        assert_eq!(app.cursor.room(), Some("!b"));
         // From a room, K is its own section's header.
         press(&mut app, 'K');
-        assert_eq!(app.section_cursor(), Some(people.clone()));
+        assert_eq!(app.cursor.header().map(str::to_owned), Some(people.clone()));
         press(&mut app, 'K');
         press(&mut app, 'z');
         press(&mut app, 'J');
         app.on_event(key(KeyCode::Up));
-        assert_eq!(app.cursor_room.as_deref(), Some("!c"));
+        assert_eq!(app.cursor.room(), Some("!c"));
 
         // Opening a room takes the cursor to it.
         press(&mut app, 'K');
         click_row(&mut app, "Amy Winter");
-        assert_eq!(app.section_cursor(), None);
+        assert_eq!(app.cursor.header().map(str::to_owned), None);
     }
 
     #[test]
@@ -3254,7 +3266,7 @@ mod tests {
         let mut app = app();
         app.focus = Focus::Sidebar;
         app.state.rooms[2].unread = 3;
-        app.cursor_room = Some(app.state.rooms[0].id.clone());
+        app.cursor = Cursor::Room(app.state.rooms[0].id.clone());
         app.on_event(key(KeyCode::Char('z')));
         assert_eq!(
             app.sidebar_rows(),
@@ -3271,11 +3283,14 @@ mod tests {
                 SidebarRow::Room { index: 1 },
             ]
         );
-        // The cursor left the folded section for the first room listed.
-        assert_eq!(app.cursor_room.as_ref(), Some(&app.state.rooms[1].id));
+        // The cursor left the folded rooms for their section's header;
+        // down from there is the first room listed.
+        assert!(app.cursor.on_header());
+        app.on_event(key(KeyCode::Down));
+        assert_eq!(app.cursor.room(), Some(app.state.rooms[1].id.as_str()));
         // Moving skips the folded rooms.
         app.on_event(key(KeyCode::Up));
-        assert_eq!(app.cursor_room.as_ref(), Some(&app.state.rooms[1].id));
+        assert_eq!(app.cursor.room(), Some(app.state.rooms[1].id.as_str()));
 
         // A filter finds rooms in folded sections too.
         let name = app.state.rooms[0].name.clone();
