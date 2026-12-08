@@ -2,9 +2,9 @@
 
 Built on the iPhone's nsh screens ([nsh-spike.md](nsh-spike.md)). The
 terminal client stays as it is; this is a second way to use the same
-accounts. From 0.5.1 on, a release carries it for
-Linux (`mothrix-gui-VERSION-x86_64-linux`, one file to make executable
-and start); it does not update itself.
+accounts. Releases 0.5.1 to 0.9.0 carried it for Linux
+(`mothrix-gui-VERSION-x86_64-linux`); later ones do not: build it with
+`dev/gui-build.sh` (below). It does not update itself.
 
 ![the desktop GUI: the room list beside a conversation](screenshots/desktop.png)
 

@@ -350,7 +350,7 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   all of them and merges it with the SDK's (`convert::merge_votes`).
 - **Updates** (`docs/updates.md`): only a clean release build looks
   and installs; one built with `MOTHRIX_PACKAGED` set (the `.deb` via
-  `just deb`, the PKGBUILD, the release workflow's `.deb`) only tells; a
+  `just deb`, the PKGBUILD) only tells; a
   build whose version names a commit never looks. Without a public key
   in `crates/mothrix-core/src/release_key.pub` (empty until
   `cargo run -p mothrix-release -- keygen FILE`) nothing looks either.

@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # A release of the terminal client, when a tag `vX.Y.Z` naming Cargo.toml's
-# version is pushed: the Linux binary and .deb, the Windows .exe
-# (cross-compiled with MinGW, as it is tried), and the desktop GUI for
-# Linux (which does not update itself), signed for the self-updater
-# (crates/mothrix-core/src/update.rs) and published. Every installed copy
+# version is pushed: the Linux binary and the Windows .exe (cross-compiled
+# with MinGW, as it is tried), built side by side, signed for the
+# self-updater (crates/mothrix-core/src/update.rs) and published. The
+# .deb (`just deb`) and the desktop GUI (dev/gui-build.sh) are built where
+# they are wanted, not here. Every installed copy
 # will offer it, so signing runs in the "release" environment: add required
 # reviewers there (Settings > Environments) to make publishing take an
 # approval. Nothing is built in the job that signs: the files and the
@@ -22,10 +23,11 @@ permissions:
 jobs:
   # Built on the oldest Ubuntu supported: the Linux binary runs on any
   # distribution with at least its glibc. No secrets here, and no cache:
-  # nothing from an earlier run goes into a signed build.
-  build:
+  # nothing from an earlier run goes into a signed build. Only the
+  # terminal client's crate: the rest of the workspace is not released.
+  linux:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       # With the tags: the version shown is the bare release's only when
       # the build sees its tag (crates/build-version.rs).
@@ -33,15 +35,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Rust (rust-toolchain.toml) and the Windows target
-        run: |
-          rustup toolchain install
-          rustup target add x86_64-pc-windows-gnu
-      - name: What the builds use
-        run: sudo apt-get update && sudo apt-get install -y cmake clang mingw-w64
-
-      - name: Linux
-        run: cargo build --release --locked
+      - name: Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: What the build uses
+        run: sudo apt-get update && sudo apt-get install -y cmake clang
+      - name: Build
+        run: cargo build --release --locked -p mothrix-tui
       - name: The tag is Cargo.toml's version
         run: |
           shown=$(target/release/mothrix --version)
@@ -50,32 +49,40 @@ jobs:
             echo "::error::the tag $GITHUB_REF_NAME does not name this build's version ($shown)"
             exit 1
           }
-      - name: Windows
-        run: cargo build --release --locked -p mothrix-tui --target x86_64-pc-windows-gnu
-      # The desktop GUI as one program (docs/desktop.md): nsh's runner and
-      # the screens of desktop/, packed into mothrix-gui. nsh comes from
-      # its release, checked against the sha256 in dev/fetch-nsh.sh.
-      - name: Desktop GUI (Linux)
+      - name: The release's file
         run: |
-          nsh=$(dev/fetch-nsh.sh | tail -1)
-          PATH="$nsh:$PATH" dev/gui-build.sh --locked
-      - name: The release's files
-        run: |
-          version=${GITHUB_REF_NAME#v}
           mkdir dist
-          cp target/release/mothrix "dist/mothrix-$version-x86_64-linux"
-          cp target/release/mothrix-gui "dist/mothrix-gui-$version-x86_64-linux"
-          cp target/x86_64-pc-windows-gnu/release/mothrix.exe "dist/mothrix-$version-x86_64-windows.exe"
-      # The package's mothrix leaves updating to the package manager; only
-      # the terminal crate is built again for it.
-      - name: Debian package
-        run: |
-          MOTHRIX_PACKAGED=1 cargo build --release --locked -p mothrix-tui
-          packaging/build-deb.sh
-          cp "target/mothrix_${GITHUB_REF_NAME#v}_amd64.deb" dist/
+          cp target/release/mothrix "dist/mothrix-${GITHUB_REF_NAME#v}-x86_64-linux"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist
+          name: dist-linux
+          path: dist/
+          if-no-files-found: error
+
+  # The same for Windows, at the same time.
+  windows:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rust (rust-toolchain.toml) and the Windows target
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-gnu
+      - name: What the build uses
+        run: sudo apt-get update && sudo apt-get install -y cmake clang mingw-w64
+      - name: Build
+        run: cargo build --release --locked -p mothrix-tui --target x86_64-pc-windows-gnu
+      - name: The release's file
+        run: |
+          mkdir dist
+          cp target/x86_64-pc-windows-gnu/release/mothrix.exe "dist/mothrix-${GITHUB_REF_NAME#v}-x86_64-windows.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-windows
           path: dist/
           if-no-files-found: error
 
@@ -102,10 +109,10 @@ jobs:
           path: target/release/mothrix-release
           if-no-files-found: error
 
-  # Holds the key, and runs only what the two jobs before it made: no
+  # Holds the key, and runs only what the jobs before it made: no
   # checkout, no compiler.
   release:
-    needs: [build, signer]
+    needs: [linux, windows, signer]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -114,7 +121,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist
+          pattern: dist-*
+          merge-multiple: true
           path: dist
       # Beside dist, not in it: all of dist is signed and published.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -135,4 +143,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "mothrix ${GITHUB_REF_NAME#v}" \
-            --notes "The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight."
+            --notes "The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight."

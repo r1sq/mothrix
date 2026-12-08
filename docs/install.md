@@ -10,11 +10,12 @@ dictionaries (spell checking), `mpv` (playing audio).
 ## Download
 
 Each release on [GitHub](https://github.com/r1sq/mothrix/releases) has
-the Linux binary (x86_64), a `.deb`, and the Windows `.exe`, with their
-checksums (`SHA256SUMS`). The Linux binary needs glibc 2.35 (Ubuntu
-22.04) or newer; elsewhere build it yourself or use `just static`. The
-binary and the `.exe` update themselves; the `.deb` leaves that to your
-package manager ([updates.md](updates.md)).
+the Linux binary (x86_64) and the Windows `.exe`, with their checksums
+(`SHA256SUMS`). The Linux binary needs glibc 2.35 (Ubuntu 22.04) or
+newer; elsewhere build it yourself or use `just static`. Both update
+themselves ([updates.md](updates.md)). Releases up to 0.9.0 had a `.deb`
+too; from source, `just deb` makes one (below), which leaves updating to
+your package manager.
 
 The Linux binary puts its menu entry, its icon and its man page into
 `~/.local/share` (`applications/`, `icons/hicolor/128x128/apps/`,
