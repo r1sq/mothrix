@@ -3,6 +3,14 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.9.0
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **On Omarchy, mothrix takes Omarchy's colours.** The theme `omarchy` reads the palette of the theme Omarchy has set (Omarchy 4 and 3), and changes with it while mothrix runs when you pick another theme in Omarchy. Choose it once with `Ctrl+T`, in the settings (`Alt+S`, Theme) or with `/theme omarchy`; a new install on Omarchy starts with it.
+
 ## 0.8.0
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
