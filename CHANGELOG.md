@@ -3,6 +3,27 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.9.1
+
+The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+0.8.0 and 0.9.0 were tagged but never released: what they bring comes with this release. Releases no longer carry a `.deb` or the desktop GUI; `just deb` and `dev/gui-build.sh` build them from the source ([install.md](https://github.com/r1sq/mothrix/blob/main/docs/install.md), [desktop.md](https://github.com/r1sq/mothrix/blob/main/docs/desktop.md)). If you installed the `.deb` from an earlier release, the binary updates itself from here on.
+
+### New in 0.9.0
+
+- **On Omarchy, mothrix takes Omarchy's colours.** The theme `omarchy` reads the palette of the theme Omarchy has set (Omarchy 4 and 3), and changes with it while mothrix runs when you pick another theme in Omarchy. Choose it once with `Ctrl+T`, in the settings (`Alt+S`, Theme) or with `/theme omarchy`; a new install on Omarchy starts with it.
+
+### New in 0.8.0
+
+- **Room settings.** `s` in the room info (`i` on a room, `/info`): who may join (only who is invited, who asks and is let in, anyone), who can read the history (members, all of it, since their invitation or since they joined; anyone), turning encryption on (it asks first, since it cannot be turned off), and which role may do what: write, invite, remove, ban, delete others' messages, pin, change the name, topic and picture, change these settings, and the role of new members. `↑` `↓` choose a row, `←` `→` its value, `Enter` sets it. What you may not change is shown, not offered.
+- **Roles.** `r` on someone in the room info: member, moderator or admin. mothrix says when a change cannot be taken back (giving someone your own level, lowering yourself).
+- **Letting banned people back.** The room info lists them at the end; `u` lifts the ban.
+- **Edit history.** `h` on an edited message shows how it was sent and each edit, with their times.
+
+### Changed in 0.8.0
+
+- The conversation says what a change to the room was ("set who may join: anyone", "changed roles or permissions") instead of the event's name.
+
 ## 0.9.0
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
