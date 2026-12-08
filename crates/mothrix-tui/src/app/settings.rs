@@ -426,10 +426,11 @@ impl App {
             return;
         }
         let count = Setting::ALL.len();
+        if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::ALT) {
+            return self.overlays.close::<SettingsDialog>();
+        }
         match key.code {
-            KeyCode::Esc | KeyCode::F(2) | KeyCode::Char('q') => {
-                self.overlays.close::<SettingsDialog>()
-            }
+            KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<SettingsDialog>(),
             KeyCode::Up | KeyCode::Char('k') => {
                 settings.cursor = (settings.cursor + count - 1) % count;
             }

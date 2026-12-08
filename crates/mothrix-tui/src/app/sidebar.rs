@@ -286,7 +286,7 @@ impl App {
     pub(super) fn next_account_filter(&mut self) {
         if self.state.accounts.len() < 2 {
             self.notice =
-                Some("Only one account; add one in the settings (F2, Accounts).".to_owned());
+                Some("Only one account; add one in the settings (Alt+S, Accounts).".to_owned());
             return;
         }
         let next = match self.state.account_filter {

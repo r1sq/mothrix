@@ -8,20 +8,23 @@ there is to find is in [features.md](features.md); the config file in
 
 | Key | Action |
 |-----|--------|
-| `F1`, `?` or `/help` | every key and command, narrowed by what you type (`?` not while typing) |
+| `Alt+H`, `?` or `/help` | every key and command, narrowed by what you type (`?` not while typing) |
 | `Tab` | switch between the room list and the message box |
 | `Ctrl+K` or `/` | find a room by name, among all chats (also in the unread view or with one account shown) |
 | `Ctrl+F` | search messages |
 | `Ctrl+V` | paste a picture or text from the clipboard |
-| `F2` | settings |
-| `F3` | with several accounts: all of them, or one at a time |
-| `F4` | only unread chats, or all |
-| `F5` | emoji picker: search and pick an emoji for the message box |
-| `F6` | format menu: bold, italic, strikethrough, code, code block, heading, quote, lists, link, for the word or line at the cursor |
+| `Alt+S` | settings |
+| `Alt+A` | with several accounts: all of them, or one at a time |
+| `Alt+U` | only unread chats, or all |
+| `Alt+E` | emoji picker: search and pick an emoji for the message box |
+| `Alt+M` | format menu (Markdown): bold, italic, strikethrough, code, code block, heading, quote, lists, link, for the word or line at the cursor |
 | `Alt+↑` `Alt+↓` | previous / next room (invitations are passed over) |
 | `PgUp` `PgDn` | scroll the conversation |
 | `Ctrl+T` | next theme |
 | `Ctrl+Q` or `Ctrl+C` | quit |
+
+`F1` to `F6`, the keys of earlier versions, still do what `Alt+H`, `Alt+S`,
+`Alt+A`, `Alt+U`, `Alt+E` and `Alt+M` do.
 
 **In the room list:** `↑` `↓` / `j` `k` move, `Enter` opens, `p` pins or
 unpins, `l` toggles low priority, `i` shows the room's info, `M` changes
@@ -51,7 +54,7 @@ suggestions (`↑` `↓` choose, `Tab` or `Enter` completes, `Esc` closes);
 (`Alt` with them too, and `Alt+B`, `Alt+F`, `Alt+D`; a word is letters and
 digits, or a run of other marks such as `://`); `Ctrl+W` deletes back to
 the last space, `Ctrl+U` all of it. The same keys work in every text field.
-`F6` or the `+ format` button opens the format menu: a letter (`b` bold,
+`Alt+M` or the `+ format` button opens the format menu: a letter (`b` bold,
 `i` italic, `s` strikethrough, `c` code, `k` code block, `h` heading, `q`
 quote, `l` list, `n` numbered list, `u` link) formats the word at the
 cursor, or the start of its line; doing it again takes it away. Messages
@@ -59,7 +62,7 @@ are sent as Markdown, so typing the marks yourself works the same.
 
 **With the mouse**, a double-click on a file or picture opens it (as `o`).
 
-**In the emoji picker** (`F5`, the `+ emoji` button, or `0` on the
+**In the emoji picker** (`Alt+E`, the `+ emoji` button, or `0` on the
 reaction row): type to search by name (`heart`, `party`, `tada`), arrows
 move, `PgUp` `PgDn` `Home` `End` jump, `Enter` or a click picks, `Esc`
 closes.
@@ -95,7 +98,7 @@ message box too.
 
 ## Several accounts
 
-Inside mothrix: `F2`, then **Accounts** (or `/accounts`). The dialog lists
+Inside mothrix: `Alt+S`, then **Accounts** (or `/accounts`). The dialog lists
 who is signed in, with connection and verification state; `a` adds an
 account, `r` gives one a name of its own for the tabs, `K` and `J` move
 one up or down, `d` signs one out (and deletes its data on this
@@ -116,7 +119,7 @@ mothrix logout --profile school                     # remove it again
 The first account is the profile `default`. With more than one, the room
 list gets a row of tabs: `all` shows every account under a line with its
 name (click the line to fold it), a name shows only that account; `a` in
-the room list or `F3` goes through them. What you write goes out from the
+the room list or `Alt+A` goes through them. What you write goes out from the
 account the open room belongs to, and the status bar shows who that is.
 
 An account is used by one mothrix at a time: a second one started with
@@ -153,7 +156,7 @@ in `~/.config/mothrix/words.txt`.
 ### LanguageTool
 
 For grammar and style on top of spelling, name a
-[LanguageTool](https://languagetool.org) server: in the settings (`F2`,
+[LanguageTool](https://languagetool.org) server: in the settings (`Alt+S`,
 "LanguageTool server") or as `languagetool_url = "https://lt.example.org"`
 in the config file. While you pause typing, the message box's text is sent
 to that server, so use one you trust (self-hosting is one

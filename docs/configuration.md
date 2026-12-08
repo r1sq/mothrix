@@ -1,6 +1,6 @@
 # Configuration
 
-Most of it is in the settings dialog (`F2`); this is what the file holds,
+Most of it is in the settings dialog (`Alt+S`); this is what the file holds,
 and what only the file can do: your own colours and keys.
 
 mothrix writes the file itself whenever a setting, a section or a fold
@@ -59,7 +59,7 @@ no settings until the file is put right.
   [updates.md](updates.md))
 - `long_messages` (lines before a message folds, `0` for never)
 - `unread_only` (`true`: the room list shows the unread view, as it was
-  left with `U` or `F4`)
+  left with `U` or `Alt+U`)
 - what the unread view lists besides what is unread, read or not:
   `unread_pinned` (`true`: the pinned rooms) and `unread_sections`
   (names of your own sections, like `["Work", "Family/Kids"]`; a section
@@ -118,6 +118,6 @@ Shortcuts that can get another key: `quit`, `find_room`, `search`,
 Ctrl or Alt, or is an F key, so that typing stays possible, and it must
 not be one that does something already: another shortcut's key, one that
 edits the text (`Ctrl+A`, `Ctrl+E`, `Ctrl+U`, `Ctrl+W`, `Ctrl+H`, `Ctrl+←`
-`→`, `Alt+←` `→`), `F1` (help),
+`→`, `Alt+←` `→`), `Alt+H` (help),
 `Ctrl+C` (quit) or `Alt+Enter` (a new line). A mistake in these entries
 is named in the status bar at the start.

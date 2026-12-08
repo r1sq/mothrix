@@ -96,8 +96,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/suggestions.rs` | the popup above the message box (commands, files, @, emoji, spelling) |
 | `app/emoji_picker.rs` | the emoji picker dialog: search, the grid by group, reacting or putting one in |
 | `app/actions.rs` | what can be done to the selected message, with keys and labels |
-| `app/format_menu.rs` | the format menu (`F6`, `+ format`), and double-clicks opening files and pictures (tests) |
-| `app/help.rs` | the help dialog (`F1`, `?`, `/help`): the rebindable shortcuts and slash commands from their tables, the rest written there |
+| `app/format_menu.rs` | the format menu (`Alt+M`, `+ format`), and double-clicks opening files and pictures (tests) |
+| `app/help.rs` | the help dialog (`Alt+H`, `?`, `/help`): the rebindable shortcuts and slash commands from their tables, the rest written there |
 | `app/dialogs.rs` | search, spelling, sections, the room menu |
 | `app/effects.rs` | `Effect`: what `App` asks of the world outside |
 | `app/viewport.rs` | which lines of the conversation are in view |
@@ -412,7 +412,7 @@ target/debug/mothrix --snapshot 16 --room lunch \
 ```
 
 In a key script, words are typed and names in angle brackets are keys:
-`<enter> <tab> <esc> <up> <down> <space> <f1> <f2> <f3> <f4> <f5> <f6> <c-f>`; `<wait>` pauses
+`<enter> <tab> <esc> <up> <down> <space> <f1>` … `<f6>`, `<c-f>` (Ctrl), `<a-s>` (Alt); `<wait>` pauses
 two seconds. Keys start two seconds after the room opened, one every 150
 ms. `--room` takes the room of that name or key, else the only one whose
 name or key contains it (never the first of several); `--say` is refused without

@@ -1507,7 +1507,7 @@ impl App {
 
     fn on_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
         // A key bound in the config stands for the built-in one.
-        let key = crate::keys::translate(&self.keymap, key);
+        let key = crate::keys::f_key_alias(crate::keys::translate(&self.keymap, key));
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 
@@ -1515,7 +1515,7 @@ impl App {
         // (quitting still works).
         let quitting = ctrl && matches!(key.code, KeyCode::Char('q' | 'c'));
         // The help opens over any dialog, and closes again.
-        if key.code == KeyCode::F(1) {
+        if alt && !ctrl && key.code == KeyCode::Char('h') {
             return self.toggle_help();
         }
         if !quitting && self.overlay_key(key, commands) {
@@ -1553,17 +1553,17 @@ impl App {
                 commands.push(Command::ClipboardPaste);
                 return;
             }
-            KeyCode::F(2) => {
+            KeyCode::Char('s') if alt => {
                 self.overlays.open(SettingsDialog::default());
                 return;
             }
-            KeyCode::F(3) => return self.next_account_filter(),
-            KeyCode::F(4) => return self.toggle_unread_only(),
-            KeyCode::F(5) => {
+            KeyCode::Char('a') if alt => return self.next_account_filter(),
+            KeyCode::Char('u') if alt => return self.toggle_unread_only(),
+            KeyCode::Char('e') if alt => {
                 self.open_emoji_picker(PickFor::Insert);
                 return;
             }
-            KeyCode::F(6) => return self.open_format_menu_at_composer(),
+            KeyCode::Char('m') if alt => return self.open_format_menu_at_composer(),
             KeyCode::Up if alt => return self.open_neighbour(-1, commands),
             KeyCode::Down if alt => return self.open_neighbour(1, commands),
             KeyCode::PageUp => {
@@ -1953,7 +1953,7 @@ impl App {
                         .map(|(name, _, _)| format!("/{name}"))
                         .collect();
                     self.notice = Some(format!(
-                        "No such command (a message that starts with a slash: type //). There are: {}. F1 says what each does.",
+                        "No such command (a message that starts with a slash: type //). There are: {}. Alt+H says what each does.",
                         names.join(", ")
                     ));
                 }
@@ -2610,7 +2610,7 @@ mod tests {
         app.on_hit(HitAction::OpenRoom("work/!z".into()), &mut commands);
         assert_eq!(row_names(&app), ["UNREAD", "Amy Winter", "Boss"]);
 
-        // F4 leads back to everything.
+        // Alt+U leads back to everything.
         app.on_event(Event::Key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE)));
         assert!(row_names(&app).contains(&"Lunch Club".to_owned()));
     }
@@ -2977,6 +2977,33 @@ mod tests {
         app.on_event(with(KeyCode::Delete, KeyModifiers::CONTROL));
         assert_eq!(app.composer.text(), "");
         assert_eq!(app.focus, Focus::Composer);
+    }
+
+    #[test]
+    fn alt_letters_open_the_dialogs_and_the_f_keys_still_do() {
+        let mut app = chat();
+        let alt = |c| Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT));
+        type_text(&mut app, "hi");
+        app.on_event(alt('s'));
+        assert!(app.overlays.is_open::<SettingsDialog>());
+        app.on_event(alt('s'));
+        assert!(!app.overlays.is_open::<SettingsDialog>());
+        app.on_event(key(KeyCode::F(2)));
+        assert!(app.overlays.is_open::<SettingsDialog>());
+        // The help opens over a dialog, and closes again.
+        app.on_event(alt('h'));
+        assert!(app.overlays.is_open::<help::Help>());
+        app.on_event(key(KeyCode::F(1)));
+        assert!(!app.overlays.is_open::<help::Help>());
+        app.on_event(key(KeyCode::Esc));
+        app.on_event(alt('e'));
+        assert!(app.overlays.is_open::<emoji_picker::EmojiPicker>());
+        app.on_event(key(KeyCode::Esc));
+        app.on_event(alt('m'));
+        assert!(app.overlays.is_open::<format_menu::FormatMenu>());
+        app.on_event(key(KeyCode::Esc));
+        // None of them typed its letter.
+        assert_eq!(app.composer.text(), "hi");
     }
 
     #[test]

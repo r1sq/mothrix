@@ -42,7 +42,7 @@ Everything the terminal client can do, by topic. Keys and commands are in
   click `sort:` below the list)
 - Spaces: their rooms are listed under the space's name, subspaces one
   level below
-- Unread view: `U`, `F4` or the `unread` button shows only chats with
+- Unread view: `U`, `Alt+U` or the `unread` button shows only chats with
   something new, from all accounts and sections in one list, mentions
   first. It can list pinned rooms (settings, "Unread view") and own
   sections you mark (`u` in the sections dialog, `G`) too, read or not,
@@ -117,8 +117,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - `@` and a few letters suggests room members; `Tab` makes it a real
   mention that notifies them
 - `:name` suggests emoji (`:tada` → 🎉), the ones you take most first; an
-  emoji picker (`F5`) with every emoji by group and a search line
-- A format menu (`F6`, `+ format`): bold, italic, strikethrough, code,
+  emoji picker (`Alt+E`) with every emoji by group and a search line
+- A format menu (`Alt+M`, `+ format`): bold, italic, strikethrough, code,
   code blocks, headings, quotes, lists and links for the word or line at
   the cursor
 - A double-click on a file or picture opens it
@@ -189,9 +189,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Seven colour themes, by default `mothrix` (the logo's colours), and
   your own (see [configuration.md](configuration.md)); the terminal's own
   background is left alone
-- A help (`F1`, `?` or `/help`) with every key and command, narrowed by
+- A help (`Alt+H`, `?` or `/help`) with every key and command, narrowed by
   what you type, showing your own key bindings too
-- A settings dialog (`F2`) for theme, room order, pictures,
+- A settings dialog (`Alt+S`) for theme, room order, pictures,
   notifications, spell checking, and the rest; it says which mothrix
   this is (the version, and the commit for a build that is not a
   release), as `mothrix --version` does

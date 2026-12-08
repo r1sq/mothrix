@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The format menu (`F6`, the `+ format` button): Markdown for the message
+//! The format menu (`Alt+M`, the `+ format` button): Markdown for the message
 //! box, applied at the cursor ([`crate::format`]).
 
 use super::*;

@@ -3,7 +3,7 @@
 //! The emoji picker: every emoji by group under the ones the user takes
 //! most, a search line above them, a grid to move in. It reacts to a
 //! message (opened from the reaction bar) or puts the emoji into the
-//! message box (the `+ emoji` button, `F5`).
+//! message box (the `+ emoji` button, `Alt+E`).
 
 use std::sync::OnceLock;
 

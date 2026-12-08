@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The help dialog (`F1`, `?`, `/help`): every key and command, in
+//! The help dialog (`Alt+H`, `?`, `/help`): every key and command, in
 //! sections, narrowed by what is typed. The shortcuts that can be rebound
 //! and the slash commands come from their own tables ([`crate::keys::ACTIONS`]
 //! with the user's bindings, [`COMMANDS`]); the rest is written here, and
@@ -107,7 +107,7 @@ const MESSAGE_BOX: &[(&str, &str)] = &[
         "stop replying or editing; else leave the thread, or go to the room list",
     ),
     (
-        "F6 or + format",
+        "Alt+M or + format",
         "format the word or line at the cursor (b bold, i italic, k code block …)",
     ),
 ];
@@ -209,7 +209,7 @@ impl App {
             what: what.to_owned(),
         };
         let mut lines = vec![HelpLine::Section("Everywhere")];
-        lines.push(entry("F1  ?  /help", "this help (? not while typing)"));
+        lines.push(entry("Alt+H  ?  /help", "this help (? not while typing)"));
         for (name, built_in) in crate::keys::ACTIONS {
             let Some(built_in) = crate::keys::parse_key(built_in) else {
                 continue;
@@ -279,7 +279,7 @@ impl App {
             return;
         };
         match key.code {
-            KeyCode::Esc | KeyCode::F(1) => self.overlays.close::<Help>(),
+            KeyCode::Esc => self.overlays.close::<Help>(),
             KeyCode::Up => help.scroll = help.scroll.saturating_sub(1),
             KeyCode::Down => help.scroll += 1,
             KeyCode::PageUp => help.scroll = help.scroll.saturating_sub(10),
@@ -366,9 +366,10 @@ mod tests {
     #[test]
     fn own_bindings_show_next_to_the_built_in_key() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        let config = std::collections::BTreeMap::from([("search".to_owned(), "alt+s".to_owned())]);
+        let config = std::collections::BTreeMap::from([("search".to_owned(), "alt+x".to_owned())]);
         app.keymap = crate::keys::keymap(&config).0;
-        assert!(text(&app).contains("Ctrl+F or Alt+S | search messages"));
+        assert!(text(&app).contains("Ctrl+F or Alt+X | search messages"));
+        assert!(text(&app).contains("Alt+S | settings"));
     }
 
     #[test]

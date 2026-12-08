@@ -12,11 +12,11 @@ pub const ACTIONS: [(&str, &str); 14] = [
     ("quit", "ctrl+q"),
     ("find_room", "ctrl+k"),
     ("search", "ctrl+f"),
-    ("settings", "f2"),
-    ("accounts", "f3"),
-    ("unread", "f4"),
-    ("emoji", "f5"),
-    ("format", "f6"),
+    ("settings", "alt+s"),
+    ("accounts", "alt+a"),
+    ("unread", "alt+u"),
+    ("emoji", "alt+e"),
+    ("format", "alt+m"),
     ("theme", "ctrl+t"),
     ("paste", "ctrl+v"),
     ("previous_room", "alt+up"),
@@ -25,10 +25,29 @@ pub const ACTIONS: [(&str, &str); 14] = [
     ("scroll_up", "pageup"),
 ];
 
+/// The F keys that were the shortcuts before the Alt ones, and still work
+/// as them: F1 the help, F2 to F6 those of [`ACTIONS`]. A binding of an F
+/// key in the config comes first.
+pub fn f_key_alias(key: KeyEvent) -> KeyEvent {
+    let letter = match key.code {
+        KeyCode::F(1) => 'h',
+        KeyCode::F(2) => 's',
+        KeyCode::F(3) => 'a',
+        KeyCode::F(4) => 'u',
+        KeyCode::F(5) => 'e',
+        KeyCode::F(6) => 'm',
+        _ => return key,
+    };
+    if !key.modifiers.is_empty() {
+        return key;
+    }
+    KeyEvent::new(KeyCode::Char(letter), KeyModifiers::ALT)
+}
+
 /// Keys with a meaning that is not among [`ACTIONS`] and would be lost to
 /// a binding: (the key, what it does, as the refusal says it).
 const FIXED: [(&str, &str); 3] = [
-    ("f1", "opens the help"),
+    ("alt+h", "opens the help"),
     ("ctrl+c", "quits"),
     ("alt+enter", "starts a new line"),
 ];
@@ -201,7 +220,7 @@ mod tests {
     #[test]
     fn the_keys_for_help_quitting_and_a_new_line_are_not_given_away() {
         let configured = [
-            ("search", "f1"),
+            ("search", "alt+h"),
             ("emoji", "ctrl+c"),
             ("format", "alt+enter"),
             ("theme", "alt+t"),
@@ -212,7 +231,7 @@ mod tests {
         let (map, problems) = keymap(&configured);
         assert_eq!(map.len(), 1, "{problems:?}");
         for said in [
-            "'f1' opens the help",
+            "'alt+h' opens the help",
             "'ctrl+c' quits",
             "'alt+enter' starts",
         ] {

@@ -2,7 +2,7 @@
 
 The release files from GitHub (the Linux binary and the Windows `.exe`)
 look for a newer release 10 seconds after starting and then once a day,
-through the proxy setting. The settings (`F2`, **Updates**, or
+through the proxy setting. The settings (`Alt+S`, **Updates**, or
 `updates = false` in `config.toml`) turn that off. When there is one, the
 status line says so once. Installing always takes asking: `/update` (or
 `mothrix update` in a shell) downloads it, checks it and puts it in

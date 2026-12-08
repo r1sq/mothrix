@@ -1550,7 +1550,7 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
             "↑↓ Enter open · U unread · p pin · s sort · z fold · m mix · g section · "
         }
         Focus::Timeline => "↑↓ select · r reply · a react · c copy · e edit · d delete · ",
-        Focus::Composer => "Alt+Enter new line · ↑ select message · ^F search · F2 settings · ",
+        Focus::Composer => "Alt+Enter new line · ↑ select message · ^F search · Alt+S settings · ",
     };
     let theme_label = format!("^T {} ", theme.name);
     let search_label = " search ";

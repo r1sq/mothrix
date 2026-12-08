@@ -34,7 +34,7 @@ pub struct Config {
     #[serde(default)]
     pub account: String,
     /// The room list shows only chats with something unread, as it was
-    /// left (`U`, `F4`).
+    /// left (`U`, `Alt+U`).
     #[serde(default)]
     pub unread_only: bool,
     /// The order of the accounts, as profile names. Accounts not named

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Markdown formats for the message box (the format menu, `F6`), applied
+//! Markdown formats for the message box (the format menu, `Alt+M`), applied
 //! where the cursor is, since a terminal gives programs no selection:
 //! around the word at the cursor, or at the start of its line. Applying a
 //! format that is there already takes it away again.

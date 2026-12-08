@@ -84,7 +84,7 @@ Your homeserver needs sliding sync (Synapse and Continuwuity have it).
 Packages, a static build, and Windows and macOS: [docs/install.md](docs/install.md).
 
 Once it runs: `Tab` switches between the room list and the message box,
-`Ctrl+K` finds a room, `F2` opens the settings, and `/` in the message box
+`Ctrl+K` finds a room, `Alt+S` opens the settings, and `/` in the message box
 lists the commands. More in [docs/usage.md](docs/usage.md).
 
 ## On the iPhone

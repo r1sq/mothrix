@@ -133,21 +133,22 @@ Usage:
                                         (110x36)
   mothrix --help | --version
 
-Inside mothrix (F1 or ? shows every key and command):
+Inside mothrix (Alt+H or ? shows every key and command):
   mouse        click a room, a message, a link, a poll answer, a reaction or
                the message box; right-click a room for its menu; wheel scrolls
   Tab          switch between the room list and the message box
   Ctrl+K       find a room             Alt+Up/Down   previous / next room
-  Ctrl+F       search messages         F2            settings, accounts
-  F3           with several accounts: show all, or one at a time
-  F4           only unread chats, or all
-  F5           all emoji: search, pick one for the message box
-  F6           format the word or line at the cursor (bold, code, lists …)
+  Ctrl+F       search messages         Alt+S         settings, accounts
+  Alt+A        with several accounts: show all, or one at a time
+  Alt+U        only unread chats, or all
+  Alt+E        all emoji: search, pick one for the message box
+  Alt+M        format the word or line at the cursor (bold, code, lists …)
+               (F1 to F6 still work for Alt+H, S, A, U, E, M)
   PgUp/PgDn    scroll the conversation Ctrl+T        next colour theme
   Enter        open room / send        Ctrl+Q, Ctrl+C  quit
   room list    p pin, l low priority, s sort, i room info, M notifications,
                m mix rooms and people, g section, z fold, a accounts,
-               U only unread chats (pinned rooms and sections too: F2, G)
+               U only unread chats (pinned rooms and sections too: Alt+S, G)
   messages     Up from the message box selects one; then r reply, a react,
                c copy, e edit, d delete, o open, t thread, p pin, f forward,
                u first new message, x more (long text, all who reacted);
@@ -1648,6 +1649,11 @@ fn script_keys(script: &str) -> std::collections::VecDeque<Event> {
             Some(name) if name.starts_with("c-") && name.len() == 3 => {
                 let c = name.chars().last().unwrap_or(' ');
                 keys.push_back(press(KeyCode::Char(c), KeyModifiers::CONTROL));
+                continue;
+            }
+            Some(name) if name.starts_with("a-") && name.len() == 3 => {
+                let c = name.chars().last().unwrap_or(' ');
+                keys.push_back(press(KeyCode::Char(c), KeyModifiers::ALT));
                 continue;
             }
             _ => {
