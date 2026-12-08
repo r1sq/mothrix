@@ -73,6 +73,9 @@ pub enum SectionEdit {
 pub struct SectionPicker {
     pub room_id: String,
     pub cursor: usize,
+    /// What the cursor was put on: sections another device adds or
+    /// removes meanwhile move it to another row, and it follows.
+    pub on: Option<SectionRow>,
     /// The name of a new section being typed.
     pub naming: Option<Input>,
 }
@@ -482,7 +485,27 @@ impl App {
         }
     }
 
+    /// Put the picker's cursor back on what it was put on, wherever the
+    /// sections moved that since (or where it was, when that is gone).
+    pub fn follow_section_picker(&mut self) {
+        let rows = self.section_picker_rows().len();
+        let Some(picker) = self.overlays.get::<SectionPicker>() else {
+            return;
+        };
+        let (cursor, on) = (picker.cursor, picker.on.clone());
+        let found = on.and_then(|on| {
+            (0..rows).find(|&index| self.section_picker_row(index).as_ref() == Some(&on))
+        });
+        let cursor = found.unwrap_or(cursor.min(rows.saturating_sub(1)));
+        let on = self.section_picker_row(cursor);
+        if let Some(picker) = self.overlays.get_mut::<SectionPicker>() {
+            picker.cursor = cursor;
+            picker.on = on;
+        }
+    }
+
     pub(super) fn on_section_key(&mut self, key: KeyEvent) {
+        self.follow_section_picker();
         let rows = self.section_picker_rows().len();
         let Some(picker) = self.overlays.get_mut::<SectionPicker>() else {
             return;
@@ -512,9 +535,13 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q' | 'g') => self.overlays.close::<SectionPicker>(),
             KeyCode::Up | KeyCode::Char('k') => {
                 picker.cursor = picker.cursor.checked_sub(1).unwrap_or(rows - 1);
+                picker.on = None;
+                self.follow_section_picker();
             }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
                 picker.cursor = (picker.cursor + 1) % rows;
+                picker.on = None;
+                self.follow_section_picker();
             }
             KeyCode::Enter | KeyCode::Char(' ') => {
                 let index = picker.cursor;
@@ -1435,6 +1462,38 @@ mod tests {
         app.on_event(key(KeyCode::Esc));
         assert_eq!(app.state.prefs.languagetool_url, "http://lt.test:8010");
         assert!(app.overlays.is_open::<SettingsDialog>());
+    }
+
+    #[test]
+    fn the_section_picker_keeps_the_section_another_device_moved() {
+        let mut app = chat();
+        app.state.rooms.push(RoomEntry {
+            id: "!c".into(),
+            ..RoomEntry::default()
+        });
+        app.assign_section("!a", Some("Family"));
+        app.assign_section("!c", Some("Work"));
+        app.focus = Focus::Sidebar;
+        app.cursor = Cursor::Room("!b".into());
+        app.on_event(key(KeyCode::Char('g')));
+        app.on_event(key(KeyCode::Down));
+        let at = |app: &App| {
+            let picker = app.overlays.get::<SectionPicker>().unwrap();
+            app.section_picker_row(picker.cursor)
+        };
+        assert_eq!(at(&app), Some(SectionRow::Section("Work".into())));
+        // Another device takes "Family" away: "Work" is the first row now.
+        let accounts = app.state.accounts.clone();
+        app.state
+            .sections
+            .remove("Family", &mut app.state.folded, &accounts);
+        app.on_event(key(KeyCode::Enter));
+        assert!(
+            app.state.sections[0].name == "Work"
+                && app.state.sections[0].rooms.contains(&"!b".to_owned()),
+            "{:?}",
+            app.state.sections
+        );
     }
 
     #[test]

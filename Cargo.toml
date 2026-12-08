@@ -29,6 +29,7 @@ anyhow = "1"
 dirs = "6"
 rpassword = "7"
 unicode-width = "0.2"
+unicode-segmentation = "1"
 textwrap = "0.16"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }

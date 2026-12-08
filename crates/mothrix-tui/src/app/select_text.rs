@@ -81,9 +81,13 @@ impl ScreenText {
                 continue;
             };
             let left = self.area.x;
-            let from = if y == first.y { first.x - left } else { 0 };
+            let from = if y == first.y {
+                first.x.saturating_sub(left)
+            } else {
+                0
+            };
             let to = if y == last.y {
-                last.x - left
+                last.x.saturating_sub(left)
             } else {
                 self.area.width.saturating_sub(1)
             };

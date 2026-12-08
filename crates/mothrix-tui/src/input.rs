@@ -6,6 +6,7 @@
 //! so fields edit and look the same everywhere.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Debug, Default)]
 pub struct Input {
@@ -132,14 +133,38 @@ impl Input {
         }
     }
 
+    /// Where the characters the screen draws as one begin (a letter with
+    /// its accent, an emoji with its skin tone or joined to others), as
+    /// char indices, and the end.
+    fn boundaries(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(0).chain(self.text.graphemes(true).scan(0, |at, grapheme| {
+            *at += grapheme.chars().count();
+            Some(*at)
+        }))
+    }
+
+    fn grapheme_before(&self) -> usize {
+        self.boundaries()
+            .take_while(|at| *at < self.cursor)
+            .last()
+            .unwrap_or(0)
+    }
+
+    fn grapheme_after(&self) -> usize {
+        self.boundaries()
+            .find(|at| *at > self.cursor)
+            .unwrap_or(self.len_chars())
+    }
+
     pub fn backspace(&mut self) {
         if self.cursor == 0 {
             return;
         }
-        let start = self.byte_index(self.cursor - 1);
+        let from = self.grapheme_before();
+        let start = self.byte_index(from);
         let end = self.byte_index(self.cursor);
         self.text.replace_range(start..end, "");
-        self.cursor -= 1;
+        self.cursor = from;
     }
 
     pub fn delete(&mut self) {
@@ -147,16 +172,16 @@ impl Input {
             return;
         }
         let start = self.byte_index(self.cursor);
-        let end = self.byte_index(self.cursor + 1);
+        let end = self.byte_index(self.grapheme_after());
         self.text.replace_range(start..end, "");
     }
 
     pub fn left(&mut self) {
-        self.cursor = self.cursor.saturating_sub(1);
+        self.cursor = self.grapheme_before();
     }
 
     pub fn right(&mut self) {
-        self.cursor = (self.cursor + 1).min(self.len_chars());
+        self.cursor = self.grapheme_after().min(self.len_chars());
     }
 
     pub fn home(&mut self) {
@@ -386,6 +411,24 @@ mod tests {
         input.set_cursor(1);
         assert_eq!(input.view(20), ("日本語です".to_owned(), 2));
         assert_eq!(input.masked().view(20), ("•••••".to_owned(), 1));
+    }
+
+    #[test]
+    fn an_emoji_drawn_as_one_is_stepped_over_and_deleted_as_one() {
+        let mut input = Input::default();
+        // A thumb with a skin tone, then a family joined of four.
+        input.insert_str("👍🏽x👨‍👩‍👧‍👦");
+        input.backspace();
+        assert_eq!(input.text(), "👍🏽x");
+        input.left();
+        input.left();
+        assert_eq!(input.cursor(), 0);
+        input.right();
+        input.insert('a');
+        assert_eq!(input.text(), "👍🏽ax");
+        input.home();
+        input.delete();
+        assert_eq!(input.text(), "ax");
     }
 
     #[test]

@@ -207,7 +207,12 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::ResetPrompt(ResetPrompt(input, _)) => draw_reset(frame, app, area, &input),
             Overlay::RoomMenu(menu) => draw_room_menu(frame, app, area, menu),
             Overlay::SectionManager(manager) => draw_section_manager(frame, app, area, manager),
-            Overlay::SectionPicker(picker) => draw_sections(frame, app, area, picker),
+            Overlay::SectionPicker(_) => {
+                app.follow_section_picker();
+                if let Some(picker) = app.overlays.get::<SectionPicker>().cloned() {
+                    draw_sections(frame, app, area, picker);
+                }
+            }
             Overlay::Search(search) => draw_search(frame, app, area, search),
             Overlay::Verify(state) => draw_verify(frame, app, area, state),
             Overlay::EmojiPicker(picker) => draw_emoji_picker(frame, app, area, picker),
@@ -927,36 +932,55 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
 // Composer
 // ---------------------------------------------------------------------------
 
+/// The cells ratatui draws `grapheme` in: the width of all of it, so an
+/// emoji with a skin tone, or several joined, is two.
+fn grapheme_cells(grapheme: &str) -> usize {
+    match grapheme {
+        "\n" => 0,
+        _ => unicode_width::UnicodeWidthStr::width(grapheme),
+    }
+}
+
 /// Break the composer text into rows of at most `width` cells and locate the
-/// cursor: returns (rows, cursor row, cursor column in cells).
+/// cursor: returns (rows, cursor row, cursor column in cells). Characters
+/// drawn as one (graphemes) are laid out as one.
 fn composer_layout(text: &str, cursor: usize, width: u16) -> (Vec<String>, usize, u16) {
+    use unicode_segmentation::UnicodeSegmentation;
     let width = width.max(1) as usize;
     let mut rows = vec![String::new()];
     let mut used = 0usize;
     let (mut cursor_row, mut cursor_col) = (0usize, 0u16);
-    for (index, c) in text.chars().enumerate() {
+    let mut index = 0;
+    for grapheme in text.graphemes(true) {
+        let chars = grapheme.chars().count();
+        let here = (index..index + chars).contains(&cursor);
+        index += chars;
         // A line break stays at the end of its row (it is not drawn), so
         // that positions in the rows still add up to positions in the text.
-        if c == '\n' {
-            if index == cursor {
+        if grapheme == "\n" || grapheme == "\r\n" {
+            if here {
                 cursor_row = rows.len() - 1;
                 cursor_col = used as u16;
             }
-            rows.last_mut().expect("rows is never empty").push(c);
+            rows.last_mut()
+                .expect("rows is never empty")
+                .push_str(grapheme);
             rows.push(String::new());
             used = 0;
             continue;
         }
-        let w = crate::inline::cells(c);
+        let w = grapheme_cells(grapheme);
         if used + w > width {
             rows.push(String::new());
             used = 0;
         }
-        if index == cursor {
+        if here {
             cursor_row = rows.len() - 1;
             cursor_col = used as u16;
         }
-        rows.last_mut().expect("rows is never empty").push(c);
+        rows.last_mut()
+            .expect("rows is never empty")
+            .push_str(grapheme);
         used += w;
     }
     if cursor >= text.chars().count() {
@@ -974,8 +998,13 @@ fn draw_composer(frame: &mut Frame, app: &mut App, area: Rect) {
     let theme = app.theme;
     let focused = app.focus == Focus::Composer;
     let title_color = if focused { theme.accent } else { theme.dim };
-    let title_room = (area.width as usize)
-        .saturating_sub(POLL_BUTTON.width() + FILE_BUTTON.width() + EMOJI_BUTTON.width() + 10);
+    let title_room = (area.width as usize).saturating_sub(
+        FORMAT_BUTTON.width()
+            + POLL_BUTTON.width()
+            + FILE_BUTTON.width()
+            + EMOJI_BUTTON.width()
+            + 10,
+    );
     let (title, cancellable) = match &app.compose {
         Compose::Message
             if app.state.open_thread.as_deref() == Some(crate::matrix::PINNED_VIEW) =>
@@ -1183,13 +1212,13 @@ pub fn composer_index_at(text: &str, width: u16, row: usize, column: u16) -> usi
     let before: usize = rows[..row].iter().map(|line| line.chars().count()).sum();
     let mut used = 0;
     let mut within = 0;
-    for c in rows[row].chars() {
-        let w = crate::inline::cells(c);
-        if c == '\n' || used + w > column as usize {
+    for grapheme in unicode_segmentation::UnicodeSegmentation::graphemes(rows[row].as_str(), true) {
+        let w = grapheme_cells(grapheme);
+        if grapheme.starts_with('\n') || grapheme == "\r\n" || used + w > column as usize {
             break;
         }
         used += w;
-        within += 1;
+        within += grapheme.chars().count();
     }
     before + within
 }
@@ -3051,6 +3080,10 @@ fn draw_edit_history(
     };
     let shown = usize::from(inner.height.saturating_sub(2));
     let first = state.scroll.min(lines.len().saturating_sub(shown));
+    // Kept as drawn, so that ↑ moves at once after ↓ past the end.
+    if let Some(dialog) = app.overlays.get_mut::<crate::app::EditHistory>() {
+        dialog.scroll = first;
+    }
     for (offset, line) in lines.into_iter().skip(first).take(shown).enumerate() {
         put(frame, Paragraph::new(line), line_at(inner, offset as u16));
     }
@@ -3059,6 +3092,14 @@ fn draw_edit_history(
         Paragraph::new(Span::styled(" ↑↓ scroll · Esc close", dim)),
         line_at(inner, inner.height.saturating_sub(1)),
     );
+}
+
+/// The first row of a list drawn from the second row of `inner` to the
+/// one above its last (the help's), so that the cursor's row is shown: a
+/// row nobody sees is not one a key acts on.
+fn first_shown(inner: Rect, cursor: usize) -> usize {
+    let shown = usize::from(inner.height.saturating_sub(2)).max(1);
+    cursor.saturating_sub(shown - 1)
 }
 
 /// The dialog for putting a room into one of the user's own sections.
@@ -3079,13 +3120,15 @@ fn draw_sections(frame: &mut Frame, app: &mut App, area: Rect, picker: SectionPi
     let dim = Style::new().fg(theme.dim);
     let new_row = app.state.sections.len();
 
-    for (index, (label, current)) in rows.iter().enumerate() {
+    let first = first_shown(inner, picker.cursor);
+    for (index, (label, current)) in rows.iter().enumerate().skip(first) {
         let row = Rect {
-            y: inner.y + 1 + index as u16,
+            y: inner.y + 1 + (index - first) as u16,
             height: 1,
             ..inner
         };
-        if row.y >= inner.bottom() {
+        // The last row is the help's.
+        if row.y >= inner.bottom().saturating_sub(1) {
             break;
         }
         let mut style = Style::new().fg(theme.fg);
@@ -3213,13 +3256,15 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
             .map(|(label, _)| label.width())
             .sum::<usize>();
 
-    for (index, section) in sections.iter().enumerate() {
+    let first = first_shown(inner, manager.cursor);
+    for (index, section) in sections.iter().enumerate().skip(first) {
         let row = Rect {
-            y: inner.y + 1 + index as u16,
+            y: inner.y + 1 + (index - first) as u16,
             height: 1,
             ..inner
         };
-        if row.y >= inner.bottom() {
+        // The last row is the help's.
+        if row.y >= inner.bottom().saturating_sub(1) {
             break;
         }
         if let Some(input) = manager
@@ -4304,6 +4349,23 @@ mod tests {
     }
 
     #[test]
+    fn the_section_dialog_scrolls_to_the_row_its_keys_act_on() {
+        let mut app = sample();
+        for n in 0..30 {
+            app.assign_section("!dev", Some(&format!("Section {n:02}")));
+        }
+        app.open_section_manager(0);
+        // Up from the first wraps to the last: it is drawn.
+        app.on_event(crossterm::event::Event::Key(
+            crossterm::event::KeyCode::Up.into(),
+        ));
+        let screen = render_to_text(&mut app, 100, 24);
+        let last = app.state.sections.last().unwrap().name.clone();
+        assert!(screen.contains(&last), "{screen}");
+        assert!(screen.contains("↑↓"), "the help stays: {screen}");
+    }
+
+    #[test]
     fn a_section_marked_in_its_dialog_stays_in_the_unread_view() {
         let mut app = sample();
         app.state.prefs.mixed_list = true;
@@ -4800,7 +4862,11 @@ mod tests {
         click(&mut app, "r Reply", &screen);
         assert_eq!(app.focus, Focus::Composer);
         let screen = render_to_text(&mut app, 110, 34);
-        assert!(screen.contains("Reply to Ben: Pizza it is"), "{screen}");
+        // Cut to leave the buttons their room.
+        assert!(
+            screen.contains("Reply to Ben: P… · Esc cancels ─"),
+            "{screen}"
+        );
         // Clicking the title cancels the reply.
         click(&mut app, "Reply to Ben", &screen);
         assert_eq!(app.compose, Compose::Message);
@@ -5166,6 +5232,17 @@ mod tests {
         let screen = render_to_text(&mut app, 50, 20);
         assert!(!screen.contains("ROOMS"), "{screen}");
         assert!(screen.contains("Pizza it is"), "{screen}");
+    }
+
+    #[test]
+    fn the_cursor_and_clicks_count_an_emoji_with_a_skin_tone_as_two_cells() {
+        // "👍🏽" is two chars, drawn in two cells.
+        let (rows, row, col) = composer_layout("👍🏽x", 3, 20);
+        assert_eq!(rows, ["👍🏽x"]);
+        assert_eq!((row, col), (0, 3));
+        assert_eq!(composer_index_at("👍🏽x", 20, 0, 2), 2);
+        // A click on its second cell is before it, never inside.
+        assert_eq!(composer_index_at("👍🏽x", 20, 0, 1), 0);
     }
 
     #[test]

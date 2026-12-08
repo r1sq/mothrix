@@ -1571,6 +1571,7 @@ impl App {
 
     fn on_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
         // A key bound in the config stands for the built-in one.
+        let key = crate::keys::as_meant(key);
         let key = crate::keys::f_key_alias(crate::keys::translate(&self.keymap, key));
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -2154,9 +2155,11 @@ impl App {
             MouseEventKind::Drag(MouseButton::Left) => {
                 if let Some(drag) = self.drag.as_mut() {
                     let area = self.timeline_text.area;
+                    // `max` before `min`: an area shrunk to nothing (the
+                    // terminal made small while dragging) cannot panic.
                     drag.to = Position {
-                        x: position.x.clamp(area.x, area.right().saturating_sub(1)),
-                        y: position.y.clamp(area.y, area.bottom().saturating_sub(1)),
+                        x: position.x.min(area.right().saturating_sub(1)).max(area.x),
+                        y: position.y.min(area.bottom().saturating_sub(1)).max(area.y),
                     };
                 }
             }

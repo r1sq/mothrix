@@ -409,6 +409,7 @@ mod tests {
             SectionPicker {
                 room_id: "!a".into(),
                 cursor: 0,
+                on: None,
                 naming: Some(Input::default()),
             }
             .into(),

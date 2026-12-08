@@ -167,6 +167,6 @@ Shortcuts that can get another key: `quit`, `find_room`, `search`,
 Ctrl or Alt, or is an F key, so that typing stays possible, and it must
 not be one that does something already: another shortcut's key, one that
 edits the text (`Ctrl+A`, `Ctrl+E`, `Ctrl+U`, `Ctrl+W`, `Ctrl+H`, `Ctrl+←`
-`→`, `Alt+←` `→`), `Alt+H` (help),
+`→`, `Alt+←` `→`, `Alt+B`, `Alt+F`, `Alt+D`), `Alt+H` (help),
 `Ctrl+C` (quit) or `Alt+Enter` (a new line). A mistake in these entries
 is named in the status bar at the start.

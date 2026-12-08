@@ -23,11 +23,25 @@ const MARK: &str = "X-Mothrix-Written=true";
 /// Put the menu entry (starting `program`), the icon and the man page in
 /// place under the data folder. Best effort: a file that cannot be
 /// written is left out, and nothing is said.
+/// Not for a program in a folder others may write to (a try from
+/// `/tmp`): once it is gone, someone else's program of that name would be
+/// what the menu starts.
 pub fn install(program: &Path) {
     let Some(share) = dirs::data_dir() else {
         return;
     };
+    if others_may_write(program) {
+        return;
+    }
     install_into(&share, program);
+}
+
+/// Whether a folder `program` lies in may be written to by others.
+fn others_may_write(program: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    program.ancestors().skip(1).any(|folder| {
+        std::fs::metadata(folder).is_ok_and(|meta| meta.permissions().mode() & 0o002 != 0)
+    })
 }
 
 fn install_into(share: &Path, program: &Path) {
@@ -128,6 +142,26 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mothrix-menu-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_program_in_a_folder_others_may_write_to_gets_no_entry() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mothrix-menu-{}", std::process::id()));
+        let open = dir.join("open");
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(others_may_write(&open.join("mothrix")));
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The temp folder itself is one others write to.
+        assert_eq!(
+            others_may_write(&open.join("mothrix")),
+            std::env::temp_dir()
+                .ancestors()
+                .any(|f| std::fs::metadata(f).is_ok_and(|m| m.permissions().mode() & 0o002 != 0))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

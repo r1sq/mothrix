@@ -25,6 +25,26 @@ pub const ACTIONS: [(&str, &str); 14] = [
     ("scroll_up", "pageup"),
 ];
 
+/// A key as the keyboard meant it. Windows sends AltGr as Ctrl+Alt with
+/// the character it makes (`@` on a German keyboard, `ą` on a Polish
+/// one): that is typed. An Alt shortcut with Shift or Caps Lock comes as
+/// its capital letter: it is the shortcut.
+pub fn as_meant(mut key: KeyEvent) -> KeyEvent {
+    let ctrl_alt = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    if let KeyCode::Char(c) = key.code {
+        if key.modifiers.contains(ctrl_alt) && !c.is_ascii_alphanumeric() && !c.is_control() {
+            key.modifiers.remove(ctrl_alt);
+        } else if key.modifiers.contains(KeyModifiers::ALT)
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+            && c.is_ascii_uppercase()
+        {
+            key.code = KeyCode::Char(c.to_ascii_lowercase());
+            key.modifiers.remove(KeyModifiers::SHIFT);
+        }
+    }
+    key
+}
+
 /// The F keys that were the shortcuts before the Alt ones, and still work
 /// as them: F1 the help, F2 to F6 those of [`ACTIONS`]. A binding of an F
 /// key in the config comes first.
@@ -154,6 +174,10 @@ pub fn keymap(
                     "ctrl+right",
                     "alt+left",
                     "alt+right",
+                    // A word back, a word on, the word after deleted.
+                    "alt+b",
+                    "alt+f",
+                    "alt+d",
                 ]
                 .iter()
                 .filter_map(|editing| parse_key(editing))
@@ -199,6 +223,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn altgr_types_and_a_capital_alt_letter_is_the_shortcut() {
+        let key = |c, modifiers| KeyEvent::new(KeyCode::Char(c), modifiers);
+        let ctrl_alt = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        assert_eq!(as_meant(key('@', ctrl_alt)), key('@', KeyModifiers::NONE));
+        assert_eq!(as_meant(key('ą', ctrl_alt)), key('ą', KeyModifiers::NONE));
+        // Ctrl+Alt with a letter is a key of its own.
+        assert_eq!(as_meant(key('k', ctrl_alt)), key('k', ctrl_alt));
+        let alt_shift = KeyModifiers::ALT | KeyModifiers::SHIFT;
+        assert_eq!(as_meant(key('S', alt_shift)), key('s', KeyModifiers::ALT));
+        assert_eq!(
+            as_meant(key('S', KeyModifiers::ALT)),
+            key('s', KeyModifiers::ALT)
+        );
+        assert_eq!(
+            as_meant(key('S', KeyModifiers::SHIFT)),
+            key('S', KeyModifiers::SHIFT)
+        );
+    }
+
+    #[test]
     fn a_key_that_already_does_something_is_not_taken() {
         let configured = [
             ("search", "ctrl+k"),  // find_room's own
@@ -206,15 +250,21 @@ mod tests {
             ("theme", "alt+left"), // a word back
             ("accounts", "alt+a"),
             ("settings", "alt+A"), // the same key as accounts' new one
-            ("format", "alt+f"),
+            ("format", "alt+f"),   // a word on
+            ("unread", "alt+x"),
         ]
         .into_iter()
         .map(|(action, key)| (action.to_owned(), key.to_owned()))
         .collect();
         let (map, problems) = keymap(&configured);
         assert_eq!(map.len(), 2, "{problems:?}");
-        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert_eq!(problems.len(), 5, "{problems:?}");
         assert!(problems.iter().any(|problem| problem.contains("find_room")));
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("'alt+f' edits"))
+        );
     }
 
     #[test]

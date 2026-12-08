@@ -1025,6 +1025,24 @@ async fn look_for_release(
     .map_err(|error| format!("{error:#}"))
 }
 
+/// Install the newest release, looked for once more: what was found
+/// may be a day old, and another mothrix may have put a newer one in
+/// place since, which an older one must not replace.
+async fn install_newest(
+    fetch: &update::Http,
+    available: update::Available,
+) -> Result<(String, update::Installed)> {
+    let key = update::public_key().context("this build has no release key")?;
+    let Some(newest) = look_for_release(fetch, &key)
+        .await
+        .map_err(anyhow::Error::msg)?
+    else {
+        bail!("mothrix {} is no longer out", available.version);
+    };
+    let installed = install_release(fetch, &newest).await?;
+    Ok((newest.version, installed))
+}
+
 async fn install_release(
     fetch: &update::Http,
     available: &update::Available,
@@ -1491,8 +1509,8 @@ async fn run_tui(
                     Effect::InstallUpdate(available) => {
                         let (fetch, tx) = (release_fetch(paths), release_tx.clone());
                         tokio::spawn(async move {
-                            let _ = tx.send(match install_release(&fetch, &available).await {
-                                Ok(installed) => ReleaseNews::Installed(available.version, installed),
+                            let _ = tx.send(match install_newest(&fetch, available).await {
+                                Ok((version, installed)) => ReleaseNews::Installed(version, installed),
                                 Err(error) => ReleaseNews::Failed(format!("{error:#}")),
                             });
                         });

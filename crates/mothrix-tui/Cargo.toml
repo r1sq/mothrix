@@ -25,6 +25,7 @@ toml.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 unicode-width.workspace = true
+unicode-segmentation.workspace = true
 emojis.workspace = true
 textwrap.workspace = true
 chrono.workspace = true

@@ -85,6 +85,10 @@ pub struct Pictures {
     next_kitty_id: u32,
     /// Those made into Sixel sequences.
     sixel: HashMap<String, String>,
+    /// What those were made of (the picture, its columns and rows), to
+    /// make them again for another cell size: a Sixel picture has its
+    /// size in pixels.
+    sixel_made_of: HashMap<String, (Vec<u8>, usize, usize)>,
     /// The size of a terminal cell in pixels, for Sixel pictures.
     cell_px: (u16, u16),
     /// For which way of drawing (and cell size) the logo was made.
@@ -106,6 +110,7 @@ impl Default for Pictures {
             kitty_ids: HashMap::new(),
             next_kitty_id: 1,
             sixel: HashMap::new(),
+            sixel_made_of: HashMap::new(),
             cell_px: (10, 20),
             logo_for: None,
             placements: Vec::new(),
@@ -123,8 +128,21 @@ impl Pictures {
 
     /// The terminal's cells have this size in pixels (Sixel pictures are
     /// made to fit them).
+    /// When that changed (the terminal zoomed), the pictures are made
+    /// again for it and painted anew; the logo is made again by itself
+    /// ([`Pictures::ensure_logo`]).
     pub fn set_cell_px(&mut self, cell_px: (u16, u16)) {
+        if cell_px == self.cell_px {
+            return;
+        }
         self.cell_px = cell_px;
+        for (key, (png, columns, rows)) in &self.sixel_made_of {
+            match crate::sixel::for_preview(png, *columns, *rows, cell_px) {
+                Some(sixel) => self.sixel.insert(key.clone(), sixel),
+                None => self.sixel.remove(key),
+            };
+        }
+        self.painted.clear();
     }
 
     /// Take a picture in, under `key`. Returns what to write to the
@@ -144,6 +162,12 @@ impl Pictures {
                         self.cell_px,
                     ) {
                         self.sixel.insert(key.clone(), sixel);
+                        if key != crate::logo::KEY {
+                            self.sixel_made_of.insert(
+                                key.clone(),
+                                (preview.png.clone(), preview.png_columns, preview.png_rows),
+                            );
+                        }
                     }
                 }
                 Graphics::Kitty => {
@@ -172,6 +196,7 @@ impl Pictures {
         let logo = crate::logo::KEY;
         self.previews.retain(|key, _| key == logo);
         self.sixel.retain(|key, _| key == logo);
+        self.sixel_made_of.clear();
         let gone: Vec<String> = self
             .kitty_ids
             .keys()
@@ -440,6 +465,31 @@ mod tests {
         // Another way of drawing: the logo is made anew, the old one goes.
         pictures.graphics = Graphics::Blocks;
         assert_eq!(pictures.ensure_logo(), Some(crate::kitty::delete(3)));
+    }
+
+    #[test]
+    fn a_sixel_picture_is_made_again_for_another_cell_size() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(60, 40, image::Rgba([200, 30, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut pictures = pictures(Graphics::Sixel);
+        pictures.add("$a".into(), Preview { png, ..preview() });
+        let before = pictures.sixel["$a"].clone();
+        pictures.painted = vec![Placement {
+            key: "$a".into(),
+            x: 0,
+            y: 0,
+            columns: 6,
+            rows: 2,
+            selected: false,
+        }];
+        // Zoomed out: smaller cells, a smaller picture in the same cells.
+        pictures.set_cell_px((8, 16));
+        assert_ne!(pictures.sixel["$a"], before);
+        assert!(pictures.painted.is_empty(), "painted again");
+        pictures.clear();
+        assert!(pictures.sixel_made_of.is_empty());
     }
 
     #[test]
