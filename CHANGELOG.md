@@ -3,6 +3,21 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.8.0
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Room settings.** `s` in the room info (`i` on a room, `/info`): who may join (only who is invited, who asks and is let in, anyone), who can read the history (members, all of it, since their invitation or since they joined; anyone), turning encryption on (it asks first, since it cannot be turned off), and which role may do what: write, invite, remove, ban, delete others' messages, pin, change the name, topic and picture, change these settings, and the role of new members. `↑` `↓` choose a row, `←` `→` its value, `Enter` sets it. What you may not change is shown, not offered.
+- **Roles.** `r` on someone in the room info: member, moderator or admin. mothrix says when a change cannot be taken back (giving someone your own level, lowering yourself).
+- **Letting banned people back.** The room info lists them at the end; `u` lifts the ban.
+- **Edit history.** `h` on an edited message shows how it was sent and each edit, with their times.
+
+### Changed
+
+- The conversation says what a change to the room was ("set who may join: anyone", "changed roles or permissions") instead of the event's name.
+
 ## 0.7.0
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
