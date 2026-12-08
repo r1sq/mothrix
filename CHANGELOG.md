@@ -3,6 +3,30 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.10.0
+
+The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Themes another program writes.** Each file in `~/.config/mothrix/themes/` (`NAME.toml`, with the keys of an own theme) is a theme named after it, and mothrix follows changes to it while running. Noctalia can write one with its template for mothrix ([configuration.md](https://github.com/r1sq/mothrix/blob/main/docs/configuration.md#themes-another-program-writes) says how); matugen, wallust or pywal can with their own templates. Choose it once (`Ctrl+T`, `/theme noctalia`).
+
+### Fixed
+
+- Forwarding a picture or file from an encrypted room to a room of an account on another server uploaded it decrypted. It now goes as it is stored, encrypted, and never into an unencrypted room.
+- Two role or permission changes made one right after the other could undo the first.
+- "Change other settings" no longer also changes who may join, the topic and pins. "New members are" is now "Default role": it is the level of everyone without one of their own, and is only ever put back to member, never raised.
+- Lifting a ban needs the right to remove people too, as the server does.
+- Pictures that decode to very large images could take gigabytes of memory; they are now decoded two at a time, each within a limit.
+- The section manager and the section picker scroll: with many sections, a key could act on a section that was not shown. The picker keeps its section when another device changes them.
+- On Windows, characters typed with AltGr (`@`, `|`, `[`, `]`, `€`, …) went missing. With Caps Lock on, the Alt shortcuts typed a capital letter instead.
+- In the message box, an emoji with a skin tone (or several joined) moves and deletes as one, and the cursor stays where it belongs.
+- Sixel pictures are drawn at the right size again after zooming.
+- `/update` installs the newest release, not one it found earlier.
+- The menu entry is not written for a program in a folder others may write to.
+- A bound key may not take Alt+B, Alt+F or Alt+D (the word keys).
+- Smaller: the edit history's scroll, a drag while the terminal shrinks, the composer's title next to "+ format", "People (N)" without the banned.
+
 ## 0.9.1
 
 The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
