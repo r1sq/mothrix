@@ -3,6 +3,14 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.5.4
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Moving and deleting by words while typing.** `Ctrl+←` and `Ctrl+→` jump a word back or on, `Ctrl+Backspace` deletes the word before the cursor and `Ctrl+Delete` the one after it, in the message box and in every text field of a dialog. `Alt` works with them too (and `Alt+B`, `Alt+F`, `Alt+D`, as terminals on macOS send them). A word is letters and digits, or a run of other marks such as `://`; `Ctrl+W` still deletes back to the last space, as in a shell.
+
 ## 0.5.3
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
