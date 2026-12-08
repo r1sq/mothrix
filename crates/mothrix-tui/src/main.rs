@@ -11,6 +11,8 @@ mod input;
 mod keys;
 mod kitty;
 mod logo;
+#[cfg(target_os = "linux")]
+mod menu_entry;
 mod notify;
 mod pictures;
 mod sixel;
@@ -546,6 +548,10 @@ async fn run() -> Result<()> {
                 && let Ok(exe) = program()
             {
                 update::cleanup(&exe);
+                // A package brings these itself; the bare program puts
+                // them into ~/.local/share.
+                #[cfg(target_os = "linux")]
+                menu_entry::install(&exe);
             }
             run_tui(clients, &paths, left_out).await
         }

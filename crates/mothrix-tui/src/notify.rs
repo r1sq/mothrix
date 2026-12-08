@@ -99,7 +99,7 @@ impl Notifier {
 }
 
 /// The moth, 128 pixels square.
-const ICON: &[u8] = include_bytes!("../../../assets/mothrix-128.png");
+pub(crate) const ICON: &[u8] = include_bytes!("../../../assets/mothrix-128.png");
 
 /// The name kitty keeps the moth under, for the notifications after the
 /// first (its letters are the ones the protocol allows).

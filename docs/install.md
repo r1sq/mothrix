@@ -16,6 +16,14 @@ checksums (`SHA256SUMS`). The Linux binary needs glibc 2.35 (Ubuntu
 binary and the `.exe` update themselves; the `.deb` leaves that to your
 package manager ([updates.md](updates.md)).
 
+The Linux binary puts its menu entry, its icon and its man page into
+`~/.local/share` (`applications/`, `icons/hicolor/128x128/apps/`,
+`man/man1/`) each time it starts, as the `.deb` does into `/usr/share`:
+so it is listed among the desktop's applications (in a terminal), and
+`man mothrix` works where `~/.local/bin` is on your `PATH`. The entry
+starts the program where it is, also after it was moved. A
+`mothrix.desktop` there that mothrix did not write is left alone.
+
 Nothing else has to be installed. Where a keyring runs in your desktop
 session (GNOME Keyring, KWallet), mothrix keeps the passphrase of an
 account's store there; without one (a bare server, over SSH) it says so

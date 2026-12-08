@@ -113,6 +113,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `theme.rs` | the core's themes (and the config's own) in ratatui colours |
 | `pictures.rs` | `Pictures`: the pictures on the terminal, which way they are drawn (`Graphics`), their rows in a layout (`drawn`), what to write to the terminal for them (kitty copies, the Sixel repaint) |
 | `kitty.rs`, `sixel.rs` | the two picture protocols' escape sequences |
+| `menu_entry.rs` | the bare release binary (Linux) puts its menu entry, icon and man page into `~/.local/share` at each start; the `.deb` and PKGBUILD install them themselves |
 | `logo.rs` | the logo on the start screen, as a picture under the key `mothrix:logo`; its edge fades (dithered for sixel and blocks) |
 
 `crates/mothrix-ffi/` (the iOS app's Rust side):
