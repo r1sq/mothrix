@@ -101,6 +101,24 @@ async fn within<T>(
     }
 }
 
+/// [`ONE_CLIENT`], waited for at most `limit`: none when it was not free
+/// by then.
+fn one_client_within(limit: std::time::Duration) -> Option<std::sync::MutexGuard<'static, ()>> {
+    let until = std::time::Instant::now() + limit;
+    loop {
+        match ONE_CLIENT.try_lock() {
+            Ok(alone) => return Some(alone),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() >= until => {
+                return None;
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(50))
+            }
+        }
+    }
+}
+
 fn one_client() -> std::sync::MutexGuard<'static, ()> {
     ONE_CLIENT
         .lock()
@@ -314,9 +332,16 @@ pub fn notification(
     room_id: String,
     event_id: String,
 ) -> Result<Option<NotificationContent>, MothrixError> {
-    let _alone = one_client();
+    // The turn counts from the push: iOS gives up on it then, and a
+    // notification that waited for another one's turn (several pushes at
+    // once) must not open the shared store after that.
+    let started = std::time::Instant::now();
+    let Some(_alone) = one_client_within(TURN) else {
+        return Err(anyhow::anyhow!("another notification took the time").into());
+    };
+    let left = TURN.saturating_sub(started.elapsed());
     let runtime = start(Path::new(&folder), "nse")?;
-    let content: anyhow::Result<_> = runtime.block_on(within(TURN, async {
+    let content: anyhow::Result<_> = runtime.block_on(within(left, async {
         let client = signed_in(&profile).await?;
         let found = mothrix_core::push::notification(&client, &room_id, &event_id).await?;
         Ok(found.map(|found| NotificationContent::of(found, &profile, &room_id)))
@@ -611,8 +636,10 @@ async fn run(
     view.set_emoji_usage(mothrix_core::emoji::Usage::load());
     // Who waits for the accounts to stop syncing ([`Request::Pause`]).
     let mut pausing: Vec<std::sync::mpsc::Sender<()>> = Vec::new();
+    // Sign-ins and removals under way: they work on the stores too.
+    let mut busy = 0usize;
     loop {
-        if !pausing.is_empty() && accounts.paused() {
+        if !pausing.is_empty() && accounts.paused() && busy == 0 {
             tracing::info!("paused: no account syncs");
             for done in pausing.drain(..) {
                 let _ = done.send(());
@@ -625,6 +652,9 @@ async fn run(
                 break;
             }
             for effect in effects {
+                if matches!(effect, Effect::SignIn(_) | Effect::Remove(_)) {
+                    busy += 1;
+                }
                 carry_out(effect, &mut view, &mut accounts, &*listener, &requests);
             }
         }
@@ -663,10 +693,14 @@ async fn run(
                     }
                     Request::Clicked(room) => view.notification_clicked(room),
                     Request::SignIn(event) => {
+                        if matches!(event, mothrix_core::accounts::SignInEvent::Done { .. }) {
+                            busy = busy.saturating_sub(1);
+                        }
                         finish_sign_in(event, &mut view, &mut accounts);
                         Vec::new()
                     }
                     Request::Removed { profile, result } => {
+                        busy = busy.saturating_sub(1);
                         view.removed(&profile, result);
                         Vec::new()
                     }
@@ -859,6 +893,19 @@ mod tests {
 
     fn free() -> bool {
         ONE_CLIENT.try_lock().is_ok()
+    }
+
+    #[test]
+    fn a_turn_not_free_in_time_is_not_taken() {
+        let held = std::thread::spawn(|| {
+            let _alone = one_client();
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(one_client_within(Duration::from_millis(60)).is_none());
+        held.join().unwrap();
+        // Other tests take turns too.
+        assert!(one_client_within(Duration::from_secs(10)).is_some());
     }
 
     #[test]

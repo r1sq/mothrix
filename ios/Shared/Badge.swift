@@ -12,15 +12,30 @@ import Foundation
 /// account that is on this phone, and within what an icon can show, so
 /// that no push fills the settings with names or adds up to a number
 /// that cannot be held.
+///
+/// Each account's count is a setting of its own (`badge-count.PROFILE`):
+/// the app and the extension each write only what they know, so neither
+/// writes back an older count of another account it read a moment before.
 enum Badge {
     private static let group = "group.de.tmrk.mothrix"
-    private static let key = "badge-counts"
+    /// Where the counts were kept together, before each had its own.
+    private static let oldKey = "badge-counts"
+    private static let prefix = "badge-count."
     /// The most one account counts for, and the most the icon shows.
     private static let most = 9_999
     private static var kept: UserDefaults? { UserDefaults(suiteName: group) }
 
+    /// The counts of the accounts on this phone.
     private static func counts() -> [String: Int] {
-        kept?.dictionary(forKey: key) as? [String: Int] ?? [:]
+        guard let kept else { return [:] }
+        var all: [String: Int] = [:]
+        for (key, value) in kept.dictionaryRepresentation() where key.hasPrefix(prefix) {
+            let profile = String(key.dropFirst(prefix.count))
+            if let count = value as? Int, hasAccount(profile) {
+                all[profile] = count
+            }
+        }
+        return all
     }
 
     /// Letters, digits, "-" and "_", at least one: a profile's name, as
@@ -57,17 +72,27 @@ enum Badge {
     /// nil for a profile no account is kept under (nothing is kept then).
     static func heard(profile: String, unread: Int) -> Int? {
         guard hasAccount(profile) else { return nil }
-        // Accounts that are gone since no longer count.
-        var all = counts().filter { hasAccount($0.key) }
+        // Only its own: accounts that are gone no longer count (`counts`).
+        kept?.set(min(most, max(0, unread)), forKey: prefix + profile)
+        var all = counts()
         all[profile] = min(most, max(0, unread))
-        kept?.set(all, forKey: key)
         return sum(all)
     }
 
     /// Every account's count, as the running app knows them (accounts it
     /// does not name are gone). Returns the sum to show.
     static func know(_ all: [String: Int]) -> Int {
-        kept?.set(all, forKey: key)
+        if let kept {
+            kept.removeObject(forKey: oldKey)
+            for key in kept.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+                if all[String(key.dropFirst(prefix.count))] == nil {
+                    kept.removeObject(forKey: key)
+                }
+            }
+            for (profile, count) in all where isProfile(profile) {
+                kept.set(min(most, max(0, count)), forKey: prefix + profile)
+            }
+        }
         return sum(all)
     }
 }

@@ -6,7 +6,7 @@
 
 import { Canvas, computed, List, Path2D, safeAreaInsets, Text, View } from "nsh";
 import { AlertDialog, Avatar } from "nsh/base";
-import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line } from "./bridge";
+import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line, type Room } from "./bridge";
 import { ItemMenu } from "./Menu";
 import { Page } from "./Page";
 import { when } from "./format";
@@ -60,14 +60,30 @@ function SectionHeader(props: { line: Line }) {
   );
 }
 
+/** The rooms by their key, made again when the list is another. */
+let keyedFrom: Room[] | undefined;
+let keyed = new Map<string, Room>();
+
+/**
+ * The room a line is about, by the key the line names: never by its place
+ * in the list, which a list of rooms sorted anew since may give to
+ * another room (lines and rooms come as two events).
+ */
+export function roomOf(line: Line): Room | undefined {
+  if (line.target.type !== "room") return undefined;
+  const list = rooms();
+  if (list !== keyedFrom) {
+    keyedFrom = list;
+    keyed = new Map(list.map((room) => [room.id, room]));
+  }
+  return keyed.get(line.target.key);
+}
+
 /** What shows beside a room: its picture, initials, or nothing. */
 const avatarMode = () => settings()?.prefs.avatars ?? "pictures";
 
 function RoomRow(props: { line: Line }) {
-  const entry = () => {
-    const row = props.line.row;
-    return row.type === "room" ? rooms()[row.index] : undefined;
-  };
+  const entry = () => roomOf(props.line);
   const key = () => (props.line.target.type === "room" ? props.line.target.key : "");
   const hasNews = () => props.line.unread > 0 || props.line.mentions > 0;
   const subtitle = () => {
@@ -398,8 +414,7 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
         keyExtractor={(line, index) => {
           // With what changes the row's look: nsh 0.8 keeps a row's content
           // while its key stays (see Conversation's rowKey).
-          const row = line.row;
-          const room = row.type === "room" ? rooms()[row.index] : undefined;
+          const room = roomOf(line);
           const picture = line.target.type === "room" && avatars()[line.target.key] ? "p" : "";
           const look = [line.label, line.unread, line.mentions, line.folded, line.indent,
             room?.latest?.ts_ms ?? 0, room?.latest?.text ?? "", room?.favourite, room?.is_invite,
