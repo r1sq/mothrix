@@ -46,6 +46,15 @@ pin, `f` forward, `u` first new message, `t` open its thread (or start
 one), `y` copy code, `x` unfold or fold a long message and the names of
 who reacted or read it, `d` delete, `o` open attachment, `Esc` back.
 
+**Copying part of a message:** `v` on the selected message shows its
+text with a cursor. The arrows move it (`Ctrl` by words; `w` `b` `Home`
+`End` too), `Shift` with them marks (or `v` once, then move; `a` marks
+all), and `Enter` copies what is marked, or the word at the cursor when
+nothing is. With the mouse, drag over the conversation: what you pass
+over is marked and copied when you let go; a double-click on a word of a
+message copies that word. (`Shift` with the mouse still makes the
+terminal's own selection, across the whole window.)
+
 **While typing:** `Alt+Enter` starts a new line (`Shift+Enter` too, in
 terminals that tell it from `Enter`). `@name` opens the member
 suggestions (`↑` `↓` choose, `Tab` or `Enter` completes, `Esc` closes);
@@ -60,7 +69,8 @@ quote, `l` list, `n` numbered list, `u` link) formats the word at the
 cursor, or the start of its line; doing it again takes it away. Messages
 are sent as Markdown, so typing the marks yourself works the same.
 
-**With the mouse**, a double-click on a file or picture opens it (as `o`).
+**With the mouse**, a double-click on a file or picture opens it (as `o`),
+and on a word of a text message copies the word.
 
 **In the emoji picker** (`Alt+E`, the `+ emoji` button, or `0` on the
 reaction row): type to search by name (`heart`, `party`, `tada`), arrows

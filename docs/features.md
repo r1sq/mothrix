@@ -70,6 +70,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   shows how many there are, `t` or a click opens the thread
 - Markdown both ways: `**bold**`, `` `code` ``, lists, links, quotes,
   headings; code blocks framed, each with a `[copy]` button
+- Copying: a message whole (`c`), part of it with keys (`v`, then `Shift`
+  with the arrows and `Enter`), by dragging over the conversation, or a
+  word with a double-click
 - Long messages folded after 15 lines with a `show more` link (the limit
   is a setting)
 - `u` jumps to the first new message; what you typed but did not send

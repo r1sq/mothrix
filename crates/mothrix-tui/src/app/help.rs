@@ -75,6 +75,10 @@ const MESSAGE: &[(&str, &str)] = &[
     ("d", "delete (asks first)"),
     ("o", "open the attachment or the link"),
     ("c", "copy the text"),
+    (
+        "v",
+        "copy part of it: arrows (Ctrl by words) with Shift mark, Enter copies (the word at the cursor where nothing is marked)",
+    ),
     ("y", "copy a code block"),
     (
         "x",
@@ -121,7 +125,11 @@ const EMOJI_PICKER: &[(&str, &str)] = &[
 
 const MOUSE: &[(&str, &str)] = &[
     ("click", "open a room, select a message, press a button"),
-    ("double-click", "open a file or picture"),
+    (
+        "double-click",
+        "open a file or picture; copy a word of a message",
+    ),
+    ("drag", "copy what it passes over in the conversation"),
     ("click a header", "fold or unfold a section"),
     ("right-click", "a room's menu"),
     ("wheel", "scroll the room list or the conversation"),

@@ -94,6 +94,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/overlay.rs` | which dialogs are open: the stack, keys and pasted text to the top one |
 | `app/settings.rs` | the settings dialog: one `Setting` per row |
 | `app/suggestions.rs` | the popup above the message box (commands, files, @, emoji, spelling) |
+| `app/select_text.rs` | copying part of a message: a drag over the conversation and a double-click on a word (on what `ui::draw` recorded of it, `ScreenText`), and the `v` dialog (`TextSelect`) |
 | `app/emoji_picker.rs` | the emoji picker dialog: search, the grid by group, reacting or putting one in |
 | `app/actions.rs` | what can be done to the selected message, with keys and labels |
 | `app/format_menu.rs` | the format menu (`Alt+M`, `+ format`), and double-clicks opening files and pictures (tests) |

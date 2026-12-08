@@ -150,8 +150,9 @@ Inside mothrix (Alt+H or ? shows every key and command):
                m mix rooms and people, g section, z fold, a accounts,
                U only unread chats (pinned rooms and sections too: Alt+S, G)
   messages     Up from the message box selects one; then r reply, a react,
-               c copy, e edit, d delete, o open, t thread, p pin, f forward,
-               u first new message, x more (long text, all who reacted);
+               c copy, v copy a part, e edit, d delete, o open, t thread,
+               p pin, f forward, u first new message, x more (long text,
+               all who reacted); drag or double-click to copy a part;
                after a: 1-9 your favourites, 0 all emoji
   typing       @name suggests members, :name emoji; Alt+Enter starts a new line;
                Ctrl+Left/Right by words, Ctrl+Backspace/Delete delete one

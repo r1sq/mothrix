@@ -39,6 +39,9 @@ impl App {
         offer(can.open_media, A::Open, 'o', "Open");
         offer(can.open_link, A::Open, 'o', "Open link");
         offer(can.copy, A::Copy, 'c', "Copy");
+        // Part of a text; a file's copy is its name, taken whole.
+        let text = !matches!(item.kind, ItemKind::Media);
+        offer(can.copy && text, A::SelectText, 'v', "Select");
         offer(can.copy_code, A::CopyCode, 'y', "Copy code");
         // Whether there is more of it to show is the layout's to say.
         let expanded = self.expanded.contains(&item.event_id);
@@ -106,11 +109,11 @@ mod tests {
     #[test]
     fn each_kind_of_message_offers_what_works_on_it() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        assert_eq!(keys(&app, &item(ItemKind::Text, "hi")), "racpft");
+        assert_eq!(keys(&app, &item(ItemKind::Text, "hi")), "racvpft");
         let mut own = item(ItemKind::Text, "see https://x.example\n```\ncode\n```");
         own.can_edit = true;
         own.can_delete = true;
-        assert_eq!(keys(&app, &own), "raedocypft");
+        assert_eq!(keys(&app, &own), "raedocvypft");
         assert_eq!(keys(&app, &item(ItemKind::Media, "a.png")), "raocpft");
         assert_eq!(keys(&app, &item(ItemKind::Redacted, "")), "");
         // Polls cannot be forwarded, so it is not offered.

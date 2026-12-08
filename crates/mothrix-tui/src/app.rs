@@ -33,6 +33,7 @@ mod format_menu;
 mod help;
 mod overlay;
 mod roominfo;
+mod select_text;
 mod settings;
 mod sidebar;
 mod suggestions;
@@ -59,6 +60,7 @@ pub use dialogs::{
 
 pub use format_menu::FormatMenu;
 pub use help::{Help, HelpLine};
+pub use select_text::{Drag, ScreenText, TextSelect, rows as select_text_rows};
 pub use settings::Setting;
 pub use updates::Updates;
 
@@ -188,6 +190,8 @@ pub enum BarAction {
     Open,
     /// Put the message text on the clipboard.
     Copy,
+    /// Choose a part of the message's text to copy.
+    SelectText,
     Emoji(String),
     /// Open the emoji picker to react with any emoji.
     MoreEmoji,
@@ -417,6 +421,14 @@ pub struct App {
     pub hits: Vec<Hit>,
     pub sidebar_area: Rect,
     pub timeline_area: Rect,
+    /// The conversation's text as drawn, for copying part of it.
+    pub timeline_text: ScreenText,
+    /// A drag over the conversation, while the button is held.
+    pub drag: Option<Drag>,
+    /// What the press that began it does if it was a click after all.
+    drag_click: Option<HitAction>,
+    /// Where the last left click was (a double-click copies the word there).
+    pointer: Position,
 }
 
 impl App {
@@ -487,6 +499,10 @@ impl App {
             hits: Vec::new(),
             sidebar_area: Rect::default(),
             timeline_area: Rect::default(),
+            timeline_text: ScreenText::default(),
+            drag: None,
+            drag_click: None,
+            pointer: Position::default(),
         }
     }
 
@@ -1159,6 +1175,10 @@ impl App {
                     on: None,
                 });
                 self.forward_choose(0);
+            }
+            BarAction::SelectText => {
+                self.overlays
+                    .open(TextSelect::new(&crate::message::copy_text(&item)));
             }
             BarAction::Copy => {
                 self.effects
@@ -2085,7 +2105,31 @@ impl App {
                     self.scroll_by(if up { 3 } else { -3 }, commands);
                 }
             }
+            // A drag over the conversation marks what it passes; letting
+            // go copies it.
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(drag) = self.drag.as_mut() {
+                    let area = self.timeline_text.area;
+                    drag.to = Position {
+                        x: position.x.clamp(area.x, area.right().saturating_sub(1)),
+                        y: position.y.clamp(area.y, area.bottom().saturating_sub(1)),
+                    };
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                let click = self.drag_click.take();
+                if let Some(drag) = self.drag.take() {
+                    match click {
+                        Some(action) if drag.from == drag.to => self.on_hit(action, commands),
+                        _ => self.copy_dragged(drag),
+                    }
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => {
+                self.pointer = position;
+                // A drag whose letting go never came (the terminal lost the
+                // pointer) ends here.
+                (self.drag, self.drag_click) = (None, None);
                 let popup_hit = matches!(hit_at(&self.hits), Some(HitAction::MentionPick(_)));
                 if !self.dialog_open() && !popup_hit && self.composer_text_area.contains(position) {
                     // Click into the text: put the cursor there.
@@ -2099,7 +2143,21 @@ impl App {
                     self.mention_hidden = false;
                     self.focus = Focus::Composer;
                 } else if let Some(action) = hit_at(&self.hits) {
-                    self.on_hit(action, commands);
+                    // On a message's text a press may begin a drag, which
+                    // copies: it selects the message only when let go where
+                    // it was pressed. Links and buttons act at once.
+                    let text = !self.dialog_open()
+                        && self.timeline_text.area.contains(position)
+                        && matches!(action, HitAction::Select(_) | HitAction::FocusTimeline);
+                    if text {
+                        self.drag = Some(Drag {
+                            from: position,
+                            to: position,
+                        });
+                        self.drag_click = Some(action);
+                    } else {
+                        self.on_hit(action, commands);
+                    }
                 }
             }
             // Right-click a room for its menu.
@@ -2148,6 +2206,8 @@ impl App {
                         .is_some_and(|item| matches!(item.kind, ItemKind::Media));
                     if media {
                         self.on_bar(BarAction::Open, commands);
+                    } else {
+                        self.copy_word_at(self.pointer);
                     }
                     return;
                 }

@@ -33,6 +33,7 @@ pub enum Overlay {
     EmojiPicker(EmojiPicker),
     Help(Help),
     FormatMenu(FormatMenu),
+    TextSelect(TextSelect),
 }
 
 /// The settings dialog.
@@ -108,7 +109,11 @@ impl Overlay {
                 help.filter.insert_str(text);
                 help.scroll = 0;
             }
-            Self::RecoveryKey(_) | Self::RoomMenu(_) | Self::Verify(_) | Self::FormatMenu(_) => {}
+            Self::RecoveryKey(_)
+            | Self::RoomMenu(_)
+            | Self::Verify(_)
+            | Self::FormatMenu(_)
+            | Self::TextSelect(_) => {}
         }
     }
 }
@@ -169,6 +174,7 @@ overlay_kinds!(
     EmojiPicker(EmojiPicker),
     Help(Help),
     FormatMenu(FormatMenu),
+    TextSelect(TextSelect),
 );
 
 impl Overlays {
@@ -264,6 +270,7 @@ impl App {
             Overlay::EmojiPicker(_) => App::on_emoji_picker_key,
             Overlay::Help(_) => |app, key, _| app.on_help_key(key),
             Overlay::FormatMenu(_) => |app, key, _| app.on_format_menu_key(key),
+            Overlay::TextSelect(_) => |app, key, _| app.on_text_select_key(key),
         };
         handler(self, key, commands);
         true
@@ -401,6 +408,7 @@ mod tests {
             EmojiPicker::new(PickFor::Insert).into(),
             Help::default().into(),
             FormatMenu::default().into(),
+            TextSelect::new("some words").into(),
         ];
         // A new kind of dialog stops this from compiling until it is in
         // the list above.
@@ -419,7 +427,8 @@ mod tests {
                 | Overlay::Verify(_)
                 | Overlay::EmojiPicker(_)
                 | Overlay::Help(_)
-                | Overlay::FormatMenu(_) => {}
+                | Overlay::FormatMenu(_)
+                | Overlay::TextSelect(_) => {}
             }
         }
         all

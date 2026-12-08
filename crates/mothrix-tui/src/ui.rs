@@ -7,7 +7,7 @@ use chrono::{Local, TimeZone};
 use ratatui::{
     Frame,
     buffer::Buffer,
-    layout::{Alignment, Constraint, Layout, Rect},
+    layout::{Alignment, Constraint, Layout, Position, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Clear, Paragraph},
@@ -24,7 +24,7 @@ use crate::{
         AccountsDialog, App, Badge, Bar, BarAction, CELL_WIDTH, Compose, EmojiPicker, Focus,
         Forward, GridRow, Hit, HitAction, Overlay, PickFor, RecoveryKey, ResetPrompt, RoomInfo,
         RoomMenu, Search, SectionEdit, SectionManager, SectionPicker, Setting, SettingsDialog,
-        SidebarRow,
+        SidebarRow, TextSelect,
     },
     codeblock::{self, Segment},
     inline,
@@ -83,6 +83,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         app.sidebar_area = Rect::default();
     }
     draw_timeline(frame, app, timeline);
+    record_timeline(frame, app);
     draw_composer(frame, app, composer);
     draw_mentions(frame, app, composer);
     draw_status(frame, app, status);
@@ -110,6 +111,43 @@ fn line_at(inner: Rect, offset: u16) -> Rect {
         height: u16::from(offset < inner.height),
         ..inner
     }
+}
+
+/// Keep the conversation's text as it was drawn, for copying a part of it
+/// (`App::timeline_text`), and mark the cells a drag passed over. The
+/// cell after a wide character is kept empty, so that it adds no space.
+fn record_timeline(frame: &mut Frame, app: &mut App) {
+    let area = app.timeline_text.area.intersection(frame.area());
+    let marked = Style::new()
+        .fg(app.theme.selection_fg)
+        .bg(app.theme.selection_bg);
+    let buffer = frame.buffer_mut();
+    let mut rows = Vec::with_capacity(usize::from(area.height));
+    for y in area.top()..area.bottom() {
+        let mut row = Vec::with_capacity(usize::from(area.width));
+        let mut hidden = 0;
+        for x in area.left()..area.right() {
+            let cell = &mut buffer[(x, y)];
+            if hidden > 0 {
+                hidden -= 1;
+                row.push(String::new());
+            } else {
+                hidden = cell.symbol().width().saturating_sub(1);
+                row.push(
+                    cell.symbol()
+                        .chars()
+                        .filter(|c| !unsafe_on_screen(*c))
+                        .collect(),
+                );
+            }
+            if app.drag.is_some_and(|drag| drag.covers(Position { x, y })) {
+                cell.set_style(marked);
+            }
+        }
+        rows.push(row);
+    }
+    app.timeline_text.area = area;
+    app.timeline_text.rows = rows;
 }
 
 /// Take out of the finished screen what would not be shown but obeyed.
@@ -175,6 +213,7 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::EmojiPicker(picker) => draw_emoji_picker(frame, app, area, picker),
             Overlay::Help(help) => draw_help(frame, app, area, help),
             Overlay::FormatMenu(menu) => draw_format_menu(frame, app, area, menu),
+            Overlay::TextSelect(select) => draw_text_select(frame, app, area, &select),
         }
     }
 }
@@ -654,6 +693,7 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     put(frame, block, area);
     app.timeline_area = area;
+    app.timeline_text.area = inner;
     app.hits.push(Hit {
         rect: area,
         action: HitAction::FocusTimeline,
@@ -2090,6 +2130,63 @@ fn draw_recovery(frame: &mut Frame, app: &mut App, area: Rect, key: &str) {
     put(
         frame,
         Paragraph::new(Span::styled(" c copy · Esc close (when you have it)", dim)),
+        line_at(inner, inner.height.saturating_sub(1)),
+    );
+}
+
+/// The dialog that copies part of a message: its text with the cursor
+/// and what is marked, the rows around the cursor where it is long.
+fn draw_text_select(frame: &mut Frame, app: &mut App, area: Rect, select: &TextSelect) {
+    let theme = app.theme;
+    let width = 80u16.min(area.width.saturating_sub(2));
+    let text = select.text.text();
+    let rows = crate::app::select_text_rows(text, usize::from(width.saturating_sub(4)));
+    let height = (rows.len() as u16).saturating_add(4).max(6);
+    let Some(inner) = dialog(frame, app, area, "Copy part", width, height) else {
+        return;
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let cursor = select.text.cursor();
+    let marked = select.marked();
+    let cursor_row = rows
+        .iter()
+        .rposition(|(start, _)| *start <= cursor)
+        .unwrap_or(0);
+    let visible = usize::from(inner.height.saturating_sub(2)).max(1);
+    let first = cursor_row.saturating_sub(visible - 1);
+    let mark = Style::new().fg(theme.selection_fg).bg(theme.selection_bg);
+    let at_cursor = Style::new().add_modifier(Modifier::REVERSED);
+    for (offset, &(start, end)) in rows.iter().enumerate().skip(first).take(visible) {
+        let mut spans: Vec<Span> = (start..end)
+            .map(|at| {
+                let style = if at == cursor {
+                    at_cursor
+                } else if marked.is_some_and(|(from, to)| (from..to).contains(&at)) {
+                    mark
+                } else {
+                    Style::new()
+                };
+                Span::styled(chars[at].to_string(), style)
+            })
+            .collect();
+        if offset == cursor_row && cursor == end {
+            spans.push(Span::styled(" ", at_cursor));
+        }
+        put(
+            frame,
+            Paragraph::new(Line::from(spans)),
+            line_at(inner, (offset - first) as u16),
+        );
+    }
+    put(
+        frame,
+        Paragraph::new(Span::styled(
+            fit(
+                "Shift+arrows mark (Ctrl: words) · v mark · a all · Enter copy · Esc",
+                usize::from(inner.width),
+            ),
+            Style::new().fg(theme.dim),
+        )),
         line_at(inner, inner.height.saturating_sub(1)),
     );
 }
@@ -3588,6 +3685,96 @@ mod tests {
     }
 
     #[test]
+    fn part_of_a_message_is_copied_by_dragging_double_clicking_or_keys() {
+        use crate::app::Effect;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        app.state.open_room = Some("!lunch".into());
+        app.on_update(Update::Timeline {
+            room_id: "!lunch".into(),
+            items: vec![message("m1", "Amy", "pick the green curry today", 1_000)],
+        });
+        let screen = render_to_text(&mut app, 100, 24);
+        let (row, line) = screen
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("green curry"))
+            .expect("the message");
+        let column = |word: &str| line[..line.find(word).expect("word")].width() as u16;
+        let mouse = |kind, column: u16| {
+            Event::Mouse(MouseEvent {
+                kind,
+                column,
+                row: row as u16,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let copied = |app: &mut App| -> Vec<String> {
+            app.take_effects()
+                .into_iter()
+                .filter_map(|effect| match effect {
+                    Effect::Copy(text) => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // Dragging from "green" to the end of "curry" marks it, letting go copies.
+        app.on_event(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            column("green"),
+        ));
+        app.on_event(mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            column("y today"),
+        ));
+        render_to_text(&mut app, 100, 24);
+        app.on_event(mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            column("y today"),
+        ));
+        assert_eq!(copied(&mut app), ["green curry"]);
+        assert_eq!(app.notice.as_deref(), Some("Copied: green curry"));
+
+        // A double-click on a word copies the word.
+        app.selected = None;
+        for _ in 0..2 {
+            app.on_event(mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                column("today") + 2,
+            ));
+            app.on_event(mouse(
+                MouseEventKind::Up(MouseButton::Left),
+                column("today") + 2,
+            ));
+        }
+        assert_eq!(copied(&mut app), ["today"]);
+
+        // With keys: v on the selected message, to "green", Shift+Ctrl+→, Enter.
+        app.selected = None;
+        app.focus = Focus::Composer;
+        let press = |app: &mut App, code, modifiers| {
+            app.on_event(Event::Key(KeyEvent::new(code, modifiers)));
+        };
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Char('v'), KeyModifiers::NONE);
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains("Copy part"), "{screen}");
+        assert!(screen.contains("Enter copy"), "{screen}");
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::NONE);
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::NONE);
+        press(&mut app, KeyCode::Right, KeyModifiers::NONE);
+        press(
+            &mut app,
+            KeyCode::Right,
+            KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+        );
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(copied(&mut app), ["green"]);
+        assert!(app.overlays.is_empty());
+    }
+
+    #[test]
     fn links_in_messages_open_on_a_click() {
         let mut app = sample();
         app.state.open_room = Some("!lunch".into());
@@ -3928,12 +4115,17 @@ mod tests {
             .unwrap_or_else(|| panic!("{needle:?} not on screen:\n{screen}"));
         // Byte offset → cell column, counting double-width characters.
         let column = line[..line.find(needle).expect("needle")].width();
-        app.on_event(Event::Mouse(MouseEvent {
-            kind: MouseEventKind::Down(button),
-            column: column as u16,
-            row: row as u16,
-            modifiers: KeyModifiers::NONE,
-        }))
+        // Pressed and let go: a press on a message's text acts when let go.
+        let mut commands = Vec::new();
+        for kind in [MouseEventKind::Down(button), MouseEventKind::Up(button)] {
+            commands.extend(app.on_event(Event::Mouse(MouseEvent {
+                kind,
+                column: column as u16,
+                row: row as u16,
+                modifiers: KeyModifiers::NONE,
+            })));
+        }
+        commands
     }
 
     fn click(app: &mut App, needle: &str, screen: &str) -> Vec<Command> {
