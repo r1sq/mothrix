@@ -135,4 +135,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "mothrix ${GITHUB_REF_NAME#v}" \
-            --notes "The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager. The desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6) is new and does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight."
+            --notes "The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight."
