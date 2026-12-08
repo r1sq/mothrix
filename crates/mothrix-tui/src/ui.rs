@@ -4495,6 +4495,12 @@ mod tests {
         )));
         let screen = render_to_text(&mut app, 110, 34);
         assert!(screen.contains("👍 you, Amy, Ben, Cleo, Dan"), "{screen}");
+
+        // As a number: one line however many read it, and nobody's name.
+        app.state.prefs.read_receipts_count = true;
+        let screen = render_to_text(&mut app, 110, 34);
+        assert!(screen.contains("✓ read by 4 people"), "{screen}");
+        assert!(!screen.contains("read by Ben"), "{screen}");
     }
 
     #[test]

@@ -8182,6 +8182,7 @@
         "notifications": true,
         "proxy": "",
         "read_receipts": true,
+        "read_receipts_count": false,
         "room_events": true,
         "sort": "recent",
         "spaces": true,

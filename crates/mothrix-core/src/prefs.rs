@@ -88,6 +88,9 @@ pub struct Prefs {
     /// Show who has read up to which message (default on).
     #[serde(default = "default_true")]
     pub read_receipts: bool,
+    /// Read receipts as how many have read, not who (default off: names).
+    #[serde(default)]
+    pub read_receipts_count: bool,
     /// Ask the homeserver what is behind links in messages (default off:
     /// the server learns the addresses, also from encrypted rooms).
     #[serde(default)]

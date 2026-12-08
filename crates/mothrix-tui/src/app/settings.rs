@@ -137,6 +137,9 @@ impl Setting {
             Self::UnreadView => Some(
                 " Enter: pinned rooms in it or not. Own sections: u in the sections dialog (G).",
             ),
+            Self::ReadReceipts => {
+                Some(" Enter: who read each message, only how many (for large rooms), or neither.")
+            }
             Self::NotificationText => Some(
                 " The message: who wrote and its first line, also over a shared screen. Or only the room.",
             ),
@@ -149,8 +152,7 @@ impl Setting {
             | Self::MixedList
             | Self::LongMessages
             | Self::Spaces
-            | Self::TypingNotices
-            | Self::ReadReceipts => None,
+            | Self::TypingNotices => None,
         }
     }
 }
@@ -286,7 +288,14 @@ impl App {
                 "others see when you write",
                 "not sent",
             ),
-            Setting::ReadReceipts => shown(self.state.prefs.read_receipts, "shown", "hidden"),
+            Setting::ReadReceipts => match (
+                self.state.prefs.read_receipts,
+                self.state.prefs.read_receipts_count,
+            ) {
+                (false, _) => "hidden".to_owned(),
+                (true, false) => "names".to_owned(),
+                (true, true) => "how many".to_owned(),
+            },
             Setting::LinkPreviews => shown(self.state.prefs.link_previews, "shown", "off"),
             Setting::Updates => self.updates_setting(),
         }
@@ -359,8 +368,15 @@ impl App {
             Setting::TypingNotices => {
                 self.state.prefs.typing_notices = !self.state.prefs.typing_notices
             }
+            // Names, then how many, then hidden.
             Setting::ReadReceipts => {
-                self.state.prefs.read_receipts = !self.state.prefs.read_receipts
+                const WAYS: [(bool, bool); 3] = [(true, false), (true, true), (false, false)];
+                let prefs = &mut self.state.prefs;
+                let now = (
+                    prefs.read_receipts,
+                    prefs.read_receipts && prefs.read_receipts_count,
+                );
+                (prefs.read_receipts, prefs.read_receipts_count) = step(&WAYS, now, forward);
             }
             Setting::Spaces => {
                 self.state.prefs.spaces = !self.state.prefs.spaces;

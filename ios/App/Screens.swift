@@ -916,7 +916,9 @@ struct MessageRow: View {
                 }
             }
             if !message.readBy.isEmpty, store.prefs?.readReceipts != false {
-                Text("✓ read by " + message.readBy.joined(separator: ", "))
+                Text(store.prefs?.readReceiptsCount == true
+                    ? "✓ read by \(message.readBy.count) \(message.readBy.count == 1 ? "person" : "people")"
+                    : "✓ read by " + message.readBy.joined(separator: ", "))
                     .font(.mono(.caption2)).foregroundStyle(store.theme.faint)
             }
         }
@@ -1185,6 +1187,7 @@ struct MenuView: View {
                     Section {
                         toggle("notifications", "notifications", prefs.notifications)
                         toggle("read receipts", "read_receipts", prefs.readReceipts)
+                        toggle("read receipts as a number", "read_receipts_count", prefs.readReceiptsCount)
                         toggle("typing notices", "typing_notices", prefs.typingNotices)
                         toggle("joins and leaves", "room_events", prefs.roomEvents)
                         toggle("rooms grouped by space", "spaces", prefs.spaces)

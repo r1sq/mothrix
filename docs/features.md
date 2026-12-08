@@ -63,9 +63,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   `/pins` reads them). A reply carries the quote of what it answers in
   front (the old reply fallback), since the IServ messenger shows a reply
   as one only with it; other clients take it off
-- Who reacted and who has read up to where, under a message; who is
-  writing right now (both can be switched off, as can telling others that
-  you write)
+- Who reacted and who has read up to where, under a message (or only how
+  many have read it, for large rooms); who is writing right now (both can
+  be switched off, as can telling others that you write)
 - Threads: replies in a thread stay out of the room; the first message
   shows how many there are, `t` or a click opens the thread
 - Markdown both ways: `**bold**`, `` `code` ``, lists, links, quotes,

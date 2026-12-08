@@ -476,6 +476,8 @@ struct Prefs: Decodable, Equatable {
     var spaces: Bool
     var typingNotices: Bool
     var readReceipts: Bool
+    /// How many read a message, not who.
+    var readReceiptsCount: Bool
     var linkPreviews: Bool
     var languagetoolUrl: String
     var languagetoolLanguages: [String]

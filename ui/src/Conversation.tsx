@@ -350,7 +350,9 @@ function Bubble(props: {
       {m.reactions.length ? <Reactions message={m} own={own} /> : null}
       {m.read_by.length && settings()?.prefs.read_receipts !== false ? (
         <Text class={`mt-0.5 mx-3 text-[11px] text-muted-foreground line-clamp-1 ${own ? "text-right" : ""}`}>
-          ✓ read by {readers(m.read_by)}
+          {settings()?.prefs.read_receipts_count
+            ? `✓ read by ${m.read_by.length} ${m.read_by.length === 1 ? "person" : "people"}`
+            : `✓ read by ${readers(m.read_by)}`}
         </Text>
       ) : null}
       {m.thread ? (

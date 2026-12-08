@@ -248,6 +248,17 @@ pub fn continues(items: &[Item], show_room_events: bool) -> Vec<bool> {
 /// A message's words in one line, as a list or a notification shows
 /// them: without the quote a reply carries, without Markdown's marks and
 /// a code block's fences, its lines joined by spaces.
+/// The line under a message that says it was read, as a number when the
+/// names would be too many to read (`read_receipts_count`): "✓ read by
+/// 12 people". Nothing when nobody has read it.
+pub fn read_by_count(readers: usize) -> Option<String> {
+    match readers {
+        0 => None,
+        1 => Some("✓ read by 1 person".to_owned()),
+        n => Some(format!("✓ read by {n} people")),
+    }
+}
+
 pub fn one_line(body: &str) -> String {
     let body = crate::convert::reply_fallback(body).map_or(body, |fallback| fallback.rest);
     let mut lines = Vec::new();
@@ -276,6 +287,13 @@ pub fn is_command(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn read_receipts_as_a_number() {
+        assert_eq!(super::read_by_count(0), None);
+        assert_eq!(super::read_by_count(1).unwrap(), "✓ read by 1 person");
+        assert_eq!(super::read_by_count(50).unwrap(), "✓ read by 50 people");
+    }
+
     use super::*;
     use crate::model::PollAnswer;
 

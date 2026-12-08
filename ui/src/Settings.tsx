@@ -240,6 +240,7 @@ const switches: [string, string][] = [
   // extension, and iOS has "Show Previews" for them.
   ["notification_text", "Notifications show the message"],
   ["read_receipts", "Read receipts"],
+  ["read_receipts_count", "Read receipts as a number"],
   ["typing_notices", "Typing notices"],
   ["room_events", "Joins and leaves"],
   ["spaces", "Group rooms by space"],

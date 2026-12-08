@@ -55,7 +55,8 @@ no settings until the file is put right.
   desktop notification says who wrote and the message's first line;
   `false`: only the room), `spellcheck`, `room_events`,
   `mixed_list`, `spaces`, `typing_notices`, `read_receipts`,
-  `link_previews`, `updates` (look for a new release daily; see
+  `read_receipts_count` (only how many have read a message, "✓ read by
+  12 people", not their names), `link_previews`, `updates` (look for a new release daily; see
   [updates.md](updates.md))
 - `long_messages` (lines before a message folds, `0` for never)
 - `unread_only` (`true`: the room list shows the unread view, as it was

@@ -104,6 +104,8 @@ pub(crate) struct Options<'a> {
     pub pictures: &'a Pictures,
     pub show_room_events: bool,
     pub show_receipts: bool,
+    /// Receipts as a number of readers instead of their names.
+    pub count_receipts: bool,
     pub link_previews: &'a HashMap<String, (String, String)>,
     /// Messages of more lines than this are cut short; 0: none is.
     pub long_limit: usize,
@@ -121,6 +123,7 @@ impl<'a> Options<'a> {
             pictures: &app.pictures,
             show_room_events: app.state.prefs.room_events,
             show_receipts: app.state.prefs.read_receipts,
+            count_receipts: app.state.prefs.read_receipts_count,
             link_previews: &app.state.link_previews,
             long_limit: app.state.prefs.long_messages,
             expanded: &app.expanded,
@@ -144,7 +147,7 @@ pub(crate) struct Made {
     width: usize,
     selected: Option<String>,
     expanded: Vec<String>,
-    settings: (bool, bool, usize),
+    settings: (bool, bool, bool, usize),
     theme: &'static str,
     pictures: (crate::app::Graphics, usize, usize, usize, (u16, u16), usize),
     link_previews: usize,
@@ -168,6 +171,7 @@ impl Made {
             settings: (
                 app.state.prefs.room_events,
                 app.state.prefs.read_receipts,
+                app.state.prefs.read_receipts_count,
                 app.state.prefs.long_messages,
             ),
             theme: app.theme.name,
@@ -221,6 +225,7 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
         pictures,
         show_room_events,
         show_receipts,
+        count_receipts,
         link_previews,
         long_limit,
         expanded,
@@ -624,7 +629,11 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
             ));
         }
 
-        if show_receipts && !item.read_by.is_empty() {
+        if show_receipts && count_receipts {
+            if let Some(count) = crate::message::read_by_count(item.read_by.len()) {
+                lines.push(read_count_line(item, count, width, theme));
+            }
+        } else if show_receipts && !item.read_by.is_empty() {
             let long = item.read_by.len() > NAMES_SHOWN && !item.event_id.is_empty();
             if long {
                 collapsible.insert(item.event_id.clone());
@@ -828,6 +837,19 @@ fn less_line(item: &Item, theme: &Theme) -> Row {
     );
     entry.action = Some(HitAction::ToggleExpand(item.event_id.clone()));
     entry
+}
+
+/// `✓ read by 12 people` on the right.
+fn read_count_line(item: &Item, count: String, width: usize, theme: &Theme) -> Row {
+    let text = fit(&count, width.saturating_sub(2));
+    let gap = width.saturating_sub(text.width());
+    Row::of(
+        item,
+        Line::from(vec![
+            Span::raw(" ".repeat(gap)),
+            Span::styled(text, Style::new().fg(theme.dim)),
+        ]),
+    )
 }
 
 /// `✓ read by Amy, Ben, Cleo +2` on the right, `open` with all names
