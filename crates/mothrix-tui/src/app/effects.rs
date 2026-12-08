@@ -30,6 +30,11 @@ pub enum Effect {
     Copy(String),
     /// Check the text in the message box for grammar, after a pause.
     CheckGrammar(String),
+    /// Load the dictionaries of these languages (the ones chosen changed,
+    /// or one of them was downloaded).
+    LoadSpelling(Vec<String>),
+    /// Download the dictionary of this language into mothrix's folder.
+    DownloadDictionary(String),
     /// Keep a word in the list of words that are not misspelled.
     IgnoreWord(String),
     /// Count an emoji the user took in the file of favourites.

@@ -22,17 +22,18 @@ pub struct Dictionaries {
     /// What is wrong with each dictionary that is installed but could not
     /// be used.
     problems: Vec<String>,
+    /// The languages asked for that have no dictionary installed.
+    missing: Vec<String>,
 }
 
-/// Why [`load`] loaded nothing: none of the languages has a dictionary
-/// installed. (Nothing to tell the user at every start; a dictionary that
-/// is there and broken is.)
+/// Why [`load`] loaded nothing: none of the languages (these) has a
+/// dictionary installed.
 #[derive(Debug)]
-pub struct NoneInstalled(String);
+pub struct NoneInstalled(pub Vec<String>);
 
 impl std::fmt::Display for NoneInstalled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "no dictionary found for {}", self.0)
+        write!(f, "no dictionary found for {}", self.0.join(", "))
     }
 }
 
@@ -42,6 +43,11 @@ impl Dictionaries {
     /// The dictionaries left out, each with what is wrong with it.
     pub fn problems(&self) -> &[String] {
         &self.problems
+    }
+
+    /// The languages asked for that have no dictionary installed.
+    pub fn missing(&self) -> &[String] {
+        &self.missing
     }
 
     pub fn languages(&self) -> Vec<String> {
@@ -178,8 +184,10 @@ fn read_text(path: &Path) -> Result<String> {
 pub fn load(languages: &[String], dirs: &[PathBuf]) -> Result<Dictionaries> {
     let mut loaded = Vec::new();
     let mut problems = Vec::new();
+    let mut missing = Vec::new();
     for language in languages {
         let Some((aff, dic)) = find(language, dirs) else {
+            missing.push(language.clone());
             continue;
         };
         let dictionary = read_text(&aff).and_then(|aff_text| {
@@ -194,11 +202,116 @@ pub fn load(languages: &[String], dirs: &[PathBuf]) -> Result<Dictionaries> {
     }
     if loaded.is_empty() {
         if problems.is_empty() {
-            bail!(NoneInstalled(languages.join(", ")));
+            bail!(NoneInstalled(missing));
         }
         bail!("{}", problems.join("; "));
     }
-    Ok(Dictionaries { loaded, problems })
+    Ok(Dictionaries {
+        loaded,
+        problems,
+        missing,
+    })
+}
+
+/// A language's name in English, for those mothrix knows ("German
+/// (Germany)"); by its first part where the country is not known.
+pub fn language_name(language: &str) -> Option<String> {
+    const NAMES: [(&str, &str); 16] = [
+        ("de", "German"),
+        ("en", "English"),
+        ("es", "Spanish"),
+        ("it", "Italian"),
+        ("nl", "Dutch"),
+        ("pl", "Polish"),
+        ("pt", "Portuguese"),
+        ("da", "Danish"),
+        ("fr", "French"),
+        ("sv", "Swedish"),
+        ("nb", "Norwegian"),
+        ("fi", "Finnish"),
+        ("cs", "Czech"),
+        ("ru", "Russian"),
+        ("tr", "Turkish"),
+        ("uk", "Ukrainian"),
+    ];
+    const COUNTRIES: [(&str, &str); 14] = [
+        ("DE", "Germany"),
+        ("AT", "Austria"),
+        ("CH", "Switzerland"),
+        ("US", "US"),
+        ("GB", "UK"),
+        ("AU", "Australia"),
+        ("CA", "Canada"),
+        ("ES", "Spain"),
+        ("MX", "Mexico"),
+        ("PT", "Portugal"),
+        ("BR", "Brazil"),
+        ("FR", "France"),
+        ("BE", "Belgium"),
+        ("NL", "Netherlands"),
+    ];
+    let (code, country) = language.split_once('_').unwrap_or((language, ""));
+    let (_, name) = NAMES.iter().find(|(known, _)| *known == code)?;
+    Some(
+        match COUNTRIES.iter().find(|(known, _)| *known == country) {
+            Some((_, country)) => format!("{name} ({country})"),
+            None => (*name).to_owned(),
+        },
+    )
+}
+
+/// Where to get a dictionary for `language`, said to someone who has none:
+/// mothrix's download where it knows one, and the system's Hunspell
+/// packages, which are named after the language.
+pub fn install_hint(language: &str) -> String {
+    let code = language
+        .split('_')
+        .next()
+        .unwrap_or(language)
+        .to_lowercase();
+    let package = format!(
+        "your system's Hunspell dictionary for it (a package named like hunspell-{code}; \
+         mothrix looks in /usr/share/hunspell and its own folder)"
+    );
+    if download_urls(language).is_some() {
+        format!("mothrix can download it (from LibreOffice's dictionaries), or install {package}")
+    } else {
+        format!("install {package}")
+    }
+}
+
+/// Download the dictionary for `language` into mothrix's own folder
+/// ([`user_dictionary_dir`]) and check that it loads; what did not load
+/// is taken away again. Where it went.
+pub async fn download(language: &str, http: &matrix_sdk::reqwest::Client) -> Result<PathBuf> {
+    let (aff_url, dic_url) =
+        download_urls(language).with_context(|| format!("no download known for {language}"))?;
+    let target = user_dictionary_dir()?;
+    std::fs::create_dir_all(&target)?;
+    let files = [
+        (aff_url, target.join(format!("{language}.aff"))),
+        (dic_url, target.join(format!("{language}.dic"))),
+    ];
+    let mut fetched = Vec::new();
+    for (url, _) in &files {
+        let response = http.get(url).send().await?.error_for_status()?;
+        fetched.push(response.bytes().await?);
+    }
+    // Both arrived: only now in place, so that a broken download leaves
+    // no half of a dictionary behind.
+    for ((_, path), bytes) in files.iter().zip(&fetched) {
+        std::fs::write(path, bytes)?;
+    }
+    let check = language.to_owned();
+    let dirs = vec![target.clone()];
+    let loads = tokio::task::spawn_blocking(move || load(&[check], &dirs)).await?;
+    if let Err(error) = loads {
+        for (_, path) in &files {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err(error.context("the downloaded dictionary could not be loaded"));
+    }
+    Ok(target)
 }
 
 /// Dictionaries `mothrix dictionary` can fetch: language and the path of its
@@ -348,6 +461,18 @@ mod tests {
     }
 
     #[test]
+    fn languages_have_names_and_a_way_to_get_them() {
+        assert_eq!(language_name("de_DE").as_deref(), Some("German (Germany)"));
+        assert_eq!(language_name("en_GB").as_deref(), Some("English (UK)"));
+        assert_eq!(language_name("fr_XX").as_deref(), Some("French"));
+        assert_eq!(language_name("xx_XX"), None);
+        assert!(install_hint("de_DE").starts_with("mothrix can download it"));
+        assert!(install_hint("de_DE").contains("hunspell-de"));
+        assert!(install_hint("fr_FR").starts_with("install"));
+        assert!(install_hint("fr_FR").contains("hunspell-fr"));
+    }
+
+    #[test]
     fn misspelled_words_are_found_with_their_position() {
         let text = "hello thre, this is fnie";
         assert_eq!(misspelled(text, 0, &KNOWN, &|_| false), [(6, 10), (20, 24)]);
@@ -394,12 +519,20 @@ mod tests {
         assert!(dictionaries.check("hello"));
         assert_eq!(dictionaries.problems().len(), 1);
         assert!(dictionaries.problems()[0].contains("yy_YY"));
+        // One that is not installed is named as missing, not as broken.
+        assert_eq!(dictionaries.missing(), ["zz_ZZ"]);
         // Only the broken one: that is what is wrong, not "none found".
         let only: Vec<String> = languages(&["yy_YY"]);
         let error = load(&only, &dirs).err().expect("nothing loads");
         assert!(!error.is::<NoneInstalled>(), "{error}");
         let none: Vec<String> = languages(&["zz_ZZ"]);
-        assert!(load(&none, &dirs).err().unwrap().is::<NoneInstalled>());
+        let error = load(&none, &dirs).err().unwrap();
+        assert_eq!(
+            error
+                .downcast_ref::<NoneInstalled>()
+                .map(|none| &none.0[..]),
+            Some(&["zz_ZZ".to_owned()][..])
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

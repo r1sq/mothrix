@@ -149,17 +149,26 @@ does not start with them.
 
 ## Spell checking
 
-mothrix uses the Hunspell dictionaries installed on the system
-(`/usr/share/hunspell`, `/usr/share/myspell`), by default the system
-language plus US English. If one is missing:
+mothrix uses Hunspell dictionaries: the system's
+(`/usr/share/hunspell`, `/usr/share/myspell`) and its own
+(`~/.local/share/mothrix/dictionaries`), by default for the system
+language plus US English. Choose the languages in the settings (`Alt+S`,
+**Spelling languages**): every installed dictionary is listed, and those
+mothrix can download (German, English, Spanish, Italian, Dutch, Polish,
+Portuguese, Danish); `Space` ticks one, `d` downloads it (from
+LibreOffice's dictionaries), and a language ticked without a dictionary is
+downloaded right away. For any other language install your system's
+Hunspell dictionary, a package named like `hunspell-fr` (on Debian and
+Ubuntu some with the country: `hunspell-de-de`). A chosen language without a dictionary
+is named in the status bar at the start.
 
 ```sh
-mothrix dictionary            # what is installed, in use, and downloadable
+mothrix dictionary            # what is installed, in use, missing and downloadable
 mothrix dictionary de_DE      # download into ~/.local/share/mothrix/dictionaries
 ```
 
-Choose the languages with `spell_languages = ["de_DE", "en_US"]` in the
-config file. Misspelled words are underlined; put the cursor on one (or
+The choice is `spell_languages = ["de_DE", "en_US"]` in the config file.
+Misspelled words are underlined; put the cursor on one (or
 click it) for corrections, `Tab` applies the first. Ignored words are kept
 in `~/.config/mothrix/words.txt`.
 

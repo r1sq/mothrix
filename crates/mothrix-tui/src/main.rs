@@ -691,39 +691,37 @@ async fn dictionary_command(paths: &Paths, language: Option<String>) -> Result<(
             "Can be downloaded with `mothrix dictionary <language>`: {}",
             known.join(", ")
         );
+        let missing: Vec<String> = spell_languages(paths)
+            .into_iter()
+            .filter(|language| !installed.contains(language))
+            .collect();
+        for language in missing {
+            println!(
+                "No dictionary for {language}: {}.",
+                spell::install_hint(&language)
+            );
+        }
         println!(
-            "To choose, set e.g. spell_languages = [\"de_DE\", \"en_US\"] in {}",
+            "To choose, open the settings in mothrix (Alt+S), Spelling languages; \
+             or set e.g. spell_languages = [\"de_DE\", \"en_US\"] in {}",
             paths.config_file.display()
         );
         return Ok(());
     };
 
-    let (aff_url, dic_url) = spell::download_urls(&language).with_context(|| {
-        format!("no download known for '{language}' (run `mothrix dictionary` for the list)")
-    })?;
-    let target = spell::user_dictionary_dir()?;
-    std::fs::create_dir_all(&target)?;
+    if spell::download_urls(&language).is_none() {
+        bail!(
+            "no download known for '{language}' (run `mothrix dictionary` for the list): {}",
+            spell::install_hint(&language)
+        );
+    }
     // `read`: a config with a mistake in it may name a proxy.
     let http = Config::read(&paths.config_file)?.http_client();
-    for (url, extension) in [(aff_url, "aff"), (dic_url, "dic")] {
-        println!("Downloading {url}");
-        let response = http.get(&url).send().await?.error_for_status()?;
-        std::fs::write(
-            target.join(format!("{language}.{extension}")),
-            response.bytes().await?,
-        )?;
-    }
-    // Make sure it loads before promising anything.
-    let check = language.clone();
-    tokio::task::spawn_blocking(move || spell::load(&[check], &spell::dictionary_dirs()))
-        .await?
-        .context("the downloaded dictionary could not be loaded")?;
+    println!("Downloading the {language} dictionary…");
+    let target = spell::download(&language, &http).await?;
     println!("Installed {language} into {}.", target.display());
     if !spell_languages(paths).contains(&language) {
-        println!(
-            "Add it to spell_languages in {} to use it.",
-            paths.config_file.display()
-        );
+        println!("Choose it in the settings (Alt+S, Spelling languages) to use it.");
     }
     Ok(())
 }
@@ -865,6 +863,33 @@ fn remember_words(paths: &Paths, words: &[String]) {
 /// The dictionaries named in the config, or the defaults.
 fn spell_languages(paths: &Paths) -> Vec<String> {
     Config::load(&paths.config_file).dictionaries()
+}
+
+/// What comes back to the main loop about spelling.
+enum SpellNews {
+    /// The dictionaries for `asked`, loaded in the background.
+    Loaded {
+        asked: Vec<String>,
+        loaded: Result<spell::Dictionaries>,
+    },
+    /// A dictionary was downloaded (into the folder), or not.
+    Downloaded {
+        language: String,
+        result: std::result::Result<std::path::PathBuf, String>,
+    },
+}
+
+/// Load the dictionaries of `languages` in the background; they come back
+/// to the main loop through `tx`.
+fn load_spelling(languages: Vec<String>, tx: &tokio::sync::mpsc::UnboundedSender<SpellNews>) {
+    let tx = tx.clone();
+    tokio::task::spawn_blocking(move || {
+        let loaded = spell::load(&languages, &spell::dictionary_dirs());
+        let _ = tx.send(SpellNews::Loaded {
+            asked: languages,
+            loaded,
+        });
+    });
 }
 
 /// Put `text` on the system clipboard. The terminal does it (OSC 52), which
@@ -1155,25 +1180,17 @@ async fn run_tui(
     load_state(&mut app);
 
     // Dictionaries can take a moment to load (German is large); do it in
-    // the background and hand them over when ready.
-    let (speller_tx, mut speller_rx) = tokio::sync::mpsc::unbounded_channel();
-    let languages = spell_languages(paths);
+    // the background and hand them over when ready. Again when the
+    // languages change, and downloads of dictionaries come back here too.
+    let (speller_tx, mut speller_rx) = tokio::sync::mpsc::unbounded_channel::<SpellNews>();
+    let languages = app.state.prefs.dictionaries();
 
     // LanguageTool (only with a server set): ask once typing pauses.
     let (grammar_tx, mut grammar_rx) = tokio::sync::mpsc::unbounded_channel();
     let grammar_http = Config::http_client_at(&paths.config_file);
     let grammar_variants = languagetool::preferred_variants(&languages);
     let mut grammar_due: Option<(String, tokio::time::Instant)> = None;
-    tokio::task::spawn_blocking(move || {
-        // None installed is nothing to say at every start; one that is
-        // there and cannot be used is.
-        let loaded = spell::load(&languages, &spell::dictionary_dirs());
-        let _ = speller_tx.send(match loaded {
-            Ok(dictionaries) => Ok(dictionaries),
-            Err(error) if error.is::<spell::NoneInstalled>() => return,
-            Err(error) => Err(format!("{error:#}")),
-        });
-    });
+    load_spelling(languages.clone(), &speller_tx);
 
     // Signing in from the accounts dialog: progress lines, then the result.
     let (signin_tx, mut signin_rx) = tokio::sync::mpsc::unbounded_channel::<SignInEvent>();
@@ -1359,16 +1376,34 @@ async fn run_tui(
                     }
                     Vec::new()
                 }
-                Some(loaded) = speller_rx.recv() => {
-                    match loaded {
-                        Ok(dictionaries) => {
-                            if let Some(problem) = dictionaries.problems().first() {
-                                app.notice = Some(format!("Spell check: {problem}"));
+                Some(news) = speller_rx.recv() => {
+                    match news {
+                        SpellNews::Loaded { asked, loaded } => match loaded {
+                            Ok(dictionaries) => {
+                                let languages = dictionaries.languages();
+                                let missing = dictionaries.missing().to_vec();
+                                let problem = dictionaries.problems().first().cloned();
+                                let speller: std::sync::Arc<dyn spell::Speller> =
+                                    std::sync::Arc::new(dictionaries);
+                                app.spelling_loaded(&asked, Some(speller), languages, missing);
+                                if let Some(problem) = problem {
+                                    app.notice = Some(format!("Spell check: {problem}"));
+                                }
                             }
-                            let languages = dictionaries.languages();
-                            app.set_speller(std::sync::Arc::new(dictionaries), languages);
+                            Err(error) => match error.downcast_ref::<spell::NoneInstalled>() {
+                                Some(none) => {
+                                    let missing = none.0.clone();
+                                    app.spelling_loaded(&asked, None, Vec::new(), missing);
+                                }
+                                None => {
+                                    app.spelling_loaded(&asked, None, Vec::new(), Vec::new());
+                                    app.notice = Some(format!("Spell check: {error:#}"));
+                                }
+                            },
+                        },
+                        SpellNews::Downloaded { language, result } => {
+                            app.dictionary_downloaded(&language, result);
                         }
-                        Err(problem) => app.notice = Some(format!("Spell check: {problem}")),
                     }
                     Vec::new()
                 }
@@ -1405,6 +1440,16 @@ async fn run_tui(
                         grammar_due = Some((text, due));
                     }
                     Effect::IgnoreWord(word) => remember_words(paths, &[word]),
+                    Effect::LoadSpelling(languages) => load_spelling(languages, &speller_tx),
+                    Effect::DownloadDictionary(language) => {
+                        let (http, tx) = (Config::http_client_at(&paths.config_file), speller_tx.clone());
+                        tokio::spawn(async move {
+                            let result = spell::download(&language, &http)
+                                .await
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = tx.send(SpellNews::Downloaded { language, result });
+                        });
+                    }
                     Effect::UsedEmoji(emoji) => mothrix_core::emoji::Usage::store(&emoji),
                     Effect::Account(request) => {
                         start_account_request(request, &mut app, &mut backend, &signin_tx);
@@ -1488,6 +1533,8 @@ fn snapshot_effects(
             | Effect::Copy(_)
             | Effect::CheckGrammar(_)
             | Effect::IgnoreWord(_)
+            | Effect::LoadSpelling(_)
+            | Effect::DownloadDictionary(_)
             | Effect::UsedEmoji(_)
             | Effect::SaveState
             | Effect::SaveConfig

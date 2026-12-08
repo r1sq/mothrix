@@ -36,6 +36,7 @@ mod roominfo;
 mod select_text;
 mod settings;
 mod sidebar;
+mod spell_languages;
 mod suggestions;
 mod updates;
 mod viewport;
@@ -62,6 +63,7 @@ pub use format_menu::FormatMenu;
 pub use help::{Help, HelpLine};
 pub use select_text::{Drag, ScreenText, TextSelect, rows as select_text_rows};
 pub use settings::Setting;
+pub use spell_languages::SpellLanguages;
 pub use updates::Updates;
 
 pub use suggestions::Popup;
@@ -246,6 +248,8 @@ pub enum HitAction {
     ToggleExpand(String),
     /// Put a `/poll` example into the message box.
     PollTemplate,
+    /// Tick or untick the language in this row of the spelling languages.
+    SpellLanguage(usize),
     /// Start a `/file` line with path suggestions.
     FileTemplate,
     /// Open the emoji picker for the message box.
@@ -392,6 +396,10 @@ pub struct App {
     pub pictures: Pictures,
     /// Languages of the loaded dictionaries (empty until loaded).
     pub spell_languages: Vec<String>,
+    /// Languages chosen for spelling that have no dictionary installed.
+    pub spell_missing: Vec<String>,
+    /// Where dictionaries are looked for (`spell::dictionary_dirs`).
+    pub dictionary_dirs: Vec<std::path::PathBuf>,
     /// A search result waiting for its message to be loaded.
     pending_reveal: Option<String>,
     speller: Option<Arc<dyn Speller>>,
@@ -480,6 +488,8 @@ impl App {
             mention_hidden: false,
             pictures: Pictures::default(),
             spell_languages: Vec::new(),
+            spell_missing: Vec::new(),
+            dictionary_dirs: crate::spell::dictionary_dirs(),
             pending_reveal: None,
             speller: None,
             misspelled: Vec::new(),
@@ -2229,6 +2239,7 @@ impl App {
             HitAction::RoomMenuPick(item) => self.pick_room_menu(item, commands),
             HitAction::CopyCode { event_id, index } => self.copy_code(&event_id, Some(index)),
             HitAction::ToggleExpand(event_id) => self.toggle_expand(&event_id),
+            HitAction::SpellLanguage(row) => self.choose_language(row),
             HitAction::PollTemplate => {
                 self.composer.set("/poll Question? | Answer 1 | Answer 2");
                 self.focus = Focus::Composer;

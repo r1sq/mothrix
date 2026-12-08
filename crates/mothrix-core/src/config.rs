@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, path::Path};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::{accounts::Account, model::Section, prefs::Prefs, sidebar::Folds, spell};
+use crate::{accounts::Account, model::Section, prefs::Prefs, sidebar::Folds};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -22,10 +22,6 @@ pub struct Config {
     /// What the settings dialog changes, read and written as they are.
     #[serde(flatten)]
     pub prefs: Prefs,
-    /// Dictionaries to use, like ["de_DE", "en_US"]. Empty: the system
-    /// language plus US English.
-    #[serde(default)]
-    pub spell_languages: Vec<String>,
     /// Sidebar sections that are folded, like ["LOW PRIORITY"].
     #[serde(default)]
     pub folded: Vec<String>,
@@ -195,11 +191,7 @@ impl Config {
 
     /// The dictionaries named, or the defaults.
     pub fn dictionaries(&self) -> Vec<String> {
-        if self.spell_languages.is_empty() {
-            spell::default_languages()
-        } else {
-            self.spell_languages.clone()
-        }
+        self.prefs.dictionaries()
     }
 
     /// Put profiles in the order the user chose; ones not named keep

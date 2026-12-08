@@ -8185,6 +8185,7 @@
         "room_events": true,
         "sort": "recent",
         "spaces": true,
+        "spell_languages": [],
         "spellcheck": true,
         "typing_notices": true,
         "unread_pinned": false,

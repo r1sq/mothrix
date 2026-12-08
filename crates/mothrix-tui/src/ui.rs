@@ -24,7 +24,7 @@ use crate::{
         AccountsDialog, App, Badge, Bar, BarAction, CELL_WIDTH, Compose, EmojiPicker, Focus,
         Forward, GridRow, Hit, HitAction, Overlay, PickFor, RecoveryKey, ResetPrompt, RoomInfo,
         RoomMenu, Search, SectionEdit, SectionManager, SectionPicker, Setting, SettingsDialog,
-        SidebarRow, TextSelect,
+        SidebarRow, SpellLanguages, TextSelect,
     },
     codeblock::{self, Segment},
     inline,
@@ -214,6 +214,7 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::Help(help) => draw_help(frame, app, area, help),
             Overlay::FormatMenu(menu) => draw_format_menu(frame, app, area, menu),
             Overlay::TextSelect(select) => draw_text_select(frame, app, area, &select),
+            Overlay::SpellLanguages(list) => draw_spell_languages(frame, app, area, &list),
         }
     }
 }
@@ -2191,6 +2192,102 @@ fn draw_text_select(frame: &mut Frame, app: &mut App, area: Rect, select: &TextS
     );
 }
 
+/// The spelling languages: a box to tick for each, whether its dictionary
+/// is there, and for the one under the cursor how to get it.
+fn draw_spell_languages(frame: &mut Frame, app: &mut App, area: Rect, list: &SpellLanguages) {
+    let theme = app.theme;
+    let dim = Style::new().fg(theme.dim);
+    let width = 76u16.min(area.width.saturating_sub(2));
+    let hint_width = usize::from(width.saturating_sub(6));
+    let hint = |at: usize| -> Vec<String> {
+        let Some(row) = list.rows.get(at) else {
+            return Vec::new();
+        };
+        let text = if row.installed {
+            format!("{}: installed.", row.language)
+        } else if row.downloading {
+            format!("{}: downloading…", row.language)
+        } else {
+            format!(
+                "{}: not installed; {}.",
+                row.language,
+                crate::spell::install_hint(&row.language)
+            )
+        };
+        wrap(&text, hint_width)
+    };
+    // As tall as the longest hint asks for, so it keeps its size.
+    let hint_rows = (0..list.rows.len())
+        .map(|at| hint(at).len())
+        .max()
+        .unwrap_or(1) as u16;
+    let height = (list.rows.len() as u16).saturating_add(hint_rows + 5);
+    let Some(inner) = dialog(frame, app, area, "Spelling languages", width, height) else {
+        return;
+    };
+    let chosen = app.state.prefs.dictionaries();
+    let visible = usize::from(inner.height.saturating_sub(hint_rows + 3)).max(1);
+    let first = list.cursor.saturating_sub(visible - 1);
+    for (offset, (at, row)) in list
+        .rows
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(visible)
+        .enumerate()
+    {
+        let ticked = if chosen.contains(&row.language) {
+            "[x]"
+        } else {
+            "[ ]"
+        };
+        let name = crate::spell::language_name(&row.language).unwrap_or_default();
+        let state = match (row.installed, row.downloading, row.downloadable()) {
+            (true, _, _) => "installed",
+            (false, true, _) => "downloading…",
+            (false, false, true) => "d downloads",
+            (false, false, false) => "not installed",
+        };
+        let text = format!(" {ticked} {:<7} {name:<24} {state}", row.language);
+        let style = if at == list.cursor {
+            Style::new().fg(theme.selection_fg).bg(theme.selection_bg)
+        } else if row.installed {
+            Style::new()
+        } else {
+            dim
+        };
+        let rect = line_at(inner, offset as u16);
+        put(
+            frame,
+            Paragraph::new(Span::styled(fit(&text, usize::from(inner.width)), style)),
+            rect,
+        );
+        app.hits.push(Hit {
+            rect,
+            action: HitAction::SpellLanguage(at),
+        });
+    }
+    let below = inner.height.saturating_sub(hint_rows + 2);
+    for (offset, line) in hint(list.cursor).into_iter().enumerate() {
+        put(
+            frame,
+            Paragraph::new(Span::styled(format!(" {line}"), dim)),
+            line_at(inner, below + offset as u16),
+        );
+    }
+    put(
+        frame,
+        Paragraph::new(Span::styled(
+            fit(
+                " Space choose · d download · Esc close",
+                usize::from(inner.width),
+            ),
+            dim,
+        )),
+        line_at(inner, inner.height.saturating_sub(1)),
+    );
+}
+
 /// The password prompt that confirms an identity reset.
 fn draw_reset(frame: &mut Frame, app: &mut App, area: Rect, input: &Input) {
     let theme = app.theme;
@@ -3682,6 +3779,27 @@ mod tests {
             matches!(&commands[..], [Command::OpenLink(_)]),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn the_spelling_languages_show_what_is_installed_and_a_click_ticks_one() {
+        let mut app = sample();
+        app.dictionary_dirs = Vec::new();
+        app.state.prefs.spell_languages = vec!["en_US".into()];
+        app.overlays
+            .open(SpellLanguages::new(&["en_US".into()], &[]));
+        let screen = render_to_text(&mut app, 100, 30);
+        assert!(screen.contains("Spelling languages"), "{screen}");
+        assert!(screen.contains("[x] en_US   English (US)"), "{screen}");
+        assert!(screen.contains("installed"), "{screen}");
+        assert!(screen.contains("[ ] de_DE   German (Germany)"), "{screen}");
+        assert!(screen.contains("d downloads"), "{screen}");
+        assert!(screen.contains("Space choose"), "{screen}");
+        click(&mut app, "[ ] de_DE", &screen);
+        assert_eq!(app.state.prefs.spell_languages, ["en_US", "de_DE"]);
+        let screen = render_to_text(&mut app, 100, 30);
+        assert!(screen.contains("[x] de_DE"), "{screen}");
+        assert!(screen.contains("downloading…"), "{screen}");
     }
 
     #[test]

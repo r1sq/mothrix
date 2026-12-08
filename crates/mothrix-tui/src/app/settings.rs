@@ -17,6 +17,7 @@ pub enum Setting {
     Notifications,
     NotificationText,
     SpellCheck,
+    SpellLanguages,
     RoomEvents,
     MixedList,
     UnreadView,
@@ -40,13 +41,14 @@ const IMAGE_MODES: [&str; 5] = ["auto", "kitty", "sixel", "blocks", "off"];
 
 impl Setting {
     /// The rows in display order.
-    pub const ALL: [Setting; 21] = [
+    pub const ALL: [Setting; 22] = [
         Self::Theme,
         Self::RoomOrder,
         Self::Pictures,
         Self::Notifications,
         Self::NotificationText,
         Self::SpellCheck,
+        Self::SpellLanguages,
         Self::RoomEvents,
         Self::MixedList,
         Self::UnreadView,
@@ -85,6 +87,7 @@ impl Setting {
             Self::Notifications => "Notifications",
             Self::NotificationText => "Notifications show",
             Self::SpellCheck => "Spell check",
+            Self::SpellLanguages => "Spelling languages",
             Self::RoomEvents => "Join and leave messages",
             Self::MixedList => "Rooms and people",
             Self::UnreadView => "Unread view",
@@ -119,6 +122,9 @@ impl Setting {
                 Some(" Only for the paid service: the API key from your account.")
             }
             Self::Accounts => Some(" Add an account, give one a name of its own, or sign one out."),
+            Self::SpellLanguages => {
+                Some(" Enter: choose them, and get the dictionaries that are not installed.")
+            }
             Self::Proxy => Some(
                 " Only where there is no direct way out, like http://proxy:3128. From the next start.",
             ),
@@ -216,9 +222,22 @@ impl App {
             Setting::SpellCheck => {
                 match (self.state.prefs.spellcheck, self.spell_languages.is_empty()) {
                     (false, _) => "off".to_owned(),
-                    (true, true) => "on (no dictionary found)".to_owned(),
+                    (true, true) => "on (no dictionary: see Spelling languages)".to_owned(),
                     (true, false) => format!("on ({})", self.spell_languages.join(", ")),
                 }
+            }
+            Setting::SpellLanguages => {
+                let mut value = match &self.spell_languages[..] {
+                    [] => "none".to_owned(),
+                    languages => languages.join(", "),
+                };
+                if !self.spell_missing.is_empty() {
+                    value.push_str(&format!(
+                        " · no dictionary: {}",
+                        self.spell_missing.join(", ")
+                    ));
+                }
+                value + " · Enter to choose"
             }
             Setting::RoomEvents => shown(self.state.prefs.room_events, "shown", "hidden"),
             Setting::MixedList => {
@@ -332,6 +351,7 @@ impl App {
                 );
             }
             Setting::Accounts => return self.open_accounts(),
+            Setting::SpellLanguages => return self.open_spell_languages(),
             Setting::LinkPreviews => {
                 self.state.prefs.link_previews = !self.state.prefs.link_previews;
                 self.ask_link_previews();
@@ -467,6 +487,7 @@ mod tests {
             app.on_event(key(KeyCode::Enter));
             match setting {
                 Setting::Accounts => assert!(app.overlays.is_open::<AccountsDialog>()),
+                Setting::SpellLanguages => assert!(app.overlays.is_open::<SpellLanguages>()),
                 Setting::LanguageToolServer
                 | Setting::LanguageToolLanguages
                 | Setting::LanguageToolUser

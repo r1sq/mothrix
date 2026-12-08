@@ -92,6 +92,10 @@ pub struct Prefs {
     /// the server learns the addresses, also from encrypted rooms).
     #[serde(default)]
     pub link_previews: bool,
+    /// Dictionaries to check spelling with, like ["de_DE", "en_US"].
+    /// Empty (the default): the system's language and US English.
+    #[serde(default)]
+    pub spell_languages: Vec<String>,
     /// Address of a LanguageTool server for grammar checking, like
     /// "https://lt.example.org". Empty (the default): not used. What
     /// you write is sent to that server.
@@ -164,6 +168,16 @@ impl Prefs {
                 mode @ ("pictures" | "initials" | "off") => mode.to_owned(),
                 _ => default_avatars(),
             },
+            spell_languages: self
+                .spell_languages
+                .iter()
+                .fold(Vec::new(), |mut kept, language| {
+                    let language = language.trim();
+                    if !language.is_empty() && !kept.iter().any(|known| known == language) {
+                        kept.push(language.to_owned());
+                    }
+                    kept
+                }),
             languagetool_url: self.languagetool_url.trim().to_owned(),
             proxy: self.proxy.trim().to_owned(),
             languagetool_username: self.languagetool_username.trim().to_owned(),
@@ -196,6 +210,16 @@ impl Prefs {
             return Err(wrong());
         }
         Ok(changed)
+    }
+
+    /// The dictionaries to check spelling with: the ones chosen, or the
+    /// system's language and US English.
+    pub fn dictionaries(&self) -> Vec<String> {
+        if self.spell_languages.is_empty() {
+            crate::spell::default_languages()
+        } else {
+            self.spell_languages.clone()
+        }
     }
 
     /// Whether the unread view lists the own section `name` too: picked

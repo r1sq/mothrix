@@ -3,12 +3,10 @@
 //! The search dialog, own sections, the room menu, and spell checking of
 //! the message box.
 
-use std::sync::Arc;
-
 use super::*;
 use crate::{
     model::{GrammarMatch, SearchHit},
-    spell::{self, Speller},
+    spell,
 };
 
 /// The menu a right-click on a room opens.
@@ -654,8 +652,13 @@ impl App {
 
     // -- spell checking -------------------------------------------------------
 
-    /// Hand over the loaded dictionaries (they load in the background).
-    pub fn set_speller(&mut self, speller: Arc<dyn Speller>, languages: Vec<String>) {
+    /// Hand over loaded dictionaries, as `spelling_loaded` does.
+    #[cfg(test)]
+    pub fn set_speller(
+        &mut self,
+        speller: std::sync::Arc<dyn crate::spell::Speller>,
+        languages: Vec<String>,
+    ) {
         self.speller = Some(speller);
         self.spell_languages = languages;
         self.spell_key = None;
@@ -945,6 +948,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::{model::Member, spell::Words};
+    use std::sync::Arc;
 
     fn key(code: KeyCode) -> Event {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))

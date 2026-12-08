@@ -34,6 +34,7 @@ pub enum Overlay {
     Help(Help),
     FormatMenu(FormatMenu),
     TextSelect(TextSelect),
+    SpellLanguages(SpellLanguages),
 }
 
 /// The settings dialog.
@@ -113,7 +114,8 @@ impl Overlay {
             | Self::RoomMenu(_)
             | Self::Verify(_)
             | Self::FormatMenu(_)
-            | Self::TextSelect(_) => {}
+            | Self::TextSelect(_)
+            | Self::SpellLanguages(_) => {}
         }
     }
 }
@@ -175,6 +177,7 @@ overlay_kinds!(
     Help(Help),
     FormatMenu(FormatMenu),
     TextSelect(TextSelect),
+    SpellLanguages(SpellLanguages),
 );
 
 impl Overlays {
@@ -271,6 +274,7 @@ impl App {
             Overlay::Help(_) => |app, key, _| app.on_help_key(key),
             Overlay::FormatMenu(_) => |app, key, _| app.on_format_menu_key(key),
             Overlay::TextSelect(_) => |app, key, _| app.on_text_select_key(key),
+            Overlay::SpellLanguages(_) => |app, key, _| app.on_spell_languages_key(key),
         };
         handler(self, key, commands);
         true
@@ -409,6 +413,7 @@ mod tests {
             Help::default().into(),
             FormatMenu::default().into(),
             TextSelect::new("some words").into(),
+            SpellLanguages::new(&["en_US".to_owned()], &[]).into(),
         ];
         // A new kind of dialog stops this from compiling until it is in
         // the list above.
@@ -428,7 +433,8 @@ mod tests {
                 | Overlay::EmojiPicker(_)
                 | Overlay::Help(_)
                 | Overlay::FormatMenu(_)
-                | Overlay::TextSelect(_) => {}
+                | Overlay::TextSelect(_)
+                | Overlay::SpellLanguages(_) => {}
             }
         }
         all

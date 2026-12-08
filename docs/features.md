@@ -126,7 +126,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   the cursor
 - A double-click on a file or picture opens it
 - Spell checking while you type, several languages at once, offline
-  (Hunspell); optional grammar and style checking by a LanguageTool server
+  (Hunspell); the languages chosen in the settings, where missing
+  dictionaries are downloaded or named with where to get them; optional grammar and style checking by a LanguageTool server
   you name (see [usage.md](usage.md#spell-checking))
 
 ## Search
