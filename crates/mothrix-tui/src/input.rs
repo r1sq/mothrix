@@ -16,9 +16,13 @@ pub struct Input {
 
 impl Input {
     /// Take an editing key: typing, Backspace, Delete, ←, →, Home, End,
-    /// Ctrl+U (clear) and Ctrl+W (the word before the cursor). False for
-    /// any other key, which is the caller's (Enter, Esc, ↑, ↓, …).
+    /// Ctrl+U (clear), Ctrl+W (the word before the cursor) and the
+    /// [word keys](Self::edit_word). False for any other key, which is the
+    /// caller's (Enter, Esc, ↑, ↓, …).
     pub fn edit(&mut self, key: KeyEvent) -> bool {
+        if self.edit_word(key) {
+            return true;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
@@ -31,6 +35,28 @@ impl Input {
             KeyCode::Char('u') if ctrl => self.clear(),
             KeyCode::Char('w') if ctrl => self.delete_word(),
             KeyCode::Char(c) if !ctrl && !alt => self.insert(c),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Take a key that moves by words or deletes one: Ctrl or Alt with ←
+    /// and → (Alt+B and Alt+F, which terminals on macOS send for them),
+    /// with Backspace and with Delete (Alt+D). Most terminals send
+    /// Ctrl+Backspace as Ctrl+H, which is taken for it too. False for any
+    /// other key.
+    pub fn edit_word(&mut self, key: KeyEvent) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Left if ctrl || alt => self.word_left(),
+            KeyCode::Right if ctrl || alt => self.word_right(),
+            KeyCode::Char('b') if alt && !ctrl => self.word_left(),
+            KeyCode::Char('f') if alt && !ctrl => self.word_right(),
+            KeyCode::Backspace if ctrl || alt => self.delete_word_before(),
+            KeyCode::Char('h') if ctrl && !alt => self.delete_word_before(),
+            KeyCode::Delete if ctrl || alt => self.delete_word_after(),
+            KeyCode::Char('d') if alt && !ctrl => self.delete_word_after(),
             _ => return false,
         }
         true
@@ -158,6 +184,68 @@ impl Input {
         self.cursor = start;
     }
 
+    /// Where the word before the cursor starts: past the spaces before
+    /// it, then past letters and digits, or past other marks when the
+    /// cursor is after those (so `foo.bar` is three words, as in most
+    /// editors). Ctrl+W goes by spaces alone, as in a shell.
+    fn word_start(&self) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let mut at = self.cursor.min(chars.len());
+        while at > 0 && chars[at - 1].is_whitespace() {
+            at -= 1;
+        }
+        if let Some(&last) = at.checked_sub(1).and_then(|i| chars.get(i)) {
+            let kind = word_kind(last);
+            while at > 0 && word_kind(chars[at - 1]) == kind {
+                at -= 1;
+            }
+        }
+        at
+    }
+
+    /// Where the word after the cursor ends, the same way.
+    fn word_end(&self) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let mut at = self.cursor.min(chars.len());
+        while at < chars.len() && chars[at].is_whitespace() {
+            at += 1;
+        }
+        if let Some(&first) = chars.get(at) {
+            let kind = word_kind(first);
+            while at < chars.len() && word_kind(chars[at]) == kind {
+                at += 1;
+            }
+        }
+        at
+    }
+
+    /// The cursor to the start of the word before it (Ctrl+←).
+    pub fn word_left(&mut self) {
+        self.cursor = self.word_start();
+    }
+
+    /// The cursor to the end of the word after it (Ctrl+→).
+    pub fn word_right(&mut self) {
+        self.cursor = self.word_end();
+    }
+
+    /// Delete the word before the cursor (Ctrl+Backspace).
+    pub fn delete_word_before(&mut self) {
+        let start = self.word_start();
+        self.cursor = self.cursor.min(self.len_chars());
+        let (from, to) = (self.byte_index(start), self.byte_index(self.cursor));
+        self.text.replace_range(from..to, "");
+        self.cursor = start;
+    }
+
+    /// Delete the word after the cursor (Ctrl+Delete).
+    pub fn delete_word_after(&mut self) {
+        let end = self.word_end();
+        self.cursor = self.cursor.min(self.len_chars());
+        let (from, to) = (self.byte_index(self.cursor), self.byte_index(end));
+        self.text.replace_range(from..to, "");
+    }
+
     /// Replace the chars in `start..end` with `with` and put the cursor
     /// right after the inserted text. A range past the end of the text
     /// (one made for a text that was replaced since) ends with the text:
@@ -239,6 +327,25 @@ impl Input {
     }
 }
 
+/// What a character is to the word keys: letters and digits make words,
+/// and so does a run of other marks (`...`, `://`); spaces part them.
+#[derive(PartialEq)]
+enum Kind {
+    Space,
+    Word,
+    Mark,
+}
+
+fn word_kind(c: char) -> Kind {
+    if c.is_whitespace() {
+        Kind::Space
+    } else if c.is_alphanumeric() || c == '_' {
+        Kind::Word
+    } else {
+        Kind::Mark
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +402,61 @@ mod tests {
         assert_eq!(input.text(), "hllo wörl");
         input.delete();
         assert_eq!(input.text(), "hlo wörl");
+    }
+
+    #[test]
+    fn word_keys_move_and_delete_by_words_and_marks() {
+        let mut input = Input::default();
+        input.insert_str("see https://x.org now");
+        let ctrl = |code| key(code, KeyModifiers::CONTROL);
+        assert!(input.edit(ctrl(KeyCode::Left)));
+        assert_eq!(input.before_cursor(), "see https://x.org ");
+        input.edit(ctrl(KeyCode::Left));
+        assert_eq!(input.before_cursor(), "see https://x.");
+        input.edit(key(KeyCode::Char('b'), KeyModifiers::ALT));
+        assert_eq!(input.before_cursor(), "see https://x");
+        input.edit(ctrl(KeyCode::Right));
+        assert_eq!(input.before_cursor(), "see https://x.");
+        input.edit(key(KeyCode::Right, KeyModifiers::ALT));
+        assert_eq!(input.before_cursor(), "see https://x.org");
+
+        // Ctrl+Backspace, and Ctrl+H, as most terminals send it.
+        input.edit(ctrl(KeyCode::Backspace));
+        assert_eq!(input.text(), "see https://x. now");
+        input.edit(ctrl(KeyCode::Char('h')));
+        assert_eq!(input.text(), "see https://x now");
+        input.edit(key(KeyCode::Backspace, KeyModifiers::ALT));
+        assert_eq!(input.text(), "see https:// now");
+        input.edit(ctrl(KeyCode::Backspace));
+        assert_eq!(input.text(), "see https now");
+
+        input.home();
+        input.edit(ctrl(KeyCode::Delete));
+        assert_eq!(input.text(), " https now");
+        input.edit(key(KeyCode::Char('d'), KeyModifiers::ALT));
+        assert_eq!(input.text(), " now");
+        assert_eq!(input.cursor(), 0);
+    }
+
+    #[test]
+    fn word_keys_stop_at_the_ends_and_skip_spaces() {
+        let mut input = Input::default();
+        input.insert_str("  ...  ");
+        input.delete_word_before();
+        assert_eq!(input.text(), "  ");
+        input.word_left();
+        assert_eq!(input.cursor(), 0);
+        input.delete_word_before();
+        input.word_right();
+        assert_eq!(input.cursor(), 2);
+        input.delete_word_after();
+        assert_eq!(input.text(), "  ");
+        // Multibyte characters are words like any.
+        input.set("grüße 👋");
+        input.delete_word_before();
+        assert_eq!(input.text(), "grüße ");
+        input.delete_word_before();
+        assert_eq!(input.text(), "");
     }
 
     #[test]

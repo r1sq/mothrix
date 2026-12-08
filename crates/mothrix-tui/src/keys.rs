@@ -124,11 +124,22 @@ pub fn keymap(
                     .then(|| "is chosen twice".to_owned())
             })
             .or_else(|| {
-                ["ctrl+a", "ctrl+e", "ctrl+u", "ctrl+w", "ctrl+v"]
-                    .iter()
-                    .filter_map(|editing| parse_key(editing))
-                    .any(|editing| same(&editing, &key))
-                    .then(|| "edits the text being written".to_owned())
+                [
+                    "ctrl+a",
+                    "ctrl+e",
+                    "ctrl+u",
+                    "ctrl+w",
+                    "ctrl+v",
+                    "ctrl+h",
+                    "ctrl+left",
+                    "ctrl+right",
+                    "alt+left",
+                    "alt+right",
+                ]
+                .iter()
+                .filter_map(|editing| parse_key(editing))
+                .any(|editing| same(&editing, &key))
+                .then(|| "edits the text being written".to_owned())
             })
             // Kitty reports a clicked notification with keys that begin
             // with this one; it is held back until the next key says
@@ -171,8 +182,9 @@ mod tests {
     #[test]
     fn a_key_that_already_does_something_is_not_taken() {
         let configured = [
-            ("search", "ctrl+k"), // find_room's own
-            ("emoji", "ctrl+u"),  // clears the text field
+            ("search", "ctrl+k"),  // find_room's own
+            ("emoji", "ctrl+u"),   // clears the text field
+            ("theme", "alt+left"), // a word back
             ("accounts", "alt+a"),
             ("settings", "alt+A"), // the same key as accounts' new one
             ("format", "alt+f"),
@@ -182,7 +194,7 @@ mod tests {
         .collect();
         let (map, problems) = keymap(&configured);
         assert_eq!(map.len(), 2, "{problems:?}");
-        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert_eq!(problems.len(), 4, "{problems:?}");
         assert!(problems.iter().any(|problem| problem.contains("find_room")));
     }
 

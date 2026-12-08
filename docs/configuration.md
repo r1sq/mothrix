@@ -117,6 +117,7 @@ Shortcuts that can get another key: `quit`, `find_room`, `search`,
 `previous_room`, `next_room`, `switch_pane`, `scroll_up`. A key needs
 Ctrl or Alt, or is an F key, so that typing stays possible, and it must
 not be one that does something already: another shortcut's key, one that
-edits the text (`Ctrl+A`, `Ctrl+E`, `Ctrl+U`, `Ctrl+W`), `F1` (help),
+edits the text (`Ctrl+A`, `Ctrl+E`, `Ctrl+U`, `Ctrl+W`, `Ctrl+H`, `Ctrl+←`
+`→`, `Alt+←` `→`), `F1` (help),
 `Ctrl+C` (quit) or `Alt+Enter` (a new line). A mistake in these entries
 is named in the status bar at the start.

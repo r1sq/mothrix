@@ -112,6 +112,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 
 - Several lines: `Alt+Enter` starts a new one, pasted text keeps its line
   breaks
+- Moving and deleting by words: `Ctrl+←` `→`, `Ctrl+Backspace`,
+  `Ctrl+Delete` (or with `Alt`)
 - `@` and a few letters suggests room members; `Tab` makes it a real
   mention that notifies them
 - `:name` suggests emoji (`:tada` → 🎉), the ones you take most first; an

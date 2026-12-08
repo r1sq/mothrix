@@ -47,6 +47,10 @@ who reacted or read it, `d` delete, `o` open attachment, `Esc` back.
 terminals that tell it from `Enter`). `@name` opens the member
 suggestions (`↑` `↓` choose, `Tab` or `Enter` completes, `Esc` closes);
 `:name` does the same for emoji. Clicking into the text places the cursor.
+`Ctrl+←` `→` move by words, `Ctrl+Backspace` and `Ctrl+Delete` delete one
+(`Alt` with them too, and `Alt+B`, `Alt+F`, `Alt+D`; a word is letters and
+digits, or a run of other marks such as `://`); `Ctrl+W` deletes back to
+the last space, `Ctrl+U` all of it. The same keys work in every text field.
 `F6` or the `+ format` button opens the format menu: a letter (`b` bold,
 `i` italic, `s` strikethrough, `c` code, `k` code block, `h` heading, `q`
 quote, `l` list, `n` numbered list, `u` link) formats the word at the

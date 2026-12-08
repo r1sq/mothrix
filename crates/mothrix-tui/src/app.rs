@@ -1726,6 +1726,14 @@ impl App {
     }
 
     fn on_composer_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
+        // By words: Ctrl+← →, Ctrl+Backspace, Ctrl+Delete and their Alt keys.
+        let length = self.composer.text().len();
+        if self.composer.edit_word(key) {
+            if self.composer.text().len() != length {
+                self.mention_edited();
+            }
+            return;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             // Alt+Enter (or Shift+Enter where the terminal tells them apart)
@@ -2951,6 +2959,24 @@ mod tests {
         app.composer.clear();
         app.on_update(Update::Rooms(rooms));
         assert_eq!(app.state.open_room.as_deref(), Some("!new"));
+    }
+
+    #[test]
+    fn the_message_box_moves_and_deletes_by_words() {
+        let mut app = chat();
+        type_text(&mut app, "hello big world");
+        let with = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+        app.on_event(with(KeyCode::Left, KeyModifiers::CONTROL));
+        app.on_event(with(KeyCode::Left, KeyModifiers::ALT));
+        assert_eq!(app.composer.before_cursor(), "hello ");
+        app.on_event(with(KeyCode::Right, KeyModifiers::CONTROL));
+        app.on_event(with(KeyCode::Backspace, KeyModifiers::CONTROL));
+        assert_eq!(app.composer.text(), "hello  world");
+        app.on_event(ctrl('h'));
+        assert_eq!(app.composer.text(), " world");
+        app.on_event(with(KeyCode::Delete, KeyModifiers::CONTROL));
+        assert_eq!(app.composer.text(), "");
+        assert_eq!(app.focus, Focus::Composer);
     }
 
     #[test]

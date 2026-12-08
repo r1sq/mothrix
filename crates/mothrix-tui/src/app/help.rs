@@ -92,6 +92,10 @@ const MESSAGE_BOX: &[(&str, &str)] = &[
         "a new line (Shift+Enter where the terminal tells it from Enter)",
     ),
     (
+        "Ctrl+← →",
+        "a word back or on (Alt too); Ctrl+Backspace, Ctrl+Delete delete one",
+    ),
+    (
         "@name",
         "suggests members: ↑ ↓ choose, Tab or Enter completes",
     ),
