@@ -3,6 +3,20 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.6.0
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Copying part of a message.** Drag over the conversation: what you pass over is marked and copied when you let go, within the conversation only (`Shift` with the mouse still makes the terminal's own selection). A double-click on a word of a message copies that word. With keys, `v` on the selected message shows its text with a cursor: the arrows move it (`Ctrl` by words), `Shift` with them marks, and `Enter` copies what is marked, or the word at the cursor.
+- **The Linux binary shows up among the desktop's applications.** It puts its menu entry, its icon and its man page into `~/.local/share` when it starts, as the `.deb` does into `/usr/share`; the entry starts the program where it is. A `mothrix.desktop` of your own there is left alone.
+
+### Changed
+
+- **Shortcuts on `Alt` and a letter instead of F keys:** `Alt+H` help, `Alt+S` settings, `Alt+A` one account or all, `Alt+U` only unread chats, `Alt+E` emoji picker, `Alt+M` format menu. `F1` to `F6` still work as before. A key of your own in the config's `[keys]` that is now one of these is named in the status bar at the start.
+- A click on a message's text selects it when the button is let go (so that a press can begin a drag); links and buttons still act at once.
+
 ## 0.5.4
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
