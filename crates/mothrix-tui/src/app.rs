@@ -3796,6 +3796,8 @@ mod tests {
     #[test]
     fn new_unread_messages_are_reported_once_startup_has_settled() {
         let mut app = app();
+        // Told at once, not waiting for the message's words.
+        app.state.prefs.notification_text = false;
         let mut rooms = app.state.rooms.clone();
         rooms[2].unread = 2;
         // Still warming up: counters filling in are not news.

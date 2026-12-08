@@ -2843,6 +2843,8 @@ mod tests {
     fn new_messages_notify_unless_their_room_is_in_view() {
         let mut view = view();
         view.state.started = Instant::now() - NOTIFICATION_WARMUP;
+        // Told at once, not waiting for the message's words.
+        view.state.prefs.notification_text = false;
         view.act(Action::Open { room: "!a".into() });
         view.take_effects();
         let mut rooms = vec![room("!a", 0), room("work/!b", 1)];

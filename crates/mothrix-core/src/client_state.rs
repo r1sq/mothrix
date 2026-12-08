@@ -23,6 +23,10 @@ use crate::{
 /// After the start, unread counts catch up with what came in meanwhile:
 /// no notifications for that.
 pub const NOTIFICATION_WARMUP: Duration = Duration::from_secs(12);
+/// How long news waits for its message: a room's unread count comes
+/// before the list has its newest message (and long before, where that
+/// has to be decrypted). After this it is told without.
+pub const NEWS_WAIT: Duration = Duration::from_secs(3);
 
 /// How long after an invitation was asked about opening it again joins
 /// it: the second Enter or tap of someone who means it comes soon, and a
@@ -162,6 +166,10 @@ pub struct ClientState {
     pub config_dirty: bool,
     /// Unread counts as last seen, by room key.
     last_unread: HashMap<String, u64>,
+    /// Rooms with news whose message the list does not have yet
+    /// ([`NEWS_WAIT`]): since when, and the time of the newest message
+    /// listed then.
+    news_waiting: HashMap<String, (Instant, Option<u64>)>,
     /// The invitation the user was just asked about, and when (see
     /// [`ClientState::open`]).
     invite_asked: Option<(String, Instant)>,
@@ -195,6 +203,7 @@ impl Default for ClientState {
             accounts_seen: HashMap::new(),
             config_dirty: false,
             last_unread: HashMap::new(),
+            news_waiting: HashMap::new(),
             invite_asked: None,
             wanted: HashMap::new(),
         }
@@ -569,29 +578,26 @@ impl ClientState {
         self.goto.take()
     }
 
-    /// What a notification says of `room`'s news, which was listed as
-    /// `was` before: its newest message, if that is another one than
-    /// before and somebody else's. More unread messages with the same
-    /// newest one are news the list cannot read yet (not decrypted, a
-    /// thread's), and say only that there is some.
-    fn news_text(&self, room: &RoomEntry, was: Option<&RoomEntry>) -> String {
-        let before = was.and_then(|was| was.latest.as_ref());
-        match &room.latest {
-            Some(latest)
-                if self.prefs.notification_text
-                    && !latest.own
-                    && before.is_none_or(|before| before.ts_ms != latest.ts_ms) =>
-            {
-                // Other people's words, shown by programs that draw no
-                // screen of ours: nothing in them is obeyed.
-                crate::message::for_terminal(&if room.is_dm {
-                    latest.text.clone()
-                } else {
-                    format!("{}: {}", latest.sender, latest.text)
-                })
-            }
-            _ => NEW_MESSAGE.to_owned(),
+    /// What a notification says of `room`'s news, when the newest
+    /// message listed before was of the time `before`: the newest one
+    /// now, if that is another and somebody else's. None: the list
+    /// does not have the new message (yet).
+    fn news_text(&self, room: &RoomEntry, before: Option<u64>) -> Option<String> {
+        let latest = room.latest.as_ref()?;
+        if before == Some(latest.ts_ms) {
+            return None;
         }
+        // Our own words from another device are not the news.
+        if latest.own {
+            return Some(NEW_MESSAGE.to_owned());
+        }
+        // Other people's words, shown by programs that draw no screen
+        // of ours: nothing in them is obeyed.
+        Some(crate::message::for_terminal(&if room.is_dm {
+            latest.text.clone()
+        } else {
+            format!("{}: {}", latest.sender, latest.text)
+        }))
     }
 
     /// A new room list (of all accounts). Returns the rooms with new
@@ -631,13 +637,53 @@ impl ClientState {
                 && !watching
             {
                 let was = self.rooms.iter().find(|known| known.id == room.id);
-                news.push(Notification {
-                    room: room.id.clone(),
-                    title: room.name.clone(),
-                    body: self.news_text(room, was),
-                });
+                let before = was
+                    .and_then(|was| was.latest.as_ref())
+                    .map(|latest| latest.ts_ms);
+                let text = if self.prefs.notification_text {
+                    self.news_text(room, before)
+                } else {
+                    Some(NEW_MESSAGE.to_owned())
+                };
+                match text {
+                    Some(body) => {
+                        self.news_waiting.remove(&room.id);
+                        news.push(Notification {
+                            room: room.id.clone(),
+                            title: room.name.clone(),
+                            body,
+                        });
+                    }
+                    // The count came before the message: told when that
+                    // is listed (below), or after a while without it.
+                    None => {
+                        self.news_waiting
+                            .entry(room.id.clone())
+                            .or_insert((Instant::now(), before));
+                    }
+                }
+            } else if let Some(&(since, before)) = self.news_waiting.get(&room.id) {
+                // News that waited for its message.
+                let body = if watching || room.unread == 0 {
+                    // Read meanwhile: nothing to tell.
+                    self.news_waiting.remove(&room.id);
+                    None
+                } else {
+                    self.news_text(room, before)
+                        .or_else(|| (since.elapsed() >= NEWS_WAIT).then(|| NEW_MESSAGE.to_owned()))
+                };
+                if let Some(body) = body {
+                    self.news_waiting.remove(&room.id);
+                    news.push(Notification {
+                        room: room.id.clone(),
+                        title: room.name.clone(),
+                        body,
+                    });
+                }
             }
         }
+        self.news_waiting
+            .retain(|waiting, _| rooms.iter().any(|room| room.id == *waiting));
         self.rooms = rooms;
         // A room asked for is waited for until the list calls it joined,
         // and not for long: an invitation to it that comes another day
@@ -724,21 +770,39 @@ mod tests {
             ..said(2, "Amy", "At 12", 3, false)
         };
         assert_eq!(news(&mut state, direct), ["At 12"]);
-        // More unread with the same newest message: that one is not
-        // what is new (it cannot be read yet), so nothing of it is said.
+        // The count comes before the message (as a server sends them):
+        // the news waits for it, and is told once, with it.
+        assert!(news(&mut state, said(3, "Amy", "At 12", 3, false)).is_empty());
+        assert!(news(&mut state, said(3, "Amy", "At 12", 3, false)).is_empty());
         assert_eq!(
-            news(&mut state, said(3, "Amy", "At 12", 3, false)),
+            news(&mut state, said(3, "Ben", "Coming", 4, false)),
+            ["Ben: Coming"]
+        );
+        assert!(news(&mut state, said(3, "Ben", "Coming", 4, false)).is_empty());
+        // A message that does not come (not decrypted, a thread's):
+        // after a while it is said that there is one.
+        assert!(news(&mut state, said(4, "Ben", "Coming", 4, false)).is_empty());
+        state.news_waiting.get_mut("!a").expect("waiting").0 = Instant::now() - NEWS_WAIT;
+        assert_eq!(
+            news(&mut state, said(4, "Ben", "Coming", 4, false)),
             [NEW_MESSAGE]
         );
+        // Read on another device while it waited: nothing is told.
+        assert!(news(&mut state, said(5, "Ben", "Coming", 4, false)).is_empty());
+        assert!(news(&mut state, said(0, "Ben", "Coming", 4, false)).is_empty());
+        state
+            .news_waiting
+            .insert("!a".into(), (Instant::now() - NEWS_WAIT, Some(4)));
+        assert!(news(&mut state, said(0, "Ben", "Coming", 4, false)).is_empty());
         // Our own words from another device are not the news either.
         assert_eq!(
-            news(&mut state, said(4, "Me", "fine", 4, true)),
+            news(&mut state, said(4, "Me", "fine", 5, true)),
             [NEW_MESSAGE]
         );
         // Asked to show no text.
         state.prefs.notification_text = false;
         assert_eq!(
-            news(&mut state, said(5, "Amy", "secret", 5, false)),
+            news(&mut state, said(5, "Amy", "secret", 6, false)),
             [NEW_MESSAGE]
         );
     }
@@ -1001,6 +1065,8 @@ mod tests {
     #[test]
     fn new_messages_notify_once_the_start_settled_unless_their_room_is_watched() {
         let mut state = ClientState::default();
+        // Told at once, not waiting for a message's words.
+        state.prefs.notification_text = false;
         // Counts filling in at the start are not news.
         assert!(rooms(&mut state, &[("!a", 2)]).is_empty());
         state.started = Instant::now() - NOTIFICATION_WARMUP;
@@ -1035,6 +1101,7 @@ mod tests {
             .collect();
         state.set_rooms(first.clone());
         state.started = Instant::now() - NOTIFICATION_WARMUP;
+        state.prefs.notification_text = false;
         // "work" signs in from the dialog: its rooms come with what is
         // unread in them.
         let work = two_accounts();
