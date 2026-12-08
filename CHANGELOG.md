@@ -3,6 +3,15 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.5.3
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Fixed
+
+- **Notifications say who wrote and what, as 0.5.2 said they would.** They still said only "New message": a room's unread count reaches mothrix a moment before the message itself, and the notification was made at the count. It now waits for the message, up to three seconds; one that does not come in that time (not decrypted yet, a thread's) is announced without its words, and a room read meanwhile is not announced at all.
+- In the app's screens the "new" line is left out when only join and leave lines that are not shown come below it.
+
 ## 0.5.2
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
