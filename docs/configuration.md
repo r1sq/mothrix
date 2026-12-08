@@ -114,6 +114,43 @@ was chosen; if your config file already names one (every config saved by
 an earlier mothrix does), choose `omarchy` once: `Ctrl+T`, the settings
 (`Alt+S`, Theme) or `/theme omarchy`.
 
+### Themes another program writes
+
+Every file in `~/.config/mothrix/themes/` is a theme named after the file
+(`noctalia.toml` is the theme `noctalia`). It holds what a `[[themes]]`
+entry does, without the name:
+
+```toml
+base = "nord"               # optional, as above
+accent = "#d0bcff"
+fg = "#e6e1e5"
+senders = ["#d0bcff", "#ccc2dc", "#efb8c8"]
+```
+
+This is for a desktop's theming to write: mothrix changes its colours
+within two seconds when the file is written again, without a restart.
+Where no theme was chosen, mothrix starts with Omarchy's or else the
+first of these. A file that cannot be read is named in the status bar;
+the theme keeps the colours it had.
+
+**Noctalia** writes `noctalia.toml` with the template in
+[`packaging/noctalia/mothrix/`](../packaging/noctalia/mothrix/), in dark
+or light as your apps run. Until it is among Noctalia's community
+templates (Settings → Templates), add it as your own: copy `mothrix.toml`
+from there to `~/.config/noctalia/templates/`, and add to Noctalia's
+config (`~/.config/noctalia/config.toml`):
+
+```toml
+[theme.templates.user.mothrix]
+input_path  = "$XDG_CONFIG_HOME/noctalia/templates/mothrix.toml"
+output_path = "$XDG_CONFIG_HOME/mothrix/themes/noctalia.toml"
+```
+
+Then choose `noctalia` in mothrix once. The terminal's background is the
+terminal's: Noctalia's template for your terminal (kitty, foot, Alacritty,
+Ghostty) changes it. **matugen**, **wallust** or **pywal** can do the same
+with a template of their own that writes a file there.
+
 ## Your own keys
 
 A second key for a shortcut; the built-in one stays:

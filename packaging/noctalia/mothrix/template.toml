@@ -1,0 +1,7 @@
+[catalog.mothrix]
+name     = "mothrix"
+category = "chat"
+
+[templates.mothrix]
+input_path  = "mothrix.toml"
+output_path = "$XDG_CONFIG_HOME/mothrix/themes/noctalia.toml"

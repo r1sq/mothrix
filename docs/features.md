@@ -205,6 +205,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - On Omarchy, the theme `omarchy`: the colours of Omarchy's current theme,
   changing with it while mothrix runs (the default where no theme was
   chosen)
+- Themes another program writes into `~/.config/mothrix/themes/`, followed
+  while mothrix runs: Noctalia's through its template
+  (`packaging/noctalia/`), matugen's, wallust's or pywal's through one of
+  theirs
 - A help (`Alt+H`, `?` or `/help`) with every key and command, narrowed by
   what you type, showing your own key bindings too
 - A settings dialog (`Alt+S`) for theme, room order, pictures,

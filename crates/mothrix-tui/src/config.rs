@@ -22,12 +22,13 @@ impl ConfigExt for Config {
     /// are known already (and own themes registered). `dictionaries` are
     /// the spelling languages in use.
     fn apply(&self, app: &mut App, dictionaries: &[String]) {
-        // None chosen yet: Omarchy's where it is installed.
-        let chosen = match self.theme.trim() {
-            "" => mothrix_core::omarchy::NAME,
-            name => name,
-        };
-        app.theme = theme::by_name(chosen).unwrap_or(theme::THEMES[0]);
+        // None chosen yet: the first one another program keeps (Omarchy's,
+        // a desktop's in the themes folder).
+        app.theme = match self.theme.trim() {
+            "" => theme::followed().first().copied(),
+            name => theme::by_name(name),
+        }
+        .unwrap_or(theme::THEMES[0]);
         self.name_accounts(&mut app.state.accounts);
         app.state.account_filter = self.account_filter(&app.state.accounts);
         app.state.unread_only = self.unread_only;

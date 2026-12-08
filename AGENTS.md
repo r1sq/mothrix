@@ -67,7 +67,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `forward.rs` | forwarding: what the copy of a message says (who wrote it, without the HTML it came with), and taking its file along to the homeserver of the account that sends the copy (`carry`) |
 | `prefs.rs` | `Prefs`: the preferences, with their defaults |
 | `config.rs` | the config file; `Shown` is what of the UI it keeps; the proxy rules (`proxy_rules`: the config's proxy or the environment's, each for what it is for, `NO_PROXY`) and the HTTP clients that go by them (`http_client_at` for what is not Matrix, `matrix_http_client` for the SDK) |
-| `omarchy.rs` | the colours of Omarchy's current theme (its `colors.toml`, Omarchy 4 and 3) as the theme `omarchy`; the terminal looks for a change every two seconds |
+| `omarchy.rs` | the colours of Omarchy's current theme (its `colors.toml`, Omarchy 4 and 3) as the theme `omarchy` (followed through `theme_files.rs`) |
+| `theme_files.rs` | the themes other programs keep, followed while running: Omarchy's, and each file in the themes folder (`~/.config/mothrix/themes/NAME.toml`, a `[[themes]]` entry without its name; Noctalia's template for it is in `packaging/noctalia/mothrix/`); `stamp` says when to read them again |
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
 | `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view, one account alone, a room into an own section or moved among its rooms (`Moved`), a pin; `ClientState::sidebar` builds the `Sidebar` |

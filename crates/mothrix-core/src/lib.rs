@@ -34,6 +34,7 @@ pub mod spell;
 pub mod stable_polls;
 pub mod store_key;
 pub mod theme;
+pub mod theme_files;
 #[cfg(windows)]
 pub mod toast;
 pub mod update;

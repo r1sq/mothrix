@@ -1019,18 +1019,21 @@ impl App {
         }
     }
 
-    /// Omarchy set another theme (none: it is gone). Where mothrix follows
-    /// it, its colours change at once; the config keeps the name.
-    pub fn omarchy_theme(&mut self, theme: Option<Theme>) {
-        theme::set_omarchy(theme);
-        self.follow_omarchy(theme);
+    /// The themes other programs keep changed (Omarchy set another, a
+    /// file in the themes folder was written): the one shown changes its
+    /// colours at once, and the config keeps its name. One that cannot be
+    /// read keeps the colours it had, and the status bar says why.
+    pub fn followed_themes(&mut self, themes: Vec<Theme>, problems: Vec<String>) {
+        theme::set_followed(themes.clone());
+        self.follow(&themes);
+        if let Some(problem) = problems.into_iter().next() {
+            self.notice = Some(problem);
+        }
     }
 
-    fn follow_omarchy(&mut self, theme: Option<Theme>) {
-        if let Some(theme) = theme
-            && self.theme.name == theme.name
-        {
-            self.theme = theme;
+    fn follow(&mut self, themes: &[Theme]) {
+        if let Some(theme) = themes.iter().find(|theme| theme.name == self.theme.name) {
+            self.theme = *theme;
         }
     }
 
@@ -2464,11 +2467,11 @@ fn file_and_caption(argument: &str, is_file: impl Fn(&str) -> bool) -> (&str, &s
 }
 
 #[cfg(test)]
-mod omarchy_tests {
+mod followed_tests {
     use super::*;
 
     #[test]
-    fn the_omarchy_theme_follows_and_another_stays() {
+    fn the_followed_theme_changes_and_another_stays() {
         let palette = |accent: &str| {
             mothrix_core::omarchy::palette_of(&format!(
                 "foreground = \"#a9b1d6\"\naccent = \"{accent}\""
@@ -2479,14 +2482,32 @@ mod omarchy_tests {
         let next = Theme::from(&palette("#ff0000"));
         let mut app = App::new(first, "@me:x".into());
         assert_eq!(app.theme.name, "omarchy");
-        app.follow_omarchy(Some(next));
+        app.follow(&[next]);
         assert_eq!(app.theme.accent, ratatui::style::Color::Rgb(0xff, 0, 0));
         assert!(!app.state.config_dirty);
         let mut app = App::new(theme::THEMES[4], "@me:x".into());
-        app.follow_omarchy(Some(next));
+        app.follow(&[next]);
         assert_eq!(app.theme.name, theme::THEMES[4].name);
-        app.follow_omarchy(None);
-        assert_eq!(app.theme.name, theme::THEMES[4].name);
+        // Gone, or not readable: the colours stay.
+        let mut app = App::new(next, "@me:x".into());
+        app.follow(&[]);
+        assert_eq!(app.theme.accent, ratatui::style::Color::Rgb(0xff, 0, 0));
+    }
+
+    #[test]
+    fn a_theme_file_is_followed_by_its_name() {
+        let file = |accent: &str| {
+            Theme::from(
+                &mothrix_core::theme_files::read("noctalia", &format!("accent = \"{accent}\""))
+                    .unwrap(),
+            )
+        };
+        let mut app = App::new(file("#d0bcff"), "@me:x".into());
+        let next = file("#00ff00");
+        // The same name, kept once.
+        assert!(std::ptr::eq(app.theme.name, next.name));
+        app.follow(&[next]);
+        assert_eq!(app.theme.accent, ratatui::style::Color::Rgb(0, 0xff, 0));
     }
 }
 

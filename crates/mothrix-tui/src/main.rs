@@ -743,9 +743,8 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
     let config = read.unwrap_or_default();
     let (themes, mut problems) = config.custom_themes();
     theme::set_custom(themes);
-    theme::set_omarchy(
-        mothrix_core::omarchy::palette().map(|palette| theme::Theme::from(&palette)),
-    );
+    let (followed, followed_problems) = mothrix_core::theme_files::all();
+    theme::set_followed(followed.iter().map(theme::Theme::from).collect());
     let (keymap, key_problems) = keys::keymap(&config.keys);
     problems.extend(key_problems);
     let mut app = App::new(theme::THEMES[0], String::new());
@@ -754,6 +753,8 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
     // One line is all the status bar has.
     if let Some(first) = problems.first() {
         app.notice = Some(format!("config.toml: {first}"));
+    } else if let Some(first) = followed_problems.first() {
+        app.notice = Some(first.clone());
     }
     if broken.is_some() {
         app.notice = broken;
@@ -1200,19 +1201,18 @@ async fn run_tui(
 
     // New releases of mothrix: a look 10 s after the start and then daily,
     // while the setting allows; and what `/update` asks for.
-    // Omarchy sets another theme: its colours follow (looked at every two
-    // seconds; a look is two file lookups).
-    let (omarchy_tx, mut omarchy_rx) = tokio::sync::mpsc::unbounded_channel();
+    // Omarchy or a desktop's theming sets another theme: its colours
+    // follow (looked at every two seconds; a look is a few file lookups).
+    let (followed_tx, mut followed_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
-        use mothrix_core::omarchy;
-        let now = || omarchy::colors_file().and_then(|file| omarchy::stamp(&file));
-        let mut seen = now();
+        use mothrix_core::theme_files;
+        let mut seen = theme_files::stamp();
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            let stamp = now();
+            let stamp = theme_files::stamp();
             if stamp != seen {
                 seen = stamp;
-                if omarchy_tx.send(omarchy::palette()).is_err() {
+                if followed_tx.send(theme_files::all()).is_err() {
                     break;
                 }
             }
@@ -1385,8 +1385,8 @@ async fn run_tui(
                     finish_sign_in(&mut app, &mut backend, event);
                     Vec::new()
                 }
-                Some(palette) = omarchy_rx.recv() => {
-                    app.omarchy_theme(palette.map(|palette| theme::Theme::from(&palette)));
+                Some((themes, problems)) = followed_rx.recv() => {
+                    app.followed_themes(themes.iter().map(theme::Theme::from).collect(), problems);
                     Vec::new()
                 }
                 Some(news) = release_rx.recv() => {

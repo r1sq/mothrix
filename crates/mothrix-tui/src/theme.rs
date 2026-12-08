@@ -78,8 +78,9 @@ impl From<&Palette> for Theme {
     fn from(palette: &Palette) -> Self {
         let name = match &palette.name {
             Cow::Borrowed(name) => name,
-            // Themes live as long as the program.
-            Cow::Owned(name) => &*Box::leak(name.clone().into_boxed_str()),
+            // Themes live as long as the program; a followed one comes
+            // again with every change, under the name it had.
+            Cow::Owned(name) => keep_name(name),
         };
         from_palette(name, palette)
     }
@@ -93,28 +94,54 @@ pub fn set_custom(themes: Vec<Theme>) {
     let _ = CUSTOM.set(themes);
 }
 
-/// The theme Omarchy has set (`mothrix_core::omarchy`), where it is
-/// installed; it changes when Omarchy sets another.
-static OMARCHY: std::sync::RwLock<Option<Theme>> = std::sync::RwLock::new(None);
+/// A theme's name for as long as the program runs, leaked once.
+fn keep_name(name: &str) -> &'static str {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = NAMES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(kept) = names.iter().find(|kept| **kept == name) {
+        return kept;
+    }
+    let kept: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    names.push(kept);
+    kept
+}
 
-/// Omarchy's theme as it is now (none: Omarchy is not there).
-pub fn set_omarchy(theme: Option<Theme>) {
-    if let Ok(mut omarchy) = OMARCHY.write() {
-        *omarchy = theme;
+/// The themes other programs keep (`mothrix_core::theme_files`): Omarchy's
+/// where it is installed, the themes folder's; they change while running.
+static FOLLOWED: std::sync::RwLock<Vec<Theme>> = std::sync::RwLock::new(Vec::new());
+
+/// The followed themes as they are now.
+pub fn set_followed(themes: Vec<Theme>) {
+    if let Ok(mut followed) = FOLLOWED.write() {
+        *followed = themes;
     }
 }
 
-/// All themes: Omarchy's where it is installed, the built-in ones, then
-/// the user's own.
-pub fn all() -> Vec<Theme> {
-    let mut themes: Vec<Theme> = OMARCHY
+pub fn followed() -> Vec<Theme> {
+    FOLLOWED
         .read()
-        .ok()
-        .and_then(|omarchy| *omarchy)
+        .map(|followed| followed.clone())
+        .unwrap_or_default()
+}
+
+/// All themes: the followed ones, the built-in ones, then the user's own;
+/// a name the list has already is passed over.
+pub fn all() -> Vec<Theme> {
+    let mut themes: Vec<Theme> = Vec::new();
+    for theme in followed()
         .into_iter()
-        .collect();
-    themes.extend(THEMES);
-    themes.extend(CUSTOM.get().into_iter().flatten().copied());
+        .chain(THEMES.iter().copied())
+        .chain(CUSTOM.get().into_iter().flatten().copied())
+    {
+        if !themes
+            .iter()
+            .any(|known| known.name.eq_ignore_ascii_case(theme.name))
+        {
+            themes.push(theme);
+        }
+    }
     themes
 }
 

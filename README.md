@@ -63,7 +63,7 @@ Rust core also drives an iPhone app.
   grammar checking through LanguageTool if you like
 - **Search** in one chat or all of them, encrypted rooms included
 - **Desktop notifications**; in kitty and on Windows a click opens the chat
-- **Themes**, built in and your own; on Omarchy it follows Omarchy's
+- **Themes**, built in and your own; it follows Omarchy's and Noctalia's
 - **Linux and Windows**; macOS should work, but has not been tried
 
 All of it in [docs/features.md](docs/features.md).
