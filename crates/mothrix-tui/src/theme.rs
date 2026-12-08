@@ -93,9 +93,27 @@ pub fn set_custom(themes: Vec<Theme>) {
     let _ = CUSTOM.set(themes);
 }
 
-/// All themes: the built-in ones, then the user's own.
+/// The theme Omarchy has set (`mothrix_core::omarchy`), where it is
+/// installed; it changes when Omarchy sets another.
+static OMARCHY: std::sync::RwLock<Option<Theme>> = std::sync::RwLock::new(None);
+
+/// Omarchy's theme as it is now (none: Omarchy is not there).
+pub fn set_omarchy(theme: Option<Theme>) {
+    if let Ok(mut omarchy) = OMARCHY.write() {
+        *omarchy = theme;
+    }
+}
+
+/// All themes: Omarchy's where it is installed, the built-in ones, then
+/// the user's own.
 pub fn all() -> Vec<Theme> {
-    let mut themes = THEMES.to_vec();
+    let mut themes: Vec<Theme> = OMARCHY
+        .read()
+        .ok()
+        .and_then(|omarchy| *omarchy)
+        .into_iter()
+        .collect();
+    themes.extend(THEMES);
     themes.extend(CUSTOM.get().into_iter().flatten().copied());
     themes
 }

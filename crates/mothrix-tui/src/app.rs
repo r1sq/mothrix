@@ -1019,6 +1019,21 @@ impl App {
         }
     }
 
+    /// Omarchy set another theme (none: it is gone). Where mothrix follows
+    /// it, its colours change at once; the config keeps the name.
+    pub fn omarchy_theme(&mut self, theme: Option<Theme>) {
+        theme::set_omarchy(theme);
+        self.follow_omarchy(theme);
+    }
+
+    fn follow_omarchy(&mut self, theme: Option<Theme>) {
+        if let Some(theme) = theme
+            && self.theme.name == theme.name
+        {
+            self.theme = theme;
+        }
+    }
+
     fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
         self.state.config_dirty = true;
@@ -2446,6 +2461,33 @@ fn file_and_caption(argument: &str, is_file: impl Fn(&str) -> bool) -> (&str, &s
         return (argument[..*at].trim(), argument[*at + 3..].trim());
     }
     (argument, "")
+}
+
+#[cfg(test)]
+mod omarchy_tests {
+    use super::*;
+
+    #[test]
+    fn the_omarchy_theme_follows_and_another_stays() {
+        let palette = |accent: &str| {
+            mothrix_core::omarchy::palette_of(&format!(
+                "foreground = \"#a9b1d6\"\naccent = \"{accent}\""
+            ))
+            .unwrap()
+        };
+        let first = Theme::from(&palette("#7aa2f7"));
+        let next = Theme::from(&palette("#ff0000"));
+        let mut app = App::new(first, "@me:x".into());
+        assert_eq!(app.theme.name, "omarchy");
+        app.follow_omarchy(Some(next));
+        assert_eq!(app.theme.accent, ratatui::style::Color::Rgb(0xff, 0, 0));
+        assert!(!app.state.config_dirty);
+        let mut app = App::new(theme::THEMES[4], "@me:x".into());
+        app.follow_omarchy(Some(next));
+        assert_eq!(app.theme.name, theme::THEMES[4].name);
+        app.follow_omarchy(None);
+        assert_eq!(app.theme.name, theme::THEMES[4].name);
+    }
 }
 
 #[cfg(test)]

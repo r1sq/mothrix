@@ -743,6 +743,9 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
     let config = read.unwrap_or_default();
     let (themes, mut problems) = config.custom_themes();
     theme::set_custom(themes);
+    theme::set_omarchy(
+        mothrix_core::omarchy::palette().map(|palette| theme::Theme::from(&palette)),
+    );
     let (keymap, key_problems) = keys::keymap(&config.keys);
     problems.extend(key_problems);
     let mut app = App::new(theme::THEMES[0], String::new());
@@ -1197,6 +1200,24 @@ async fn run_tui(
 
     // New releases of mothrix: a look 10 s after the start and then daily,
     // while the setting allows; and what `/update` asks for.
+    // Omarchy sets another theme: its colours follow (looked at every two
+    // seconds; a look is two file lookups).
+    let (omarchy_tx, mut omarchy_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        use mothrix_core::omarchy;
+        let now = || omarchy::colors_file().and_then(|file| omarchy::stamp(&file));
+        let mut seen = now();
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let stamp = now();
+            if stamp != seen {
+                seen = stamp;
+                if omarchy_tx.send(omarchy::palette()).is_err() {
+                    break;
+                }
+            }
+        }
+    });
     let (release_tx, mut release_rx) = tokio::sync::mpsc::unbounded_channel::<ReleaseNews>();
     let release_looks = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
         app.updates.looks(&app.state.prefs),
@@ -1362,6 +1383,10 @@ async fn run_tui(
                 }
                 Some(event) = signin_rx.recv() => {
                     finish_sign_in(&mut app, &mut backend, event);
+                    Vec::new()
+                }
+                Some(palette) = omarchy_rx.recv() => {
+                    app.omarchy_theme(palette.map(|palette| theme::Theme::from(&palette)));
                     Vec::new()
                 }
                 Some(news) = release_rx.recv() => {

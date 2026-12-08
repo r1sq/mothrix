@@ -27,7 +27,7 @@ apt-get install -y -qq kitty xvfb xdotool imagemagick fonts-dejavu-core fonts-no
 Xvfb :7 -screen 0 1920x1200x24 >/dev/null 2>&1 &
 sleep 1
 export DISPLAY=:7 LANG=C.UTF-8 LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1
-export XDG_CONFIG_HOME=/mothrix/target/dev/config XDG_DATA_HOME=/mothrix/target/dev/data XDG_CACHE_HOME=/mothrix/target/dev/cache
+export XDG_CONFIG_HOME=/mothrix/target/dev/config XDG_DATA_HOME=/mothrix/target/dev/data XDG_CACHE_HOME=/mothrix/target/dev/cache XDG_STATE_HOME=/mothrix/target/dev/state
 size=${MOTHRIX_SHOT_SIZE:-1300x800}
 kitty --config NONE -o font_family="DejaVu Sans Mono" -o font_size=11 \
   -o background="${MOTHRIX_SHOT_BG:-#140a1e}" -o foreground='#efdcb8' \

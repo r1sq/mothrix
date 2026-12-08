@@ -103,6 +103,17 @@ them all, yours included. A theme of yours needs a name of its own: one
 called like a built-in theme, or like another of yours before it, is left
 out, and the status bar says so at the start.
 
+### Omarchy
+
+On [Omarchy](https://omarchy.org) the theme `omarchy` is there too: the
+colours of the theme Omarchy has set, read from its `colors.toml`
+(`~/.local/state/omarchy/current/theme/`, or `~/.config/omarchy/current/theme/`
+on Omarchy 3). When Omarchy sets another theme, mothrix changes with it
+within two seconds, without a restart. It is the default where no theme
+was chosen; if your config file already names one (every config saved by
+an earlier mothrix does), choose `omarchy` once: `Ctrl+T`, the settings
+(`Alt+S`, Theme) or `/theme omarchy`.
+
 ## Your own keys
 
 A second key for a shortcut; the built-in one stays:

@@ -202,6 +202,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Seven colour themes, by default `mothrix` (the logo's colours), and
   your own (see [configuration.md](configuration.md)); the terminal's own
   background is left alone
+- On Omarchy, the theme `omarchy`: the colours of Omarchy's current theme,
+  changing with it while mothrix runs (the default where no theme was
+  chosen)
 - A help (`Alt+H`, `?` or `/help`) with every key and command, narrowed by
   what you type, showing your own key bindings too
 - A settings dialog (`Alt+S`) for theme, room order, pictures,

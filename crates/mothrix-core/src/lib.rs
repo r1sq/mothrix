@@ -20,6 +20,7 @@ pub mod languagetool;
 pub mod matrix;
 pub mod message;
 pub mod model;
+pub mod omarchy;
 pub mod prefs;
 pub mod preview;
 pub mod push;
