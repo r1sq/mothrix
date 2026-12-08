@@ -2646,7 +2646,14 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
     put(
         frame,
         Paragraph::new(Span::styled(
-            format!(" People ({})", details.members.len()),
+            format!(
+                " People ({})",
+                details
+                    .members
+                    .iter()
+                    .filter(|member| !member.banned)
+                    .count()
+            ),
             dim.add_modifier(Modifier::BOLD),
         )),
         line_at(4),

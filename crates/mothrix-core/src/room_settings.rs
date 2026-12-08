@@ -122,7 +122,7 @@ impl Permission {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::UsersDefault => "New members are",
+            Self::UsersDefault => "Default role",
             Self::Send => "Write messages",
             Self::Invite => "Invite people",
             Self::Kick => "Remove people",
@@ -188,17 +188,22 @@ impl RoomSettings {
 
     /// The levels we may set `permission` to, lowest first; only its own
     /// where we may not change it. Nobody gives a permission a level above
-    /// their own, nor changes one that is above it.
+    /// their own, nor changes one that is above it. The default role is
+    /// the level of everyone without one of their own, members there now
+    /// too: it is never raised here (that would make them all moderators
+    /// at once), only put back to 0.
     pub fn permission_choices(&self, permission: Permission) -> Vec<i64> {
         let now = self.level(permission);
         if !self.may(Permission::Permissions) || now > self.own_level {
             return vec![now];
         }
-        let lowest = match permission {
-            Permission::UsersDefault => 0,
-            _ => self.level(Permission::UsersDefault),
-        };
-        self.choices([lowest, MODERATOR, ADMIN], now)
+        if permission == Permission::UsersDefault {
+            return self.choices(&[0], now);
+        }
+        self.choices(
+            &[self.level(Permission::UsersDefault), MODERATOR, ADMIN],
+            now,
+        )
     }
 
     /// The levels we may give a member who is at `level` now, lowest
@@ -211,7 +216,7 @@ impl RoomSettings {
             return vec![level];
         }
         let choices = self.choices(
-            [self.level(Permission::UsersDefault), MODERATOR, ADMIN],
+            &[self.level(Permission::UsersDefault), MODERATOR, ADMIN],
             level,
         );
         if own {
@@ -224,9 +229,10 @@ impl RoomSettings {
         }
     }
 
-    fn choices(&self, wanted: [i64; 3], now: i64) -> Vec<i64> {
+    fn choices(&self, wanted: &[i64], now: i64) -> Vec<i64> {
         let mut choices: Vec<i64> = wanted
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|level| *level <= self.own_level)
             .chain([now])
             .collect();
@@ -351,6 +357,18 @@ mod tests {
         assert_eq!(creator.role_choices(CREATOR, true), [CREATOR]);
         assert_eq!(creator.final_role(100, false), None);
         assert_eq!(creator.role_name(CREATOR), "creator");
+    }
+
+    #[test]
+    fn the_default_role_is_never_raised_only_put_back() {
+        let mut room = settings(ADMIN);
+        assert_eq!(room.permission_choices(Permission::UsersDefault), [0]);
+        room.levels
+            .iter_mut()
+            .find(|level| level.permission == Permission::UsersDefault)
+            .unwrap()
+            .level = 20;
+        assert_eq!(room.permission_choices(Permission::UsersDefault), [0, 20]);
     }
 
     #[test]

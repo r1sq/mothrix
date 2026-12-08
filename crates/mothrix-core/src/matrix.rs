@@ -28,7 +28,7 @@ use matrix_sdk::{
     room::RoomMemberRole,
     room::edit::EditedContent,
     ruma::{
-        EventId, Int, MilliSecondsSinceUnixEpoch, MxcUri, OwnedEventId, OwnedMxcUri, OwnedUserId,
+        EventId, MilliSecondsSinceUnixEpoch, MxcUri, OwnedEventId, OwnedMxcUri, OwnedUserId,
         RoomId, RoomOrAliasId, UInt, UserId,
         api::client::{
             receipt::create_receipt::v3::ReceiptType, room::create_room,
@@ -36,7 +36,7 @@ use matrix_sdk::{
         },
         events::{
             AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent,
-            InitialStateEvent, Mentions, StateEventType, SyncStateEvent, TimelineEventType,
+            InitialStateEvent, Mentions, StateEventType, SyncStateEvent,
             key::verification::request::ToDeviceKeyVerificationRequestEvent,
             poll::{
                 start::PollKind,
@@ -60,7 +60,7 @@ use matrix_sdk::{
                     RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
                     TextMessageEventContent,
                 },
-                power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent, UserPowerLevel},
+                power_levels::{RoomPowerLevels, UserPowerLevel},
             },
             space::child::SpaceChildEventContent,
         },
@@ -2232,7 +2232,7 @@ fn holds_encrypted_file(msgtype: &MessageType) -> bool {
     serde_json::to_value(msgtype).map_or(true, |content| has_key(&content))
 }
 
-fn room_of(client: &Client, room_id: &str) -> Result<Room> {
+pub(crate) fn room_of(client: &Client, room_id: &str) -> Result<Room> {
     client
         .get_room(&RoomId::parse(room_id)?)
         .ok_or_else(|| anyhow!("unknown room"))
@@ -3109,8 +3109,21 @@ impl Session {
                 });
             }
             Command::EditHistory { room_id, event_id } => {
-                let room = room_of(client, &room_id)?;
-                let id = EventId::parse(&event_id).context("not a message")?;
+                let found = room_of(client, &room_id).and_then(|room| {
+                    Ok((room, EventId::parse(&event_id).context("not a message")?))
+                });
+                let (room, id) = match found {
+                    Ok(found) => found,
+                    Err(error) => {
+                        // The dialog waits for an answer: an empty one.
+                        let _ = tx.send(Update::EditHistory {
+                            room_id,
+                            event_id,
+                            versions: Vec::new(),
+                        });
+                        return Err(error);
+                    }
+                };
                 let tx = tx.clone();
                 tokio::spawn(async move {
                     let versions = match edit_history(&room, &id).await {
@@ -3249,12 +3262,7 @@ async fn account_command(
             encrypted_file,
         } => {
             let target = room_of(client, &room_id)?;
-            if encrypted_file && !target.latest_encryption_state().await?.is_encrypted() {
-                bail!(
-                    "an encrypted file is not forwarded into an unencrypted room: \
-                     the server could read it there"
-                );
-            }
+            crate::forward::only_encrypted(&target, encrypted_file).await?;
             let msgtype: MessageType = serde_json::from_str(&content)?;
             target
                 .send(RoomMessageEventContent::new(msgtype))
@@ -3327,7 +3335,7 @@ async fn account_command(
         } => {
             let room = room_of(client, &room_id)?;
             let user = parse_user(&user_id)?;
-            room.update_power_levels(vec![(&user, level_int(level)?)])
+            change_power_levels(&room, |levels| set_role(levels, user.as_str(), level))
                 .await
                 .with_context(|| format!("could not change the role of {user}"))?;
             let _ = tx.send(Update::Notice(format!("Changed the role of {user}.")));
@@ -3339,12 +3347,7 @@ async fn account_command(
             level,
         } => {
             let room = room_of(client, &room_id)?;
-            let mut levels = room
-                .power_levels()
-                .await
-                .context("the room's permissions are not known yet")?;
-            set_permission(&mut levels, permission, level_int(level)?);
-            room.send_state_event(RoomPowerLevelsEventContent::try_from(levels)?)
+            change_power_levels(&room, |levels| set_permission(levels, permission, level))
                 .await
                 .context("could not change the permission")?;
             refresh_details(room, tx);
@@ -5011,38 +5014,126 @@ async fn edit_history(room: &Room, event_id: &EventId) -> Result<Vec<crate::mode
 /// How many pages of a message's edits are read.
 const EDIT_PAGES: usize = 10;
 
-/// A level as the power levels event takes it.
-fn level_int(level: i64) -> Result<Int> {
-    Int::new(level).context("not a power level")
+/// Change the room's power levels: read as the server has them now (the
+/// store has a change sent a moment ago only once the sync brings it
+/// back, and the event is sent whole: an older copy would undo that
+/// change), changed only where `change` says, and sent back with
+/// everything else in them as it was, keys this build does not know too.
+async fn change_power_levels(
+    room: &Room,
+    change: impl FnOnce(&mut serde_json::Map<String, Value>),
+) -> Result<()> {
+    use matrix_sdk::ruma::api::client::state::get_state_event_for_key;
+    let now = room
+        .client()
+        .send(get_state_event_for_key::v3::Request::new(
+            room.room_id().to_owned(),
+            StateEventType::RoomPowerLevels,
+            String::new(),
+        ))
+        .await
+        .context("could not read the room's permissions")?;
+    let mut levels: serde_json::Map<String, Value> =
+        serde_json::from_str(now.event_or_content.get())
+            .context("the room's permissions could not be read")?;
+    change(&mut levels);
+    room.send_state_event_raw("m.room.power_levels", "", Value::Object(levels))
+        .await?;
+    Ok(())
 }
 
-/// The level of a permission set into the room's power levels.
+/// A person's level set into the room's power levels (as JSON).
+fn set_role(levels: &mut serde_json::Map<String, Value>, user: &str, level: i64) {
+    let users = levels
+        .entry("users")
+        .or_insert_with(|| Value::Object(Default::default()));
+    if !users.is_object() {
+        *users = Value::Object(Default::default());
+    }
+    if let Value::Object(users) = users {
+        users.insert(user.to_owned(), level.into());
+    }
+}
+
+/// The state events whose level the room settings show a row of their
+/// own for: each falls back to `state_default` ("Change other settings")
+/// while it has no level of its own.
+const OWN_ROWS: [&str; 8] = [
+    "m.room.name",
+    "m.room.topic",
+    "m.room.avatar",
+    "m.room.pinned_events",
+    "m.room.join_rules",
+    "m.room.history_visibility",
+    "m.room.encryption",
+    "m.room.power_levels",
+];
+
+/// The level of a permission set into the room's power levels (as
+/// JSON). Changing "other settings" (`state_default`) first gives the
+/// rows of their own that went by it their level as it is, so that only
+/// what the row says changes.
 fn set_permission(
-    levels: &mut RoomPowerLevels,
+    levels: &mut serde_json::Map<String, Value>,
     permission: crate::room_settings::Permission,
-    level: Int,
+    level: i64,
 ) {
     use crate::room_settings::Permission as P;
-    let event = |levels: &mut RoomPowerLevels, kind: TimelineEventType| {
-        levels.events.insert(kind, level);
+    let event = |levels: &mut serde_json::Map<String, Value>, kind: &str| {
+        let events = levels
+            .entry("events")
+            .or_insert_with(|| Value::Object(Default::default()));
+        if !events.is_object() {
+            *events = Value::Object(Default::default());
+        }
+        if let Value::Object(events) = events {
+            events.insert(kind.to_owned(), level.into());
+        }
     };
-    match permission {
-        P::UsersDefault => levels.users_default = level,
-        P::Send => levels.events_default = level,
-        P::Invite => levels.invite = level,
-        P::Kick => levels.kick = level,
-        P::Ban => levels.ban = level,
-        P::Redact => levels.redact = level,
-        P::OtherSettings => levels.state_default = level,
-        P::Name => event(levels, TimelineEventType::RoomName),
-        P::Topic => event(levels, TimelineEventType::RoomTopic),
-        P::Avatar => event(levels, TimelineEventType::RoomAvatar),
-        P::Pin => event(levels, TimelineEventType::RoomPinnedEvents),
-        P::Joining => event(levels, TimelineEventType::RoomJoinRules),
-        P::History => event(levels, TimelineEventType::RoomHistoryVisibility),
-        P::Encryption => event(levels, TimelineEventType::RoomEncryption),
-        P::Permissions => event(levels, TimelineEventType::RoomPowerLevels),
+    let key = match permission {
+        P::UsersDefault => "users_default",
+        P::Send => "events_default",
+        P::Invite => "invite",
+        P::Kick => "kick",
+        P::Ban => "ban",
+        P::Redact => "redact",
+        P::OtherSettings => "state_default",
+        P::Name => return event(levels, "m.room.name"),
+        P::Topic => return event(levels, "m.room.topic"),
+        P::Avatar => return event(levels, "m.room.avatar"),
+        P::Pin => return event(levels, "m.room.pinned_events"),
+        P::Joining => return event(levels, "m.room.join_rules"),
+        P::History => return event(levels, "m.room.history_visibility"),
+        P::Encryption => return event(levels, "m.room.encryption"),
+        P::Permissions => return event(levels, "m.room.power_levels"),
+    };
+    if permission == P::OtherSettings {
+        // The spec's default where the room's event has none.
+        let was = levels
+            .get("state_default")
+            .and_then(json_level)
+            .unwrap_or(50);
+        let events = levels
+            .entry("events")
+            .or_insert_with(|| Value::Object(Default::default()));
+        if !events.is_object() {
+            *events = Value::Object(Default::default());
+        }
+        if let Value::Object(events) = events {
+            for kind in OWN_ROWS {
+                events.entry(kind).or_insert(was.into());
+            }
+        }
     }
+    levels.insert(key.to_owned(), level.into());
+}
+
+/// A level as the event has it: a number, or (in old rooms) a string of
+/// one.
+fn json_level(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
 }
 
 /// The level each permission needs, as the room's power levels say.
@@ -5233,6 +5324,51 @@ async fn publish_timeline(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
+    #[test]
+    fn a_permission_changes_only_its_own_key() {
+        use crate::room_settings::Permission;
+        let mut levels: serde_json::Map<String, Value> =
+            serde_json::from_value(serde_json::json!({
+                "users": {"@a:x": 100, "@b:x": 50},
+                "kick": 50,
+                "events": {"m.room.name": 50},
+                "org.example.unknown": true,
+            }))
+            .unwrap();
+        super::set_permission(&mut levels, Permission::Kick, 100);
+        super::set_role(&mut levels, "@b:x", 0);
+        assert_eq!(
+            Value::Object(levels),
+            serde_json::json!({
+                "users": {"@a:x": 100, "@b:x": 0},
+                "kick": 100,
+                "events": {"m.room.name": 50},
+                "org.example.unknown": true,
+            })
+        );
+    }
+
+    #[test]
+    fn other_settings_leave_the_rows_of_their_own_where_they_were() {
+        use crate::room_settings::Permission;
+        let mut levels: serde_json::Map<String, Value> =
+            serde_json::from_value(serde_json::json!({
+                "state_default": 50,
+                "events": {"m.room.name": 100},
+            }))
+            .unwrap();
+        super::set_permission(&mut levels, Permission::OtherSettings, 0);
+        assert_eq!(levels["state_default"], 0);
+        let events = &levels["events"];
+        // Its own level stays; the others keep the one they went by.
+        assert_eq!(events["m.room.name"], 100);
+        assert_eq!(events["m.room.join_rules"], 50);
+        assert_eq!(events["m.room.topic"], 50);
+        assert_eq!(events["m.room.power_levels"], 50);
+    }
+
     use super::{
         BackupStep, EMPTY_LIST_GRACE, EmptyListGate, MessageParts, MessageType, Notify,
         RecoveryState, backup_step, build_poll_start, desktop_opens, holds_encrypted_file, mode_of,

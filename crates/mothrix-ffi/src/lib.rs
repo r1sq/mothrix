@@ -280,19 +280,22 @@ pub struct NotificationContent {
 impl NotificationContent {
     /// What the notification says about `found`, in the room `room_id`
     /// of the account `profile`.
+    /// Other people's words without what would make them read otherwise
+    /// than they are (a file name turned around by a bidi mark).
     fn of(found: mothrix_core::push::Notification, profile: &str, room_id: &str) -> Self {
+        let shown = view::shown;
         Self {
             title: if found.direct {
-                found.sender.clone()
+                shown(&found.sender)
             } else {
-                found.room_name.clone()
+                shown(&found.room_name)
             },
             subtitle: if found.direct {
                 String::new()
             } else {
-                found.sender
+                shown(&found.sender)
             },
-            body: found.body,
+            body: shown(&found.body),
             room: format!("{}{room_id}", accounts::prefix_for(profile)),
             thread_root: found.thread_root,
             noisy: found.noisy,
@@ -723,6 +726,7 @@ fn carry_out(
         // The app decides: in the foreground a banner, in the background
         // the push does it.
         Effect::Notify { room, title, body } => {
+            let (title, body) = (view::shown(&title), view::shown(&body));
             emit(listener, &view::Event::Notify { room, title, body });
         }
         Effect::SignIn(request) => {

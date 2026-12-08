@@ -331,6 +331,7 @@ mod tests {
                 member("@eve:x", "Eve", 0, true),
             ],
             can_ban: own >= MODERATOR,
+            can_kick: own >= MODERATOR,
             settings: settings(own),
             ..RoomDetails::default()
         }));

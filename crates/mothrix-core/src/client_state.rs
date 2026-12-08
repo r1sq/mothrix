@@ -607,8 +607,10 @@ impl ClientState {
         let settled = self.started.elapsed() >= NOTIFICATION_WARMUP;
         // Each account has its own start: one signed in later brings its
         // rooms with what is unread in them, which is no news either.
-        // (Those there from the first list on start with the program.)
-        let first_seen = (!self.last_unread.is_empty()).then(Instant::now);
+        // (Those of the program's first list, while it starts, start with
+        // the program. A first list after that came from signing in: an
+        // app started without an account, or after its last went.)
+        let first_seen = (!self.last_unread.is_empty() || settled).then(Instant::now);
         for room in &rooms {
             if let Some(account) = self.accounts.get(room.account) {
                 self.accounts_seen
@@ -1121,6 +1123,27 @@ mod tests {
         // The first account's rooms still tell.
         all[0].unread += 1;
         assert_eq!(state.set_rooms(all).len(), 1);
+    }
+
+    #[test]
+    fn signing_in_to_an_app_started_without_an_account_brings_no_news() {
+        let mut state = two_accounts();
+        state.accounts.truncate(1);
+        state.accounts_seen.clear();
+        state.last_unread.clear();
+        state.prefs.notification_text = false;
+        // Signed in a while after the start: the first list of all.
+        state.started = Instant::now() - NOTIFICATION_WARMUP;
+        let mut rooms: Vec<RoomEntry> = state
+            .rooms
+            .iter()
+            .filter(|r| r.account == 0)
+            .cloned()
+            .collect();
+        for room in &mut rooms {
+            room.unread = 3;
+        }
+        assert!(state.set_rooms(rooms).is_empty());
     }
 
     #[test]

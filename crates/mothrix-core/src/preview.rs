@@ -22,7 +22,47 @@ const HD_CELL_WIDTH_PX: u32 = 12;
 /// The longest side of a picture that is decoded for showing, in pixels,
 /// and the memory decoding one may take.
 const MAX_SIDE: u32 = 10_000;
-const MAX_DECODED: u64 = 256 * 1024 * 1024;
+/// A 24-megapixel photo is 73 MB decoded; turned upright, twice that
+/// for a moment.
+const MAX_DECODED: u64 = 128 * 1024 * 1024;
+
+/// Pictures decoded at once, in all accounts and rooms together: each
+/// may take [`MAX_DECODED`] (twice, turned upright), and anyone in a
+/// room can post pictures that do.
+const DECODING_AT_ONCE: usize = 2;
+
+static DECODING: Gate = Gate {
+    busy: std::sync::Mutex::new(0),
+    free: std::sync::Condvar::new(),
+};
+
+/// A count of what may run at once, for the threads that decode (they
+/// may wait: they are the blocking pool's).
+struct Gate {
+    busy: std::sync::Mutex<usize>,
+    free: std::sync::Condvar,
+}
+
+impl Gate {
+    fn run<T>(&'static self, work: impl FnOnce() -> T) -> T {
+        struct Done(&'static Gate);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                let mut busy = self.0.busy.lock().unwrap_or_else(|e| e.into_inner());
+                *busy -= 1;
+                self.0.free.notify_one();
+            }
+        }
+        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        while *busy >= DECODING_AT_ONCE {
+            busy = self.free.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
+        *busy += 1;
+        drop(busy);
+        let _done = Done(self);
+        work()
+    }
+}
 
 /// What reads the picture in `bytes`, unless decoding it would take more
 /// memory than a large photo needs. A few kilobytes can claim to be a
@@ -62,6 +102,10 @@ fn decode_upright(bytes: &[u8]) -> Option<image::DynamicImage> {
 /// [`MAX_ROWS`] cells, keeping its aspect ratio. Small pictures are not
 /// blown up. Returns `None` for anything the decoder rejects.
 pub fn make_preview(bytes: &[u8]) -> Option<Preview> {
+    DECODING.run(|| preview_of(bytes))
+}
+
+fn preview_of(bytes: &[u8]) -> Option<Preview> {
     let picture = decode_upright(bytes)?;
     let (width, height) = picture.dimensions();
     if width == 0 || height == 0 {
@@ -119,6 +163,10 @@ pub const AVATAR_SIDE: u32 = 160;
 /// A room's or person's picture as a square PNG of [`AVATAR_SIDE`],
 /// cut to fill it (an avatar is drawn in a circle).
 pub fn make_avatar(bytes: &[u8]) -> Option<Vec<u8>> {
+    DECODING.run(|| avatar_of(bytes))
+}
+
+fn avatar_of(bytes: &[u8]) -> Option<Vec<u8>> {
     let picture = decode_upright(bytes)?;
     let (width, height) = picture.dimensions();
     if width == 0 || height == 0 {
@@ -270,6 +318,30 @@ mod tests {
         bytes.extend(chunk(b"IHDR", &header));
         bytes.extend(chunk(b"IDAT", &[0x78, 0x9c]));
         bytes
+    }
+
+    #[test]
+    fn only_so_many_pictures_are_decoded_at_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    DECODING.run(|| {
+                        let now = NOW.fetch_add(1, Ordering::SeqCst) + 1;
+                        MOST.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        NOW.fetch_sub(1, Ordering::SeqCst);
+                    })
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert!(MOST.load(Ordering::SeqCst) <= DECODING_AT_ONCE);
+        assert!(MOST.load(Ordering::SeqCst) >= 1);
     }
 
     #[test]

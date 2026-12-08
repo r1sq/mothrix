@@ -5,9 +5,9 @@
 //! the copy, when that is another one. The message travels as the JSON
 //! of its type (`{"msgtype": "m.image", …}`).
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use matrix_sdk::{
-    Client,
+    Client, Room,
     media::{MediaFormat, MediaRequestParameters},
     ruma::{OwnedMxcUri, events::room::MediaSource},
 };
@@ -117,6 +117,18 @@ pub fn files(content: &Value) -> Vec<(String, String)> {
 
 const OCTETS: &str = "application/octet-stream";
 
+/// An encrypted file is not forwarded into an unencrypted room: the
+/// server could read it there.
+pub async fn only_encrypted(into: &Room, encrypted_file: bool) -> Result<()> {
+    if encrypted_file && !into.latest_encryption_state().await?.is_encrypted() {
+        bail!(
+            "an encrypted file is not forwarded into an unencrypted room: \
+             the server could read it there"
+        );
+    }
+    Ok(())
+}
+
 /// The homeserver a file's address names.
 pub fn server_of(uri: &str) -> &str {
     let rest = uri.strip_prefix("mxc://").unwrap_or_default();
@@ -134,8 +146,17 @@ pub fn moved(content: &str, from: &str, to: &str) -> String {
 /// homeserver of `to`: read through `from`, the account that showed the
 /// message, and uploaded there, since the other server may not be able
 /// to fetch them (servers that do not federate). Files that are on that
-/// homeserver already stay where they are.
-pub async fn carry(from: &Client, to: &Client, content: String) -> Result<String> {
+/// homeserver already stay where they are. An encrypted file goes only
+/// into an encrypted room (`into`, the room the copy is sent to): it is
+/// refused before anything is uploaded.
+pub async fn carry(
+    from: &Client,
+    to: &Client,
+    into: &Room,
+    content: String,
+    encrypted_file: bool,
+) -> Result<String> {
+    only_encrypted(into, encrypted_file).await?;
     let Some(home) = to.user_id().map(|user| user.server_name().to_string()) else {
         return Ok(content);
     };
@@ -152,7 +173,11 @@ pub async fn carry(from: &Client, to: &Client, content: String) -> Result<String
                     source: MediaSource::Plain(OwnedMxcUri::from(uri.as_str())),
                     format: MediaFormat::File,
                 },
-                true,
+                // Not from the cache: the SDK keeps an encrypted file
+                // there decrypted, under the same address, and that
+                // would be uploaded readable. From the server it comes
+                // as it is kept there, encrypted.
+                false,
             )
             .await
             .context("could not read the file to forward")?;

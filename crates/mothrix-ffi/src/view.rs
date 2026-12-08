@@ -192,7 +192,7 @@ pub struct Message {
 /// given, and a file called "invoice[turn around]fdp.exe" would read as
 /// a PDF there. Control characters and what turns the direction of
 /// writing stay behind; lines and tabs are kept.
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     message::copyable(text)
 }
 
@@ -820,7 +820,11 @@ impl View {
     }
 
     fn lines(&self) -> Vec<Line> {
-        self.state.sidebar("").lines()
+        let mut lines = self.state.sidebar("").lines();
+        for line in &mut lines {
+            line.label = shown(&line.label);
+        }
+        lines
     }
 
     fn settings(&self) -> Settings {
@@ -1690,7 +1694,7 @@ impl Frontend for View {
                 if let Some(room) = self.state.open_room.clone() {
                     self.events.push(Event::Typing {
                         room,
-                        names: self.state.typing.clone(),
+                        names: self.state.typing.iter().map(|name| shown(name)).collect(),
                     });
                 }
                 return;
@@ -1777,13 +1781,25 @@ impl Frontend for View {
                 self.events.push(Event::Verify { state });
             }
             Update::RecoveryKey(key) => self.events.push(Event::RecoveryKey { key }),
-            Update::RoomDetails(details) => self.events.push(Event::RoomDetails { details }),
+            // Who is banned is for the terminal's room info, which can let
+            // them back; these screens list the room's people.
+            Update::RoomDetails(mut details) => {
+                details.name = shown(&details.name);
+                details.topic = shown(&details.topic);
+                details.members.retain(|member| !member.banned);
+                for member in &mut details.members {
+                    member.name = shown(&member.name);
+                }
+                self.events.push(Event::RoomDetails { details })
+            }
             Update::Notice(text) => self.notice(text),
             Update::SearchResults { query, mut hits } => {
                 // In one line, without Markdown's marks, as the list
                 // shows them.
                 for hit in &mut hits {
-                    hit.text = mothrix_core::message::one_line(&hit.text);
+                    hit.text = shown(&mothrix_core::message::one_line(&hit.text));
+                    hit.sender = shown(&hit.sender);
+                    hit.room_name = shown(&hit.room_name);
                 }
                 self.events.push(Event::SearchResults { query, hits });
             }
@@ -2140,6 +2156,33 @@ mod tests {
             items: vec![item("room")],
         });
         assert_eq!(view.snapshot().items[0].item, item("room"));
+    }
+
+    #[test]
+    fn room_details_come_without_the_banned_and_with_names_cleaned() {
+        use mothrix_core::model::{RoomDetails, RoomMember};
+        let mut view = view();
+        let member = |name: &str, banned| RoomMember {
+            name: name.into(),
+            banned,
+            ..RoomMember::default()
+        };
+        view.on_update(Update::RoomDetails(RoomDetails {
+            room_id: "!a".into(),
+            name: "Fin\u{202e}ance".into(),
+            members: vec![member("Amy\u{202e}", false), member("Ben", true)],
+            ..RoomDetails::default()
+        }));
+        let told = view
+            .take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::RoomDetails { details } => Some(details),
+                _ => None,
+            });
+        let details = told.expect("the details");
+        assert_eq!(details.name, "Finance");
+        assert_eq!(details.members, [member("Amy", false)]);
     }
 
     #[test]

@@ -760,7 +760,12 @@ impl Accounts {
                         let commands = self.slots[target].commands.clone();
                         let (news, room_id) = (self.merged.clone(), room_id.to_owned());
                         tokio::spawn(async move {
-                            match crate::forward::carry(&from, &into, content).await {
+                            let carried = async {
+                                let room = crate::matrix::room_of(&into, &room_id)?;
+                                crate::forward::carry(&from, &into, &room, content, encrypted_file)
+                                    .await
+                            };
+                            match carried.await {
                                 Ok(content) => {
                                     let _ = commands.send(Command::SendForwarded {
                                         room_id,

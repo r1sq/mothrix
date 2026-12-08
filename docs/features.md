@@ -149,8 +149,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   (members, all of it or since they came; anyone), turning encryption on,
   and which role may do what (write, invite, remove, ban, delete others'
   messages, pin, change the name, topic, picture, settings and
-  permissions, the role of new members). What you may not change is shown
-  but not offered
+  permissions; the default role, the level of everyone without one of
+  their own, which is only ever put back to member, never raised). What
+  you may not change is shown but not offered
 - The earlier versions of an edited message (`h` on it)
 - `/room <name>` makes a new private (encrypted) room, `/dm <who>` starts
   a direct chat, `/join <#room:server>` joins one, `/invite <who>` invites
@@ -224,6 +225,5 @@ Everything the terminal client can do, by topic. Keys and commands are in
 
 - Sharp pictures inside terminal multiplexers (tmux, screen: use
   `images = "blocks"` there)
-- Room settings beyond name and topic (who may do what, history, access)
 - Servers that only offer the newer OAuth login
 - The server must support sliding sync (Synapse and Continuwuity do)

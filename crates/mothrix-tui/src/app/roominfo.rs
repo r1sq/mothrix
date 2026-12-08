@@ -185,7 +185,9 @@ impl App {
                 let name = banned.map(|member| member.name.clone()).unwrap_or_default();
                 self.notice = Some(format!("{name} is banned: u lets them back."));
             }
-            InfoAction::Unban if !details.can_ban => self.notice = not_allowed("lift bans"),
+            InfoAction::Unban if !(details.can_ban && details.can_kick) => {
+                self.notice = not_allowed("lift bans")
+            }
             InfoAction::Unban => match banned {
                 Some(member) => commands.push(Command::Unban {
                     room_id: info.room_id.clone(),
