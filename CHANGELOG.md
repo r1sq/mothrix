@@ -3,6 +3,19 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.7.0
+
+The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Spelling languages in the settings.** `Alt+S`, *Spelling languages*: a list of the installed dictionaries and those mothrix can download (German, English, Spanish, Italian, Dutch, Polish, Portuguese, Danish). `Space` ticks one and the spell check takes it at once; `d` downloads it, as does ticking one that is not installed. For other languages the list says which system package to install (named like `hunspell-fr`). `spell_languages` in the config file still works and is what the list writes.
+- **Read receipts as a number.** In the settings, *Read receipts* now goes through names, how many, and hidden: "✓ read by 50 people" is one line, however large the room. The desktop and the iPhone app have a switch for it (`read_receipts_count` in the config file).
+
+### Fixed
+
+- **A chosen language without a dictionary is named.** It was left out without a word, so everything written in it was underlined. It is now named in the status bar at the start, in the settings and by `mothrix dictionary`, each with how to get it.
+
 ## 0.6.0
 
 The terminal client for Linux (binary and .deb, x86_64) and Windows (x86_64), and the desktop GUI for Linux (mothrix-gui, x86_64; needs GTK 4 and WebKitGTK 6). The binary and the .exe update themselves (/update, or mothrix update); the .deb leaves that to your package manager, and the GUI does not update itself. SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
