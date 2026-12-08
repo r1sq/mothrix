@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The room info dialog: what the room is, who is in it, and what can be
-//! done there (invite, remove, ban, rename, leave).
+//! done there (invite, remove, ban and let back, roles, rename, leave; the
+//! room's settings are a dialog of their own, `room_settings.rs`).
 
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -10,6 +11,7 @@ use crate::{
     input::Input,
     matrix::Command,
     model::{RoomDetails, RoomMember},
+    room_settings::step,
 };
 
 /// What is being typed in the dialog.
@@ -33,6 +35,8 @@ pub enum InfoMode {
     List,
     Input(InfoInput, Input),
     Confirm(InfoConfirm),
+    /// Choosing the selected member's role: the level chosen.
+    Role(i64),
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +62,14 @@ pub enum InfoAction {
     Rename,
     Topic,
     Leave,
+    /// Choose the selected member's role.
+    Role,
+    /// The next role (the one before, `false`) while choosing.
+    RoleStep(bool),
+    /// Let the selected banned member back.
+    Unban,
+    /// The room's settings dialog.
+    Settings,
     Confirm,
     Back,
 }
@@ -93,7 +105,7 @@ impl App {
             if at.is_none()
                 && matches!(
                     info.mode,
-                    InfoMode::Confirm(InfoConfirm::Kick | InfoConfirm::Ban)
+                    InfoMode::Confirm(InfoConfirm::Kick | InfoConfirm::Ban) | InfoMode::Role(_)
                 )
             {
                 info.mode = InfoMode::List;
@@ -101,8 +113,20 @@ impl App {
             info.cursor = at
                 .unwrap_or(info.cursor)
                 .min(details.members.len().saturating_sub(1));
-            info.details = Some(details);
+            info.details = Some(details.clone());
         }
+        self.room_settings_changed(&details);
+    }
+
+    /// Who we are in a room: its account's user.
+    pub(crate) fn own_user_in(&self, room_id: &str) -> String {
+        let owner = self
+            .state
+            .rooms
+            .iter()
+            .find(|room| room.id == room_id)
+            .map_or_else(|| self.active_account(), |room| room.account);
+        self.state.accounts[owner].user_id.clone()
     }
 
     pub(super) fn room_info_action(&mut self, action: InfoAction, commands: &mut Vec<Command>) {
@@ -134,6 +158,7 @@ impl App {
         let not_allowed = |what: &str| Some(format!("You may not {what} in this room."));
         // Removing or banning needs someone else under the cursor.
         let other = selected.as_ref().filter(|member| member.user_id != own);
+        let banned = other.filter(|member| member.banned);
         match action {
             InfoAction::Select(index) if index < details.members.len() => {
                 info.cursor = index;
@@ -155,6 +180,45 @@ impl App {
                 let mut input = Input::default();
                 input.set(details.topic.lines().next().unwrap_or_default());
                 info.mode = InfoMode::Input(InfoInput::Topic, input);
+            }
+            InfoAction::Kick | InfoAction::Ban if banned.is_some() => {
+                let name = banned.map(|member| member.name.clone()).unwrap_or_default();
+                self.notice = Some(format!("{name} is banned: u lets them back."));
+            }
+            InfoAction::Unban if !details.can_ban => self.notice = not_allowed("lift bans"),
+            InfoAction::Unban => match banned {
+                Some(member) => commands.push(Command::Unban {
+                    room_id: info.room_id.clone(),
+                    user_id: member.user_id.clone(),
+                }),
+                None => {
+                    self.notice =
+                        Some("Only someone banned (at the end of the list) can be let back.".into())
+                }
+            },
+            InfoAction::Role => {
+                if let Some(member) = &selected {
+                    let mine = member.user_id == own;
+                    let choices = details.settings.role_choices(member.level, mine);
+                    if choices.len() > 1 && !member.banned {
+                        info.mode = InfoMode::Role(step(&choices, member.level, true));
+                    } else {
+                        self.notice =
+                            Some(format!("You may not change the role of {}.", member.name));
+                    }
+                }
+            }
+            InfoAction::RoleStep(forward) => {
+                if let (InfoMode::Role(level), Some(member)) = (&mut info.mode, &selected) {
+                    let choices = details
+                        .settings
+                        .role_choices(member.level, member.user_id == own);
+                    *level = step(&choices, *level, forward);
+                }
+            }
+            InfoAction::Settings => {
+                let room_id = info.room_id.clone();
+                self.open_room_settings(room_id, details.settings.clone());
             }
             InfoAction::Kick if !details.can_kick => self.notice = not_allowed("remove people"),
             InfoAction::Ban if !details.can_ban => self.notice = not_allowed("ban people"),
@@ -186,6 +250,16 @@ impl App {
                 let room_id = info.room_id.clone();
                 match &info.mode {
                     InfoMode::List => {}
+                    InfoMode::Role(level) => {
+                        if let Some(member) = selected.filter(|member| member.level != *level) {
+                            commands.push(Command::SetRole {
+                                room_id,
+                                user_id: member.user_id,
+                                level: *level,
+                            });
+                        }
+                        info.mode = InfoMode::List;
+                    }
                     InfoMode::Input(what, input) => {
                         let typed = input.text().trim().to_owned();
                         let command = match what {
@@ -286,7 +360,23 @@ impl App {
                     KeyCode::Char('n') => InfoAction::Rename,
                     KeyCode::Char('t') => InfoAction::Topic,
                     KeyCode::Char('L') => InfoAction::Leave,
+                    KeyCode::Char('r') => InfoAction::Role,
+                    KeyCode::Char('u') => InfoAction::Unban,
+                    KeyCode::Char('s') => InfoAction::Settings,
                     _ => return,
+                };
+                self.room_info_action(action, commands);
+            }
+            InfoMode::Role(_) => {
+                let action = match key.code {
+                    KeyCode::Right | KeyCode::Char('l' | 'r') | KeyCode::Tab => {
+                        InfoAction::RoleStep(true)
+                    }
+                    KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab => {
+                        InfoAction::RoleStep(false)
+                    }
+                    KeyCode::Enter | KeyCode::Char('y') => InfoAction::Confirm,
+                    _ => InfoAction::Back,
                 };
                 self.room_info_action(action, commands);
             }
@@ -330,6 +420,12 @@ mod tests {
             name: name.into(),
             role: role.into(),
             invited: false,
+            banned: false,
+            level: match role {
+                "admin" => 100,
+                "moderator" => 50,
+                _ => 0,
+            },
         }
     }
 

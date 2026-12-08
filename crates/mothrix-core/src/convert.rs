@@ -453,6 +453,50 @@ pub fn convert(
                     AnyOtherStateEventContentChange::RoomEncryption(_) => {
                         format!("{sender_name} turned on encryption")
                     }
+                    AnyOtherStateEventContentChange::RoomJoinRules(
+                        StateEventContentChange::Original { content, .. },
+                    ) => {
+                        use crate::room_settings::Joining;
+                        use matrix_sdk::ruma::events::room::join_rules::JoinRule;
+                        let joining = match content.join_rule {
+                            JoinRule::Invite => Joining::Invite,
+                            JoinRule::Knock => Joining::Knock,
+                            JoinRule::Public => Joining::Public,
+                            JoinRule::Restricted(_) | JoinRule::KnockRestricted(_) => {
+                                Joining::Restricted
+                            }
+                            _ => Joining::Other,
+                        };
+                        format!("{sender_name} set who may join: {}", joining.label())
+                    }
+                    AnyOtherStateEventContentChange::RoomHistoryVisibility(
+                        StateEventContentChange::Original { content, .. },
+                    ) => {
+                        use crate::room_settings::History;
+                        use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
+                        let history = match content.history_visibility {
+                            HistoryVisibility::Invited => History::Invited,
+                            HistoryVisibility::Joined => History::Joined,
+                            HistoryVisibility::WorldReadable => History::Anyone,
+                            _ => History::Shared,
+                        };
+                        format!(
+                            "{sender_name} set who can read the history: {}",
+                            history.label()
+                        )
+                    }
+                    AnyOtherStateEventContentChange::RoomPowerLevels(_) => {
+                        format!("{sender_name} changed roles or permissions")
+                    }
+                    AnyOtherStateEventContentChange::RoomAvatar(_) => {
+                        format!("{sender_name} changed the room's picture")
+                    }
+                    AnyOtherStateEventContentChange::RoomPinnedEvents(_) => {
+                        format!("{sender_name} changed the pinned messages")
+                    }
+                    AnyOtherStateEventContentChange::RoomCanonicalAlias(_) => {
+                        format!("{sender_name} changed the room's address")
+                    }
                     other => format!("{sender_name} changed {}", other.event_type()),
                 };
         }

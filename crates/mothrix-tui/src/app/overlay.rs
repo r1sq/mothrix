@@ -35,6 +35,8 @@ pub enum Overlay {
     FormatMenu(FormatMenu),
     TextSelect(TextSelect),
     SpellLanguages(SpellLanguages),
+    RoomSettings(RoomSettingsDialog),
+    EditHistory(EditHistory),
 }
 
 /// The settings dialog.
@@ -115,7 +117,9 @@ impl Overlay {
             | Self::Verify(_)
             | Self::FormatMenu(_)
             | Self::TextSelect(_)
-            | Self::SpellLanguages(_) => {}
+            | Self::SpellLanguages(_)
+            | Self::RoomSettings(_)
+            | Self::EditHistory(_) => {}
         }
     }
 }
@@ -178,6 +182,8 @@ overlay_kinds!(
     FormatMenu(FormatMenu),
     TextSelect(TextSelect),
     SpellLanguages(SpellLanguages),
+    RoomSettings(RoomSettingsDialog),
+    EditHistory(EditHistory),
 );
 
 impl Overlays {
@@ -275,6 +281,8 @@ impl App {
             Overlay::FormatMenu(_) => |app, key, _| app.on_format_menu_key(key),
             Overlay::TextSelect(_) => |app, key, _| app.on_text_select_key(key),
             Overlay::SpellLanguages(_) => |app, key, _| app.on_spell_languages_key(key),
+            Overlay::RoomSettings(_) => App::on_room_settings_key,
+            Overlay::EditHistory(_) => |app, key, _| app.on_edit_history_key(key),
         };
         handler(self, key, commands);
         true
@@ -414,6 +422,19 @@ mod tests {
             FormatMenu::default().into(),
             TextSelect::new("some words").into(),
             SpellLanguages::new(&["en_US".to_owned()], &[]).into(),
+            RoomSettingsDialog {
+                room_id: "!a".into(),
+                settings: Default::default(),
+                cursor: 0,
+                chosen: None,
+            }
+            .into(),
+            EditHistory {
+                event_id: "$1".into(),
+                versions: None,
+                scroll: 0,
+            }
+            .into(),
         ];
         // A new kind of dialog stops this from compiling until it is in
         // the list above.
@@ -434,7 +455,9 @@ mod tests {
                 | Overlay::Help(_)
                 | Overlay::FormatMenu(_)
                 | Overlay::TextSelect(_)
-                | Overlay::SpellLanguages(_) => {}
+                | Overlay::SpellLanguages(_)
+                | Overlay::RoomSettings(_)
+                | Overlay::EditHistory(_) => {}
             }
         }
         all

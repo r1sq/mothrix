@@ -29,6 +29,8 @@ pub struct Offered {
     pub thread: bool,
     /// It is a poll of one's own that still runs.
     pub end_poll: bool,
+    /// It was edited: its versions can be shown.
+    pub history: bool,
 }
 
 /// What can be done to `item`; `in_thread`: a thread (or the pinned
@@ -59,6 +61,7 @@ pub fn offered(item: &Item, in_thread: bool) -> Offered {
         ),
         thread: alive && !in_thread,
         end_poll: matches!(&item.kind, ItemKind::Poll(poll) if item.is_own && !poll.is_ended),
+        history: item.edited && alive && !item.event_id.is_empty(),
     }
 }
 

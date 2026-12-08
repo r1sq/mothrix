@@ -94,6 +94,10 @@ pub struct RoomMember {
     pub role: String,
     /// Invited, not there yet.
     pub invited: bool,
+    /// Banned: listed so that the ban can be lifted.
+    pub banned: bool,
+    /// Their power level (`room_settings::CREATOR` for a creator).
+    pub level: i64,
 }
 
 /// What the room info dialog shows, and what we may do in the room.
@@ -112,6 +116,16 @@ pub struct RoomDetails {
     pub can_rename: bool,
     pub can_set_topic: bool,
     pub can_set_avatar: bool,
+    /// Who may join, who reads the history, the permissions.
+    pub settings: crate::room_settings::RoomSettings,
+}
+
+/// One version of an edited message: the first as it was sent, then each
+/// edit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Version {
+    pub ts_ms: u64,
+    pub body: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]

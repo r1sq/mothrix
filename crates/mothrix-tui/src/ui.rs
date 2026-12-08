@@ -215,6 +215,8 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::FormatMenu(menu) => draw_format_menu(frame, app, area, menu),
             Overlay::TextSelect(select) => draw_text_select(frame, app, area, &select),
             Overlay::SpellLanguages(list) => draw_spell_languages(frame, app, area, &list),
+            Overlay::RoomSettings(dialog) => draw_room_settings(frame, app, area, &dialog),
+            Overlay::EditHistory(dialog) => draw_edit_history(frame, app, area, &dialog),
         }
     }
 }
@@ -2667,10 +2669,24 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
         if selected {
             style = style.bg(theme.selection_bg).fg(theme.selection_fg);
         }
-        let tag = match (member.invited, member.role.as_str()) {
-            (true, _) => "invited",
-            (false, role) => role,
+        // The role by its level where it is not a plain member's.
+        let role = match member.role.as_str() {
+            "" if member.level
+                > details
+                    .settings
+                    .level(crate::room_settings::Permission::UsersDefault) =>
+            {
+                details.settings.role_name(member.level)
+            }
+            role => role.to_owned(),
         };
+        let tag = match (member.banned, member.invited, role.is_empty()) {
+            (true, _, _) => "banned".to_owned(),
+            (_, true, true) => "invited".to_owned(),
+            (_, true, false) => format!("{role}, invited"),
+            _ => role,
+        };
+        let tag = tag.as_str();
         let name_width = 24.min(width / 3);
         let id_width = width.saturating_sub(name_width + tag.width() + 4);
         let line = Line::from(vec![
@@ -2764,30 +2780,278 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
                 ],
             );
         }
+        InfoMode::Role(level) => {
+            let role = details.settings.role_name(*level);
+            put(
+                frame,
+                Paragraph::new(Line::from(vec![
+                    Span::styled(format!(" Role of {who}: "), Style::new().fg(theme.accent)),
+                    Span::styled(
+                        format!("◂ {role} ▸"),
+                        Style::new().fg(theme.fg).add_modifier(Modifier::BOLD),
+                    ),
+                ])),
+                note,
+            );
+            let me = app.own_user_in(&info.room_id);
+            let own = info.selected().is_some_and(|member| member.user_id == me);
+            if let Some(why) = details.settings.final_role(*level, own) {
+                put(
+                    frame,
+                    Paragraph::new(Span::styled(
+                        fit(&format!(" Careful: {why}."), width),
+                        Style::new().fg(theme.unread),
+                    )),
+                    line_at(inner.height.saturating_sub(2)),
+                );
+            }
+            draw_buttons(
+                frame,
+                app,
+                buttons,
+                &[
+                    (
+                        "←→  choose",
+                        HitAction::RoomInfo(InfoAction::RoleStep(true)),
+                    ),
+                    ("Enter  set", HitAction::RoomInfo(InfoAction::Confirm)),
+                    ("Esc  cancel", HitAction::RoomInfo(InfoAction::Back)),
+                ],
+            );
+        }
         InfoMode::List => {
-            let mut row: Vec<(&str, HitAction)> = vec![
+            // What concerns the person under the cursor, then the room.
+            let banned = info.selected().is_some_and(|member| member.banned);
+            let mut person: Vec<(&str, HitAction)> = vec![
                 ("m  chat", HitAction::RoomInfo(InfoAction::Message)),
                 ("v  verify", HitAction::RoomInfo(InfoAction::Verify)),
             ];
             if details.can_invite {
-                row.push(("i  invite", HitAction::RoomInfo(InfoAction::Invite)));
+                person.push(("i  invite", HitAction::RoomInfo(InfoAction::Invite)));
             }
-            if details.can_kick {
-                row.push(("x  remove", HitAction::RoomInfo(InfoAction::Kick)));
+            if banned && details.can_ban {
+                person.push(("u  let back", HitAction::RoomInfo(InfoAction::Unban)));
+            } else {
+                if details.can_kick {
+                    person.push(("x  remove", HitAction::RoomInfo(InfoAction::Kick)));
+                }
+                if details.can_ban {
+                    person.push(("b  ban", HitAction::RoomInfo(InfoAction::Ban)));
+                }
+                let may_roles = details.settings.own_level
+                    >= details
+                        .settings
+                        .level(crate::room_settings::Permission::Permissions);
+                if may_roles {
+                    person.push(("r  role", HitAction::RoomInfo(InfoAction::Role)));
+                }
             }
-            if details.can_ban {
-                row.push(("b  ban", HitAction::RoomInfo(InfoAction::Ban)));
-            }
+            let mut room: Vec<(&str, HitAction)> = Vec::new();
             if details.can_rename {
-                row.push(("n  name", HitAction::RoomInfo(InfoAction::Rename)));
+                room.push(("n  name", HitAction::RoomInfo(InfoAction::Rename)));
             }
             if details.can_set_topic {
-                row.push(("t  topic", HitAction::RoomInfo(InfoAction::Topic)));
+                room.push(("t  topic", HitAction::RoomInfo(InfoAction::Topic)));
             }
-            row.push(("L  leave", HitAction::RoomInfo(InfoAction::Leave)));
-            draw_buttons(frame, app, buttons, &row);
+            room.push(("s  settings", HitAction::RoomInfo(InfoAction::Settings)));
+            room.push(("L  leave", HitAction::RoomInfo(InfoAction::Leave)));
+            draw_buttons(frame, app, line_at(inner.height.saturating_sub(2)), &person);
+            draw_buttons(frame, app, buttons, &room);
         }
     }
+}
+
+/// A room's settings: who may join, who reads the history, encryption,
+/// and what each permission needs, each row with its value; the one under
+/// the cursor says below what can be done with it.
+fn draw_room_settings(
+    frame: &mut Frame,
+    app: &mut App,
+    area: Rect,
+    state: &crate::app::RoomSettingsDialog,
+) {
+    use crate::app::{RoomSettingsDialog, SettingsRow};
+    let theme = app.theme;
+    let dim = Style::new().fg(theme.dim);
+    let rows = RoomSettingsDialog::rows();
+    let width = 76u16.min(area.width.saturating_sub(2));
+    let hint_width = usize::from(width.saturating_sub(4));
+    let hint = wrap(&state.hint(), hint_width);
+    // Room for the longest hint there is, so the dialog keeps its size.
+    let height = (rows.len() as u16).saturating_add(8);
+    let Some(inner) = dialog(frame, app, area, "Room settings", width, height) else {
+        return;
+    };
+    let label_width = 30.min(usize::from(inner.width) / 2);
+    // Headings between the parts: the room, then the permissions.
+    let mut y = 0u16;
+    let visible = inner.height.saturating_sub(5);
+    let first = state
+        .cursor
+        .saturating_sub(usize::from(visible.saturating_sub(2)));
+    for (index, row) in rows.iter().enumerate().skip(first) {
+        if index == 3 || (index == first && index > 3) {
+            put(
+                frame,
+                Paragraph::new(Span::styled(
+                    " Who may (by role)",
+                    dim.add_modifier(Modifier::BOLD),
+                )),
+                line_at(inner, y),
+            );
+            y += 1;
+        }
+        if y >= visible {
+            break;
+        }
+        let label = match row {
+            SettingsRow::Joining => "Who may join",
+            SettingsRow::History => "Who can read the history",
+            SettingsRow::Encryption => "Encryption",
+            SettingsRow::Permission(permission) => permission.label(),
+        };
+        let selected = index == state.cursor;
+        let changeable = state.may_change(*row);
+        let chosen = selected && state.chosen.is_some();
+        let value = state.value(*row);
+        let value = if chosen {
+            format!("◂ {value} ▸")
+        } else {
+            value
+        };
+        let mut style = if changeable {
+            Style::new().fg(theme.fg)
+        } else {
+            dim
+        };
+        if selected {
+            style = style.bg(theme.selection_bg).fg(theme.selection_fg);
+        }
+        let value_style = if chosen {
+            style.add_modifier(Modifier::BOLD)
+        } else {
+            style
+        };
+        let rect = line_at(inner, y);
+        put(
+            frame,
+            Paragraph::new(Line::from(vec![
+                Span::styled(
+                    format!(" {:<label_width$} ", fit(label, label_width)),
+                    style,
+                ),
+                Span::styled(
+                    fit(
+                        &value,
+                        usize::from(inner.width).saturating_sub(label_width + 3),
+                    ),
+                    value_style,
+                ),
+            ]))
+            .style(style),
+            rect,
+        );
+        app.hits.push(Hit {
+            rect,
+            action: HitAction::RoomSetting(index),
+        });
+        y += 1;
+    }
+    let below = inner.height.saturating_sub(4);
+    for (offset, line) in hint.iter().take(2).enumerate() {
+        let style = if state.chosen.is_some() {
+            Style::new().fg(theme.unread)
+        } else {
+            dim
+        };
+        put(
+            frame,
+            Paragraph::new(Span::styled(format!(" {line}"), style)),
+            line_at(inner, below + offset as u16),
+        );
+    }
+    let mut buttons = vec![("←→  choose", HitAction::RoomSetting(state.cursor))];
+    if state.chosen.is_some() {
+        buttons.push(("Enter  set", HitAction::RoomSettingSet));
+    }
+    buttons.push(("Esc  back", HitAction::RoomSettingBack));
+    draw_buttons(
+        frame,
+        app,
+        line_at(inner, inner.height.saturating_sub(1)),
+        &buttons,
+    );
+}
+
+/// The versions of an edited message, oldest first, each under when it
+/// was written.
+fn draw_edit_history(
+    frame: &mut Frame,
+    app: &mut App,
+    area: Rect,
+    state: &crate::app::EditHistory,
+) {
+    let theme = app.theme;
+    let dim = Style::new().fg(theme.dim);
+    let width = 76u16.min(area.width.saturating_sub(2));
+    let text_width = usize::from(width.saturating_sub(6));
+    let mut lines: Vec<Line> = Vec::new();
+    match &state.versions {
+        None => lines.push(Line::from(Span::styled(" Loading…", dim))),
+        Some(versions) if versions.is_empty() => lines.push(Line::from(Span::styled(
+            " The edits could not be loaded.",
+            dim,
+        ))),
+        Some(versions) => {
+            for (index, version) in versions.iter().enumerate() {
+                let when = Local
+                    .timestamp_millis_opt(version.ts_ms as i64)
+                    .single()
+                    .map(|t| t.format("%-d %b %Y, %H:%M").to_string())
+                    .unwrap_or_default();
+                let what = match index {
+                    0 => "Sent",
+                    _ if index + 1 == versions.len() => "Edited (as shown)",
+                    _ => "Edited",
+                };
+                if index > 0 {
+                    lines.push(Line::default());
+                }
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!(" {what}"),
+                        Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("  {when}"), dim),
+                ]));
+                for text_line in version.body.lines() {
+                    for piece in wrap(text_line, text_width) {
+                        lines.push(Line::from(Span::styled(
+                            format!("   {piece}"),
+                            Style::new().fg(theme.fg),
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    let height = (lines.len() as u16)
+        .saturating_add(4)
+        .min(area.height.saturating_sub(2))
+        .max(8);
+    let Some(inner) = dialog(frame, app, area, "Edits", width, height) else {
+        return;
+    };
+    let shown = usize::from(inner.height.saturating_sub(2));
+    let first = state.scroll.min(lines.len().saturating_sub(shown));
+    for (offset, line) in lines.into_iter().skip(first).take(shown).enumerate() {
+        put(frame, Paragraph::new(line), line_at(inner, offset as u16));
+    }
+    put(
+        frame,
+        Paragraph::new(Span::styled(" ↑↓ scroll · Esc close", dim)),
+        line_at(inner, inner.height.saturating_sub(1)),
+    );
 }
 
 /// The dialog for putting a room into one of the user's own sections.
@@ -4248,6 +4512,128 @@ mod tests {
 
     fn click(app: &mut App, needle: &str, screen: &str) -> Vec<Command> {
         click_at(app, needle, screen, MouseButton::Left)
+    }
+
+    #[test]
+    fn room_settings_and_roles_show_and_a_click_chooses_and_sets() {
+        use crate::model::{RoomDetails, RoomMember};
+        use crate::room_settings::{Level, Permission, RoomSettings};
+        let mut app = sample();
+        let room_id = app.state.rooms[0].id.clone();
+        let mut commands = Vec::new();
+        app.open_room_info(room_id.clone(), &mut commands);
+        let me = app.own_user_in(&room_id);
+        let member = |id: &str, name: &str, level: i64, banned: bool| RoomMember {
+            user_id: id.into(),
+            name: name.into(),
+            level,
+            banned,
+            ..RoomMember::default()
+        };
+        app.on_update(Update::RoomDetails(RoomDetails {
+            room_id: room_id.clone(),
+            name: "Lunch".into(),
+            members: vec![
+                member(&me, "Me", 100, false),
+                member("@amy:x", "Amy", 50, false),
+                member("@eve:x", "Eve", 0, true),
+            ],
+            can_ban: true,
+            can_kick: true,
+            settings: RoomSettings {
+                own_level: 100,
+                levels: Permission::ALL
+                    .into_iter()
+                    .map(|permission| Level {
+                        permission,
+                        level: if matches!(permission, Permission::Send | Permission::UsersDefault)
+                        {
+                            0
+                        } else {
+                            100
+                        },
+                    })
+                    .collect(),
+                ..RoomSettings::default()
+            },
+            ..RoomDetails::default()
+        }));
+        let screen = render_to_text(&mut app, 100, 30);
+        assert!(screen.contains("moderator"), "{screen}");
+        assert!(screen.contains("banned"), "{screen}");
+        assert!(
+            screen.contains("r  role") && screen.contains("s  settings"),
+            "{screen}"
+        );
+        // On the banned one: let back instead of remove and ban.
+        click(&mut app, "Eve", &screen);
+        let screen = render_to_text(&mut app, 100, 30);
+        assert!(
+            screen.contains("u  let back") && !screen.contains("b  ban"),
+            "{screen}"
+        );
+        let commands = click(&mut app, "u  let back", &screen);
+        assert!(
+            matches!(&commands[..], [Command::Unban { .. }]),
+            "{commands:?}"
+        );
+
+        click(&mut app, "s  settings", &screen);
+        let screen = render_to_text(&mut app, 100, 30);
+        assert!(screen.contains("Room settings"), "{screen}");
+        assert!(screen.contains("only who is invited"), "{screen}");
+        assert!(
+            screen.contains("Write messages") && screen.contains("everyone"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Ban people") && screen.contains("admins"),
+            "{screen}"
+        );
+        click(&mut app, "Write messages", &screen);
+        let screen = render_to_text(&mut app, 100, 30);
+        assert!(screen.contains("◂ moderators and up ▸"), "{screen}");
+        let commands = click(&mut app, "Enter  set", &screen);
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::SetPermission {
+                    permission: Permission::Send,
+                    level: 50,
+                    ..
+                }]
+            ),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn an_edited_message_shows_its_versions() {
+        let mut app = sample();
+        app.overlays.open(crate::app::EditHistory {
+            event_id: "$1".into(),
+            versions: Some(vec![
+                crate::model::Version {
+                    ts_ms: 1_700_000_000_000,
+                    body: "see you at noon".into(),
+                },
+                crate::model::Version {
+                    ts_ms: 1_700_000_060_000,
+                    body: "see you at one".into(),
+                },
+            ]),
+            scroll: 0,
+        });
+        let screen = render_to_text(&mut app, 100, 30);
+        assert!(screen.contains("Edits"), "{screen}");
+        assert!(
+            screen.contains("Sent") && screen.contains("see you at noon"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Edited (as shown)") && screen.contains("see you at one"),
+            "{screen}"
+        );
     }
 
     #[test]

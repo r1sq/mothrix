@@ -142,7 +142,16 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Room info (`i`, `/info` or the right-click menu): topic, address,
   encryption, and everyone in the room with their role; from there invite,
   start a direct chat, rename the room, set its topic, leave; where you
-  moderate, remove or ban people and delete their messages
+  moderate, remove or ban people (and let them back) and delete their
+  messages; where you may, give people a role (member, moderator, admin)
+- Room settings (`s` in the room info): who may join (only who is
+  invited, who asks and is let in, anyone), who can read the history
+  (members, all of it or since they came; anyone), turning encryption on,
+  and which role may do what (write, invite, remove, ban, delete others'
+  messages, pin, change the name, topic, picture, settings and
+  permissions, the role of new members). What you may not change is shown
+  but not offered
+- The earlier versions of an edited message (`h` on it)
 - `/room <name>` makes a new private (encrypted) room, `/dm <who>` starts
   a direct chat, `/join <#room:server>` joins one, `/invite <who>` invites
 

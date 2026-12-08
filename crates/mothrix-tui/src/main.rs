@@ -22,8 +22,8 @@ mod ui;
 // What lives in `mothrix-core`, under the same paths as the terminal's own
 // modules.
 use mothrix_core::{
-    accounts, client_state, codeblock, emoji, inline, languagetool, matrix, message, model, search,
-    sections, sidebar, spell, update, verify,
+    accounts, client_state, codeblock, emoji, inline, languagetool, matrix, message, model,
+    room_settings, search, sections, sidebar, spell, update, verify,
 };
 
 /// The version shown: "0.2.0", or with the commit for a build that is not
@@ -1683,6 +1683,8 @@ fn script_keys(script: &str) -> std::collections::VecDeque<Event> {
             Some("esc") => KeyCode::Esc,
             Some("up") => KeyCode::Up,
             Some("down") => KeyCode::Down,
+            Some("left") => KeyCode::Left,
+            Some("right") => KeyCode::Right,
             Some("space") => KeyCode::Char(' '),
             Some("f1") => KeyCode::F(1),
             Some("f2") => KeyCode::F(2),

@@ -73,6 +73,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
 | `emoji.rs` | finding emoji by name, all of them by group, and `Usage`: the ones the user takes most (`emoji.json`) |
+| `room_settings.rs` | a room's settings (who may join, who reads the history, encryption, the level each permission needs) and the rules of who may change which, and which roles one may give (`RoomSettings`); in `RoomDetails` |
 | `push.rs` | pushers: where the homeserver sends push notifications for phones (`mothrix pushers`, the iOS app) |
 | `store_key.rs` | the passphrase of an account's store, in the system keyring (`session.json` says `"store_key": "keyring"`), or handed over by the iPhone app from its Keychain (`"app"`) |
 | `folders.rs` | where mothrix keeps its files; an app (iOS) names one folder for all (`set_root`) |
@@ -104,7 +105,9 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/effects.rs` | `Effect`: what `App` asks of the world outside |
 | `app/viewport.rs` | which lines of the conversation are in view |
 | `app/accounts.rs` | the accounts dialog, and `App` as the accounts' `Frontend` |
-| `app/roominfo.rs` | the room info dialog |
+| `app/roominfo.rs` | the room info dialog: people, invite, remove, ban and let back, roles |
+| `app/room_settings.rs` | the room settings dialog (`s` in the room info): a value chosen per row, set with Enter |
+| `app/edit_history.rs` | the versions of an edited message (`h`), asked from the server (`Command::EditHistory`) |
 | `app/updates.rs` | new releases as the app sees them: telling once, `/update`, the settings row (the main loop looks, installs and restarts) |
 | `accounts_tests.rs` | `Accounts` serving `App`, against stand-in backends |
 | `ui.rs` | drawing; records the clickable regions (`app.hits`) while drawing |
@@ -414,7 +417,7 @@ target/debug/mothrix --snapshot 16 --room lunch \
 ```
 
 In a key script, words are typed and names in angle brackets are keys:
-`<enter> <tab> <esc> <up> <down> <space> <f1>` … `<f6>`, `<c-f>` (Ctrl), `<a-s>` (Alt); `<wait>` pauses
+`<enter> <tab> <esc> <up> <down> <left> <right> <space> <f1>` … `<f6>`, `<c-f>` (Ctrl), `<a-s>` (Alt); `<wait>` pauses
 two seconds. Keys start two seconds after the room opened, one every 150
 ms. `--room` takes the room of that name or key, else the only one whose
 name or key contains it (never the first of several); `--say` is refused without
@@ -493,7 +496,8 @@ could only be tested here.
   that answered like kitty, not in kitty itself (its pictures were); inside tmux or screen
   they do not get through. Elsewhere a click on a notification does
   nothing (`notify-send` could report it with `--action --wait`).
-- Not there: room settings beyond name and topic, sharp pictures inside
+- Not there: room addresses (aliases) and the public room directory,
+  room upgrades, ignoring people, sharp pictures inside
   terminal multiplexers, a picture viewer inside the terminal, spaces more
   than one level deep, unread markers per thread.
 - Verification with another person shows their request only when it

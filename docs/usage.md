@@ -44,7 +44,19 @@ message, `↑` `↓` move the selection, then `r` reply, `a` react (then
 `1`-`9` for your favourites, `0` for all emoji), `e` edit, `c` copy, `p`
 pin, `f` forward, `u` first new message, `t` open its thread (or start
 one), `y` copy code, `x` unfold or fold a long message and the names of
-who reacted or read it, `d` delete, `o` open attachment, `Esc` back.
+who reacted or read it, `d` delete, `o` open attachment, `h` the earlier
+versions of an edited message, `Esc` back.
+
+**In the room info** (`i` on a room, `/info`): `↑` `↓` choose a person,
+`m` a direct chat with them, `v` verify them, `i` invite someone, `x`
+remove and `b` ban (where you may), `u` let someone banned back (they are
+at the end of the list), `r` their role (`←` `→` choose member, moderator
+or admin, `Enter` sets it; giving someone your own level cannot be taken
+back), `n` and `t` the room's name and topic, `L` leave. `s` opens the
+room's settings: who may join, who can read the history, encryption, and
+which role may do what; `↑` `↓` choose a row, `←` `→` its value, `Enter`
+sets it, `Esc` leaves it as it was. Turning encryption on asks first, as
+it cannot be turned off.
 
 **Copying part of a message:** `v` on the selected message shows its
 text with a cursor. The arrows move it (`Ctrl` by words; `w` `b` `Home`

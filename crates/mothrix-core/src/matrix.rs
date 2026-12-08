@@ -28,7 +28,7 @@ use matrix_sdk::{
     room::RoomMemberRole,
     room::edit::EditedContent,
     ruma::{
-        EventId, MilliSecondsSinceUnixEpoch, MxcUri, OwnedEventId, OwnedMxcUri, OwnedUserId,
+        EventId, Int, MilliSecondsSinceUnixEpoch, MxcUri, OwnedEventId, OwnedMxcUri, OwnedUserId,
         RoomId, RoomOrAliasId, UInt, UserId,
         api::client::{
             receipt::create_receipt::v3::ReceiptType, room::create_room,
@@ -36,7 +36,7 @@ use matrix_sdk::{
         },
         events::{
             AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent,
-            InitialStateEvent, Mentions, StateEventType, SyncStateEvent,
+            InitialStateEvent, Mentions, StateEventType, SyncStateEvent, TimelineEventType,
             key::verification::request::ToDeviceKeyVerificationRequestEvent,
             poll::{
                 start::PollKind,
@@ -52,12 +52,15 @@ use matrix_sdk::{
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
+                history_visibility::HistoryVisibility,
+                join_rules::JoinRule,
                 member::MembershipState,
                 message::{
                     FormattedBody, MessageType, OriginalSyncRoomMessageEvent,
                     RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
                     TextMessageEventContent,
                 },
+                power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent, UserPowerLevel},
             },
             space::child::SpaceChildEventContent,
         },
@@ -1080,6 +1083,13 @@ pub enum Update {
     RecoveryKey(String),
     /// The answer to [`Command::RoomDetails`].
     RoomDetails(RoomDetails),
+    /// The answer to [`Command::EditHistory`]: the first version, then
+    /// each edit; empty where they could not be loaded.
+    EditHistory {
+        room_id: String,
+        event_id: String,
+        versions: Vec<crate::model::Version>,
+    },
     /// The answer to [`Command::RoomAvatar`]: the picture at `url` as a
     /// small square PNG ([`preview::make_avatar`]).
     RoomAvatar {
@@ -1185,6 +1195,13 @@ impl Command {
             | Self::Invite { room_id, .. }
             | Self::Kick { room_id, .. }
             | Self::Ban { room_id, .. }
+            | Self::SetRole { room_id, .. }
+            | Self::SetPermission { room_id, .. }
+            | Self::SetJoining { room_id, .. }
+            | Self::SetHistory { room_id, .. }
+            | Self::EnableEncryption { room_id }
+            | Self::Unban { room_id, .. }
+            | Self::EditHistory { room_id, .. }
             | Self::SetRoomName { room_id, .. }
             | Self::SetTopic { room_id, .. }
             | Self::SendForwarded { room_id, .. }
@@ -1245,6 +1262,7 @@ impl Update {
             | Self::NotSent { room_id, .. }
             | Self::Typing { room_id, .. }
             | Self::Members { room_id, .. }
+            | Self::EditHistory { room_id, .. }
             | Self::RoomAvatar { room_id, .. } => vec![room_id],
             Self::RoomDetails(details) => vec![&mut details.room_id],
             Self::SearchResults { hits, .. } => {
@@ -1472,6 +1490,39 @@ pub enum Command {
     Invite {
         room_id: String,
         user_id: String,
+    },
+    /// Give a member another power level (a role).
+    SetRole {
+        room_id: String,
+        user_id: String,
+        level: i64,
+    },
+    /// Change the level a permission needs.
+    SetPermission {
+        room_id: String,
+        permission: crate::room_settings::Permission,
+        level: i64,
+    },
+    SetJoining {
+        room_id: String,
+        joining: crate::room_settings::Joining,
+    },
+    SetHistory {
+        room_id: String,
+        history: crate::room_settings::History,
+    },
+    /// Turn encryption on (it cannot be turned off).
+    EnableEncryption {
+        room_id: String,
+    },
+    Unban {
+        room_id: String,
+        user_id: String,
+    },
+    /// Every version of an edited message ([`Update::EditHistory`]).
+    EditHistory {
+        room_id: String,
+        event_id: String,
     },
     Kick {
         room_id: String,
@@ -2211,7 +2262,7 @@ fn refresh_details(room: Room, tx: &mpsc::UnboundedSender<Update>) {
 }
 
 async fn room_details(room: &Room) -> RoomDetails {
-    let shown = RoomMemberships::JOIN | RoomMemberships::INVITE;
+    let shown = RoomMemberships::JOIN | RoomMemberships::INVITE | RoomMemberships::BAN;
     // From the server when it answers, else what is known locally.
     let listed = match room.members(shown).await {
         Ok(members) => members,
@@ -2220,6 +2271,28 @@ async fn room_details(room: &Room) -> RoomDetails {
     let own = listed
         .iter()
         .find(|member| member.user_id() == room.own_user_id());
+    let levels = room.power_levels_or_default().await;
+    let settings = {
+        use crate::room_settings::{History, Joining, RoomSettings};
+        RoomSettings {
+            joining: match room.join_rule() {
+                Some(JoinRule::Invite) | None => Joining::Invite,
+                Some(JoinRule::Knock) => Joining::Knock,
+                Some(JoinRule::Public) => Joining::Public,
+                Some(JoinRule::Restricted(_) | JoinRule::KnockRestricted(_)) => Joining::Restricted,
+                Some(_) => Joining::Other,
+            },
+            history: match room.history_visibility_or_default() {
+                HistoryVisibility::Invited => History::Invited,
+                HistoryVisibility::Joined => History::Joined,
+                HistoryVisibility::WorldReadable => History::Anyone,
+                _ => History::Shared,
+            },
+            encrypted: room.encryption_state().is_encrypted(),
+            own_level: level_of(&levels, room.own_user_id()),
+            levels: permission_levels(&levels),
+        }
+    };
     let rank = |role: &str| match role {
         "admin" => 0,
         "moderator" => 1,
@@ -2237,10 +2310,13 @@ async fn room_details(room: &Room) -> RoomDetails {
             }
             .to_owned(),
             invited: *member.membership() == MembershipState::Invite,
+            banned: *member.membership() == MembershipState::Ban,
+            level: level_of(&levels, member.user_id()),
         })
         .collect();
     members.sort_by_key(|member| {
         (
+            member.banned,
             member.invited,
             rank(&member.role),
             member.name.to_lowercase(),
@@ -2265,6 +2341,7 @@ async fn room_details(room: &Room) -> RoomDetails {
         can_rename: own.is_some_and(|own| own.can_send_state(StateEventType::RoomName)),
         can_set_topic: own.is_some_and(|own| own.can_send_state(StateEventType::RoomTopic)),
         can_set_avatar: own.is_some_and(|own| own.can_send_state(StateEventType::RoomAvatar)),
+        settings,
     }
 }
 
@@ -3031,6 +3108,27 @@ impl Session {
                     let _ = tx.send(Update::RoomDetails(room_details(&room).await));
                 });
             }
+            Command::EditHistory { room_id, event_id } => {
+                let room = room_of(client, &room_id)?;
+                let id = EventId::parse(&event_id).context("not a message")?;
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let versions = match edit_history(&room, &id).await {
+                        Ok(versions) => versions,
+                        Err(error) => {
+                            let _ = tx.send(Update::Notice(format!(
+                                "Could not load the edits: {error:#}"
+                            )));
+                            Vec::new()
+                        }
+                    };
+                    let _ = tx.send(Update::EditHistory {
+                        room_id,
+                        event_id,
+                        versions,
+                    });
+                });
+            }
             Command::RoomAvatar { room_id } => {
                 let room = room_of(client, &room_id)?;
                 let Some(url) = avatar_of(&room).await else {
@@ -3098,6 +3196,12 @@ impl Session {
             | Command::Invite { .. }
             | Command::Kick { .. }
             | Command::Ban { .. }
+            | Command::SetRole { .. }
+            | Command::SetPermission { .. }
+            | Command::SetJoining { .. }
+            | Command::SetHistory { .. }
+            | Command::EnableEncryption { .. }
+            | Command::Unban { .. }
             | Command::SetRoomName { .. }
             | Command::SetTopic { .. }
             | Command::SetOwnAvatar { .. }
@@ -3203,6 +3307,84 @@ async fn account_command(
                 .await
                 .with_context(|| format!("could not remove {user}"))?;
             let _ = tx.send(Update::Notice(format!("Removed {user} from the room.")));
+            refresh_details(room, tx);
+        }
+        Command::Unban { room_id, user_id } => {
+            let room = room_of(client, &room_id)?;
+            let user = parse_user(&user_id)?;
+            room.unban_user(&user, None)
+                .await
+                .with_context(|| format!("could not lift the ban on {user}"))?;
+            let _ = tx.send(Update::Notice(format!(
+                "{user} may come back (with an invitation where one is needed)."
+            )));
+            refresh_details(room, tx);
+        }
+        Command::SetRole {
+            room_id,
+            user_id,
+            level,
+        } => {
+            let room = room_of(client, &room_id)?;
+            let user = parse_user(&user_id)?;
+            room.update_power_levels(vec![(&user, level_int(level)?)])
+                .await
+                .with_context(|| format!("could not change the role of {user}"))?;
+            let _ = tx.send(Update::Notice(format!("Changed the role of {user}.")));
+            refresh_details(room, tx);
+        }
+        Command::SetPermission {
+            room_id,
+            permission,
+            level,
+        } => {
+            let room = room_of(client, &room_id)?;
+            let mut levels = room
+                .power_levels()
+                .await
+                .context("the room's permissions are not known yet")?;
+            set_permission(&mut levels, permission, level_int(level)?);
+            room.send_state_event(RoomPowerLevelsEventContent::try_from(levels)?)
+                .await
+                .context("could not change the permission")?;
+            refresh_details(room, tx);
+        }
+        Command::SetJoining { room_id, joining } => {
+            use crate::room_settings::Joining;
+            let room = room_of(client, &room_id)?;
+            let rule = match joining {
+                Joining::Invite => JoinRule::Invite,
+                Joining::Knock => JoinRule::Knock,
+                Joining::Public => JoinRule::Public,
+                Joining::Restricted | Joining::Other => bail!("mothrix cannot set that rule"),
+            };
+            room.privacy_settings()
+                .update_join_rule(rule)
+                .await
+                .context("could not change who may join")?;
+            refresh_details(room, tx);
+        }
+        Command::SetHistory { room_id, history } => {
+            use crate::room_settings::History;
+            let room = room_of(client, &room_id)?;
+            let visibility = match history {
+                History::Shared => HistoryVisibility::Shared,
+                History::Invited => HistoryVisibility::Invited,
+                History::Joined => HistoryVisibility::Joined,
+                History::Anyone => HistoryVisibility::WorldReadable,
+            };
+            room.privacy_settings()
+                .update_room_history_visibility(visibility)
+                .await
+                .context("could not change who reads the history")?;
+            refresh_details(room, tx);
+        }
+        Command::EnableEncryption { room_id } => {
+            let room = room_of(client, &room_id)?;
+            room.enable_encryption()
+                .await
+                .context("could not turn encryption on")?;
+            let _ = tx.send(Update::Notice("The room is encrypted now.".to_owned()));
             refresh_details(room, tx);
         }
         Command::Ban { room_id, user_id } => {
@@ -4779,6 +4961,129 @@ async fn read_poll_events(room: &Room, event_id: &EventId) -> Option<Vec<Value>>
         );
     }
     Some(read.events)
+}
+
+/// Every version of a message: as it was sent, then each edit its sender
+/// made, oldest first. In an encrypted room an edit that came in the
+/// clear does not count, as the timeline does not show it either.
+async fn edit_history(room: &Room, event_id: &EventId) -> Result<Vec<crate::model::Version>> {
+    let original = room
+        .load_or_fetch_event(event_id, None)
+        .await
+        .context("the message is not there")?;
+    let original: Value = serde_json::from_str(original.raw().json().get())?;
+    let sender = original["sender"].as_str().unwrap_or_default().to_owned();
+    let version = |event: &Value, content: &Value| crate::model::Version {
+        ts_ms: event["origin_server_ts"].as_u64().unwrap_or_default(),
+        body: content["body"].as_str().unwrap_or_default().to_owned(),
+    };
+    let mut versions = vec![version(&original, &original["content"])];
+    let encrypted = room.encryption_state().is_encrypted();
+    let mut edits = Vec::new();
+    let mut from = None;
+    for _ in 0..EDIT_PAGES {
+        let options = RelationsOptions {
+            from: from.take(),
+            include_relations: IncludeRelations::RelationsOfType(RelationType::Replacement),
+            limit: Some(100u32.into()),
+            ..Default::default()
+        };
+        let page = room.relations(event_id.to_owned(), options).await?;
+        edits.extend(
+            page.chunk
+                .iter()
+                .filter(|event| !encrypted || event.encryption_info().is_some())
+                .filter_map(|event| serde_json::from_str::<Value>(event.raw().json().get()).ok())
+                // Only its sender can change a message.
+                .filter(|event| event["sender"] == sender.as_str())
+                .map(|event| version(&event, &event["content"]["m.new_content"])),
+        );
+        match page.next_batch_token {
+            Some(next) => from = Some(next),
+            None => break,
+        }
+    }
+    edits.sort_by_key(|version| version.ts_ms);
+    versions.extend(edits);
+    Ok(versions)
+}
+
+/// How many pages of a message's edits are read.
+const EDIT_PAGES: usize = 10;
+
+/// A level as the power levels event takes it.
+fn level_int(level: i64) -> Result<Int> {
+    Int::new(level).context("not a power level")
+}
+
+/// The level of a permission set into the room's power levels.
+fn set_permission(
+    levels: &mut RoomPowerLevels,
+    permission: crate::room_settings::Permission,
+    level: Int,
+) {
+    use crate::room_settings::Permission as P;
+    let event = |levels: &mut RoomPowerLevels, kind: TimelineEventType| {
+        levels.events.insert(kind, level);
+    };
+    match permission {
+        P::UsersDefault => levels.users_default = level,
+        P::Send => levels.events_default = level,
+        P::Invite => levels.invite = level,
+        P::Kick => levels.kick = level,
+        P::Ban => levels.ban = level,
+        P::Redact => levels.redact = level,
+        P::OtherSettings => levels.state_default = level,
+        P::Name => event(levels, TimelineEventType::RoomName),
+        P::Topic => event(levels, TimelineEventType::RoomTopic),
+        P::Avatar => event(levels, TimelineEventType::RoomAvatar),
+        P::Pin => event(levels, TimelineEventType::RoomPinnedEvents),
+        P::Joining => event(levels, TimelineEventType::RoomJoinRules),
+        P::History => event(levels, TimelineEventType::RoomHistoryVisibility),
+        P::Encryption => event(levels, TimelineEventType::RoomEncryption),
+        P::Permissions => event(levels, TimelineEventType::RoomPowerLevels),
+    }
+}
+
+/// The level each permission needs, as the room's power levels say.
+fn permission_levels(levels: &RoomPowerLevels) -> Vec<crate::room_settings::Level> {
+    use crate::room_settings::{Level, Permission as P};
+    let state = |kind: StateEventType| levels.for_state(kind);
+    P::ALL
+        .into_iter()
+        .map(|permission| {
+            let level = match permission {
+                P::UsersDefault => levels.users_default,
+                P::Send => levels.events_default,
+                P::Invite => levels.invite,
+                P::Kick => levels.kick,
+                P::Ban => levels.ban,
+                P::Redact => levels.redact,
+                P::OtherSettings => levels.state_default,
+                P::Name => state(StateEventType::RoomName),
+                P::Topic => state(StateEventType::RoomTopic),
+                P::Avatar => state(StateEventType::RoomAvatar),
+                P::Pin => state(StateEventType::RoomPinnedEvents),
+                P::Joining => state(StateEventType::RoomJoinRules),
+                P::History => state(StateEventType::RoomHistoryVisibility),
+                P::Encryption => state(StateEventType::RoomEncryption),
+                P::Permissions => state(StateEventType::RoomPowerLevels),
+            };
+            Level {
+                permission,
+                level: level.into(),
+            }
+        })
+        .collect()
+}
+
+/// A member's level as a number; a creator's is above any.
+fn level_of(levels: &RoomPowerLevels, user: &UserId) -> i64 {
+    match levels.for_user(user) {
+        UserPowerLevel::Infinite => crate::room_settings::CREATOR,
+        UserPowerLevel::Int(level) => level.into(),
+        _ => 0,
+    }
 }
 
 /// How many pages of a poll's answers are read.

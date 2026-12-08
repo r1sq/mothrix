@@ -27,11 +27,13 @@ use crate::{
 mod accounts;
 mod actions;
 mod dialogs;
+mod edit_history;
 mod effects;
 mod emoji_picker;
 mod format_menu;
 mod help;
 mod overlay;
+mod room_settings;
 mod roominfo;
 mod select_text;
 mod settings;
@@ -51,6 +53,8 @@ pub use overlay::{Overlay, Overlays, RecoveryKey, ResetPrompt, SettingsDialog};
 
 pub use sidebar::{Badge, Cursor, SidebarRow};
 
+pub use edit_history::EditHistory;
+pub use room_settings::{RoomSettingsDialog, SettingsRow};
 pub use roominfo::{InfoAction, InfoConfirm, InfoInput, InfoMode, RoomInfo};
 
 pub use accounts::{ADD_FIELDS, AccountRequest, AccountsAction, AccountsDialog, AccountsMode};
@@ -194,6 +198,8 @@ pub enum BarAction {
     Copy,
     /// Choose a part of the message's text to copy.
     SelectText,
+    /// Show the versions of an edited message.
+    History,
     Emoji(String),
     /// Open the emoji picker to react with any emoji.
     MoreEmoji,
@@ -269,6 +275,12 @@ pub enum HitAction {
     OpenSettings,
     Accounts(AccountsAction),
     RoomInfo(InfoAction),
+    /// Choose the next value of this row of the room settings.
+    RoomSetting(usize),
+    /// Set the value chosen in the room settings.
+    RoomSettingSet,
+    /// Drop what was chosen in the room settings, or close them.
+    RoomSettingBack,
     /// Forward the chosen message to this room (its key).
     ForwardTo(String),
     /// Change this setting.
@@ -1175,6 +1187,7 @@ impl App {
             }
             BarAction::Expand => self.toggle_expand(&item.event_id),
             BarAction::Thread => self.enter_thread(item.event_id.clone(), commands),
+            BarAction::History => self.open_edit_history(item.event_id.clone(), commands),
             BarAction::Pin => commands.push(Command::TogglePin {
                 event_id: item.event_id.clone(),
             }),
@@ -1385,6 +1398,9 @@ impl App {
             // account of the room a message is forwarded to.
             Update::Sections(_) | Update::ToForward { .. } => {}
             Update::RoomDetails(details) => self.on_room_details(details),
+            Update::EditHistory {
+                event_id, versions, ..
+            } => self.on_edit_history(&event_id, versions),
             Update::RecoveryKey(key) => {
                 self.notice = None;
                 self.settle();
@@ -2282,6 +2298,12 @@ impl App {
             }
             HitAction::Accounts(action) => self.accounts_action(action),
             HitAction::RoomInfo(action) => self.room_info_action(action, commands),
+            HitAction::RoomSetting(row) => self.room_setting_clicked(row),
+            HitAction::RoomSettingSet => self.room_setting_set(commands),
+            HitAction::RoomSettingBack => self.on_room_settings_key(
+                crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                commands,
+            ),
             HitAction::ForwardTo(room_id) => self.forward_to(room_id, commands),
             HitAction::Setting(setting) => {
                 if let Some(settings) = self.overlays.get_mut::<SettingsDialog>() {

@@ -1727,6 +1727,8 @@ impl Frontend for View {
             | Update::Typing { .. }
             | Update::Members { .. }
             | Update::LinkPreview { .. } => {}
+            // The app does not ask for them yet.
+            Update::EditHistory { .. } => {}
             Update::Preview { event_id, preview } => {
                 if self.state.prefs.images != "off" && !preview.png.is_empty() {
                     let url = format!(
@@ -2482,7 +2484,8 @@ mod tests {
                         user_id: "@amy:example.org".into(),
                         name: "Amy".into(),
                         role: "admin".into(),
-                        invited: false,
+                        level: 100,
+                        ..Default::default()
                     }],
                     can_invite: true,
                     ..RoomDetails::default()

@@ -59,6 +59,7 @@ impl App {
         );
         offer(can.forward, A::Forward, 'f', "Forward");
         offer(can.thread, A::Thread, 't', "Thread");
+        offer(can.history, A::History, 'h', "Edits");
         actions
     }
 

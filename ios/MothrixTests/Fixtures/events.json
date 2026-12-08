@@ -164,6 +164,7 @@
           "edit": false,
           "end_poll": false,
           "forward": true,
+          "history": false,
           "open_link": true,
           "open_media": false,
           "pin": true,
@@ -225,6 +226,7 @@
           "edit": false,
           "end_poll": false,
           "forward": true,
+          "history": false,
           "open_link": false,
           "open_media": false,
           "pin": true,
@@ -277,6 +279,7 @@
           "edit": false,
           "end_poll": false,
           "forward": true,
+          "history": false,
           "open_link": false,
           "open_media": true,
           "pin": true,
@@ -320,6 +323,7 @@
           "edit": false,
           "end_poll": false,
           "forward": false,
+          "history": false,
           "open_link": false,
           "open_media": false,
           "pin": true,
@@ -388,6 +392,7 @@
           "edit": false,
           "end_poll": false,
           "forward": false,
+          "history": false,
           "open_link": false,
           "open_media": false,
           "pin": false,
@@ -753,7 +758,9 @@
       "encrypted": true,
       "members": [
         {
+          "banned": false,
           "invited": false,
+          "level": 100,
           "name": "Amy",
           "role": "admin",
           "user_id": "@amy:example.org"
@@ -761,6 +768,13 @@
       ],
       "name": "Lunch",
       "room_id": "!a",
+      "settings": {
+        "encrypted": false,
+        "history": "shared",
+        "joining": "invite",
+        "levels": [],
+        "own_level": 0
+      },
       "topic": "Where to"
     },
     "type": "room_details"

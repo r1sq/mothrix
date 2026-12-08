@@ -87,6 +87,24 @@ const MESSAGE: &[(&str, &str)] = &[
     ("p", "pin for everyone, or unpin"),
     ("f", "forward"),
     ("t", "open its thread, or start one"),
+    ("h", "its earlier versions, where it was edited"),
+];
+
+const ROOM_INFO: &[(&str, &str)] = &[
+    ("m  v", "a direct chat with the person, verify them"),
+    ("i", "invite someone"),
+    ("x  b", "remove, ban (where you may)"),
+    ("u", "let someone banned back"),
+    (
+        "r",
+        "their role: ← → choose member, moderator, admin, Enter sets it",
+    ),
+    ("n  t", "the room's name, its topic"),
+    (
+        "s",
+        "settings: who may join, who reads the history, encryption, what each role may do",
+    ),
+    ("L", "leave the room"),
 ];
 
 const MESSAGE_BOX: &[(&str, &str)] = &[
@@ -238,6 +256,7 @@ impl App {
             ("In the conversation", CONVERSATION),
             ("On the selected message", MESSAGE),
             ("In the message box", MESSAGE_BOX),
+            ("In the room info", ROOM_INFO),
             ("In the emoji picker", EMOJI_PICKER),
             ("With the mouse", MOUSE),
         ] {
