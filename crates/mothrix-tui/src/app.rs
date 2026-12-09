@@ -1105,6 +1105,13 @@ impl App {
         self.bar = Bar::Actions;
     }
 
+    /// What was done to the selected message is done: the strip goes, and
+    /// the keys go back to the message box.
+    fn done_with_message(&mut self) {
+        self.clear_selection();
+        self.focus = Focus::Composer;
+    }
+
     fn select(&mut self, event_id: String) {
         self.selected = Some(event_id);
         self.bar = Bar::Actions;
@@ -1187,7 +1194,7 @@ impl App {
                     event_id: item.event_id,
                     key,
                 });
-                self.bar = Bar::Actions;
+                self.done_with_message();
             }
             BarAction::Edit => {
                 // What is being written waits until the edit is done,
@@ -1240,10 +1247,16 @@ impl App {
             }
             BarAction::Expand => self.toggle_expand(&item.event_id),
             BarAction::Thread => self.enter_thread(item.event_id.clone(), commands),
-            BarAction::History => self.open_edit_history(item.event_id.clone(), commands),
-            BarAction::Pin => commands.push(Command::TogglePin {
-                event_id: item.event_id.clone(),
-            }),
+            BarAction::History => {
+                self.open_edit_history(item.event_id.clone(), commands);
+                self.done_with_message();
+            }
+            BarAction::Pin => {
+                commands.push(Command::TogglePin {
+                    event_id: item.event_id.clone(),
+                });
+                self.done_with_message();
+            }
             BarAction::Forward => {
                 self.overlays.open(Forward {
                     event_id: item.event_id.clone(),
@@ -1251,10 +1264,12 @@ impl App {
                     on: None,
                 });
                 self.forward_choose(0);
+                self.done_with_message();
             }
             BarAction::SelectText => {
                 self.overlays
                     .open(TextSelect::new(&crate::message::copy_text(&item)));
+                self.done_with_message();
             }
             BarAction::Copy => {
                 self.effects
@@ -1268,12 +1283,14 @@ impl App {
                 commands.push(Command::OpenMedia {
                     event_id: item.event_id,
                 });
+                self.done_with_message();
             }
             // No attachment: the first link of the message.
             BarAction::Open => {
                 if let Some(address) = crate::inline::parse_links(&item.body).1.into_iter().next() {
                     commands.push(Command::OpenLink(address));
                 }
+                self.done_with_message();
             }
             BarAction::Cancel => {
                 if self.bar == Bar::Actions {
@@ -3335,7 +3352,11 @@ mod tests {
         assert!(
             matches!(&commands[..], [Command::TogglePin { event_id }] if *event_id == selected)
         );
+        // Done: the strip went with the selection.
+        assert_eq!(app.selected, None);
+        assert_eq!(app.focus, Focus::Composer);
 
+        app.on_event(key(KeyCode::Up));
         app.on_event(key(KeyCode::Char('f')));
         assert!(app.overlays.is_open::<Forward>());
         let names: Vec<&str> = app

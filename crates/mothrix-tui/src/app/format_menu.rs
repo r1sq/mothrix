@@ -119,10 +119,10 @@ mod double_click_tests {
             matches!(&commands[..], [Command::OpenMedia { event_id }] if event_id == "$f"),
             "{commands:?}"
         );
-        // Still selected; a third click is a single one again.
-        assert_eq!(app.selected.as_deref(), Some("$f"));
-        assert!(click(&mut app).is_empty());
+        // Opened, it is no longer selected; a third click selects it again.
         assert_eq!(app.selected, None);
+        assert!(click(&mut app).is_empty());
+        assert_eq!(app.selected.as_deref(), Some("$f"));
     }
 
     #[test]

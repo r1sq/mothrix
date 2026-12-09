@@ -633,40 +633,69 @@ fn bar_buttons(app: &App) -> (Option<&'static str>, Vec<(String, BarAction)>) {
     }
 }
 
+/// Where the strip's buttons go at `width`: each one's row and column, and
+/// how many rows that takes. The question starts the first row; a button
+/// that does not fit the rest of a row starts the next one.
+fn bar_places(
+    question: Option<&str>,
+    buttons: &[(String, BarAction)],
+    width: usize,
+) -> (Vec<(usize, usize)>, usize) {
+    let mut row = 0;
+    let mut column = 1 + question.map_or(0, |question| question.width() + 2);
+    let mut places = Vec::with_capacity(buttons.len());
+    for (label, _) in buttons {
+        let button = label.width() + 2;
+        if column > 1 && column + button > width {
+            row += 1;
+            column = 1;
+        }
+        places.push((row, column));
+        column += button + 1;
+    }
+    (places, row + 1)
+}
+
+/// The strip of the selected message in `rect`, as many rows as it has;
+/// buttons on rows past it are left out.
 fn draw_bar(frame: &mut Frame, app: &mut App, rect: Rect) {
     let theme = app.theme;
     let (question, buttons) = bar_buttons(app);
-    let mut spans = vec![Span::raw(" ")];
-    let mut column = 1usize;
+    let (places, rows) = bar_places(question, &buttons, rect.width as usize);
+    let mut lines: Vec<Vec<Span>> = vec![vec![Span::raw(" ")]; rows];
     if let Some(question) = question {
-        spans.push(Span::styled(question, Style::new().fg(theme.unread)));
-        spans.push(Span::raw("  "));
-        column += question.width() + 2;
+        lines[0].push(Span::styled(question, Style::new().fg(theme.unread)));
+        lines[0].push(Span::raw("  "));
     }
-    let mut hits = Vec::new();
-    for (label, action) in buttons {
-        let text = format!(" {label} ");
-        let width = text.width();
-        if column + width > rect.width as usize {
+    for ((label, action), (row, column)) in buttons.into_iter().zip(places) {
+        if row >= rect.height as usize {
             break;
         }
-        hits.push(Hit {
+        let text = format!(" {label} ");
+        let width = (text.width() as u16).min(rect.width.saturating_sub(column as u16));
+        app.hits.push(Hit {
             rect: Rect {
                 x: rect.x + column as u16,
-                width: width as u16,
-                ..rect
+                y: rect.y + row as u16,
+                width,
+                height: 1,
             },
             action: HitAction::Bar(action),
         });
-        spans.push(Span::styled(
+        lines[row].push(Span::styled(
             text,
             Style::new().fg(theme.selection_fg).bg(theme.selection_bg),
         ));
-        spans.push(Span::raw(" "));
-        column += width + 1;
+        lines[row].push(Span::raw(" "));
     }
-    put(frame, Paragraph::new(Line::from(spans)), rect);
-    app.hits.extend(hits);
+    let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
+    put(frame, Paragraph::new(lines), rect);
+}
+
+/// How many rows the selected message's strip takes at `width`.
+fn bar_height(app: &App, width: u16) -> usize {
+    let (question, buttons) = bar_buttons(app);
+    bar_places(question, &buttons, width as usize).1
 }
 
 fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -842,15 +871,16 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
 
-    // A selected message gets a strip of buttons on the panel's last line.
-    let has_bar = app.selected_item().is_some() && inner.height > 3;
-    let view = if has_bar {
-        Rect {
-            height: inner.height - 1,
-            ..inner
-        }
+    // A selected message gets a strip of buttons on the panel's last
+    // lines, as many as it needs where the conversation keeps three.
+    let bar = if app.selected_item().is_some() && inner.height > 3 {
+        bar_height(app, inner.width).min(inner.height as usize - 3) as u16
     } else {
-        inner
+        0
+    };
+    let view = Rect {
+        height: inner.height - bar,
+        ..inner
     };
 
     app.pictures.view_rows = view.height as usize;
@@ -947,13 +977,13 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
         put(frame, Paragraph::new(text), view);
     }
 
-    if has_bar {
+    if bar > 0 {
         draw_bar(
             frame,
             app,
             Rect {
-                y: inner.bottom() - 1,
-                height: 1,
+                y: inner.bottom() - bar,
+                height: bar,
                 ..inner
             },
         );
@@ -5233,6 +5263,51 @@ mod tests {
         assert!(screen.contains("Delete this message?"), "{screen}");
         let commands = click(&mut app, "Enter Delete", &screen);
         assert!(matches!(&commands[..], [Command::Delete { event_id }] if event_id == "$4"));
+    }
+
+    #[test]
+    fn the_strip_wraps_where_its_buttons_do_not_fit_one_row() {
+        let mut app = sample();
+        open_lunch(&mut app);
+        let screen = render_to_text(&mut app, 70, 34);
+        click(&mut app, "my own message", &screen);
+        let screen = render_to_text(&mut app, 70, 34);
+        // Every button is there, the last one too, on rows of their own.
+        for button in ["r Reply", "e Edit", "d Delete", "Esc Close"] {
+            assert!(screen.contains(button), "{button}: {screen}");
+        }
+        let rows = |screen: &str, button: &str| {
+            screen
+                .lines()
+                .position(|line| line.contains(button))
+                .unwrap()
+        };
+        assert!(
+            rows(&screen, "Esc Close") > rows(&screen, "r Reply"),
+            "{screen}"
+        );
+        // And each answers its click.
+        click(&mut app, "Esc Close", &screen);
+        assert!(app.selected.is_none());
+    }
+
+    #[test]
+    fn reacting_closes_the_strip() {
+        let mut app = sample();
+        open_lunch(&mut app);
+        let screen = render_to_text(&mut app, 110, 34);
+        click(&mut app, "Pizza it is", &screen);
+        let screen = render_to_text(&mut app, 110, 34);
+        click(&mut app, "a React", &screen);
+        let screen = render_to_text(&mut app, 110, 34);
+        let commands = click(&mut app, "2 ❤", &screen);
+        assert!(
+            matches!(&commands[..], [Command::React { .. }]),
+            "{commands:?}"
+        );
+        assert!(app.selected.is_none());
+        let screen = render_to_text(&mut app, 110, 34);
+        assert!(!screen.contains("Esc Close"), "{screen}");
     }
 
     #[test]
