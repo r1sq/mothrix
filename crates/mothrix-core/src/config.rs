@@ -258,23 +258,22 @@ impl Config {
             .filter(|_| accounts.len() > 1)
     }
 
-    /// Take out what is kept for the account of `profile`: its rooms in
-    /// the sections, and what was folded for it. For when the profile is
-    /// signed out or another account signs in under its name, outside a
-    /// running front end. Returns whether there was anything.
+    /// Take out what the file keeps for the account of `profile`: its
+    /// rooms in the sections, and what was folded for it, by the client
+    /// state's rule ([`crate::client_state::ClientState::forget_profile`]).
+    /// For when the profile is signed out or another account signs in
+    /// under its name, outside a running front end. Returns whether there
+    /// was anything.
     pub fn forget_profile(&mut self, profile: &str) -> bool {
-        let mut sections = crate::sections::OwnSections::new(self.sections.clone());
-        let prefixes = [crate::accounts::prefix_for(profile)];
-        let mut changed = sections.forget_account(&prefixes, 0);
-        if changed {
-            self.sections = sections.to_vec();
+        let mut state = crate::client_state::ClientState::default();
+        state.sections = crate::sections::OwnSections::new(self.sections.clone());
+        state.folded = Folds::new(self.folded.iter().cloned());
+        if !state.forget_profile(profile) {
+            return false;
         }
-        let mut folded = Folds::new(self.folded.iter().cloned());
-        if folded.forget_profile(profile) {
-            self.folded = folded.keys();
-            changed = true;
-        }
-        changed
+        self.sections = state.sections.to_vec();
+        self.folded = state.folded.keys();
+        true
     }
 
     /// This config with what is shown now. What only the file holds, or

@@ -589,11 +589,15 @@ impl App {
         if self.overlays.take::<Search>().is_none() {
             return;
         }
-        // The open room again: out of its thread, where the message is not.
-        self.open(room_id, commands);
-        self.pending_reveal = Some(event_id.clone());
+        // The open room again: out of its thread, where the message is
+        // not. Looked for only where the hit's room opened.
+        let left = self.state.conversation();
+        let (opening, reveal) = self.state.open_hit(&room_id, &event_id);
+        self.opened(room_id, left, opening, true, commands);
+        let Some(reveal) = reveal else { return };
+        self.pending_reveal = Some(event_id);
         self.notice = Some("Loading that message…".to_owned());
-        commands.push(Command::Reveal { event_id });
+        commands.push(reveal);
         self.try_reveal();
     }
 
@@ -1023,6 +1027,17 @@ mod tests {
             items: vec![Item::default()],
         });
         assert_eq!(app.state.items.len(), 1);
+    }
+
+    #[test]
+    fn a_hit_whose_room_is_no_longer_listed_is_not_looked_for_in_the_open_one() {
+        let mut app = chat();
+        app.overlays.open(Search::default());
+        let mut commands = Vec::new();
+        app.open_hit("!gone".into(), "$5".into(), &mut commands);
+        assert!(commands.is_empty(), "{commands:?}");
+        assert_eq!(app.state.open_room.as_deref(), Some("!a"));
+        assert_eq!(app.pending_reveal, None);
     }
 
     #[test]

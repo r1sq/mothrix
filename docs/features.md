@@ -146,7 +146,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   and in the nsh screens of the iPhone and the desktop, where it is there
   again after iOS ended the app in the background. A command with a
   secret in it (`/recover` and the recovery key) is never kept as a
-  draft, in any of them. The core keeps the drafts by the same rules for
+  draft, in any of them. Leaving a room takes its drafts and its
+  threads' along, and signing an account out (or removing one that did
+  not start) takes all of its drafts; an account that only did not start
+  this time keeps them. The core keeps the drafts by the same rules for
   all; the terminal and the screens each have their own file, since both
   can run at once
 - The message box is read by one rule in the terminal and on the screens

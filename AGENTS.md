@@ -56,7 +56,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | File | What is in it |
 |------|---------------|
 | `accounts.rs` | several accounts at once: merges their updates, routes commands; restoring, signing in (`SignIn::from_form`, `start_sign_in`) and signing out; `Frontend` is what it needs of a UI (its `ClientState`, `on_update`, two small hooks) |
-| `client_state.rs` | `ClientState`: what both front ends know about the accounts and rooms (each holds one as `state`), and what is decided on it alike: when to notify, which account a command goes to, swapping and signing out accounts, opening rooms and threads (`Opening`), closing, what an update changes of the conversation shown (`take`, `Taken`), goto, what the config file keeps (`shown`, `config_dirty`), who an @-word in the open room is for (`mention_matches`), where a message can be forwarded (`forward_targets`) |
+| `client_state.rs` | `ClientState`: what both front ends know about the accounts and rooms (each holds one as `state`), and what is decided on it alike: when to notify, which account a command goes to, swapping and signing out accounts, opening rooms and threads (`Opening`), closing, leaving a room (`leave`, `Left`: its drafts go), a search hit opened and looked for only where its room opened (`open_hit`), what of an account goes when it is signed out (`forget_profile`: sections, fold state, drafts), the drafts (`drafts`, `drafts_dirty`), what an update changes of the conversation shown (`take`, `Taken`), goto, what the config file keeps (`shown`, `config_dirty`), who an @-word in the open room is for (`mention_matches`), where a message can be forwarded (`forward_targets`) |
 | `matrix.rs` | the backend of one account: login, sync, timelines, every `Command` |
 | `convert.rs` | timeline items of the SDK to `model::Item` |
 | `room_watch.rs` | decisions about the open room: read receipts, polls to read, pictures to fetch |
@@ -65,7 +65,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `model.rs` | the plain data the UI shows |
 | `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, which mentions go out, which reaction counts as an emoji taken (`takes_emoji`), and other people's words made fit for printing past the drawn screen (`for_terminal`) |
 | `member.rs` | the rules about one person of a room's info, alike in every front end: what may be done to them (`offered`: a chat, verifying, a role, removing, banning, letting back; nothing of it to oneself but a lower role, removing and banning only below one's own level, letting back with the ban and the kick level), why not (`refused`, a `Refusal` each front end words), what is asked first (`question`, `questions`: removing and banning) |
-| `drafts.rs` | drafts, alike in both front ends: `Drafts`, what was written and not sent by conversation (room key, and thread); what may be kept (`keepable`: no `/recover` with its key, by `composed`); keeping, taking, clearing, a left room's with its threads'. Each front end keeps its own file through it (the terminal's `state.json`, the screens' `screens-drafts.json`), keyed by room alone or `room|thread`; the screens are told the draft with the conversation (`opened`, the snapshot's `draft`) and only tell Rust the box's text |
+| `drafts.rs` | drafts, alike in both front ends: `Drafts`, what was written and not sent by conversation (room key, and thread); what may be kept (`keepable`: no `/recover` with its key, by `composed`); keeping, taking, clearing, a left room's with its threads', a profile's (`forget_profile`). `ClientState` holds them (`state.drafts`); each front end keeps its own file through it (the terminal's `state.json`, the screens' `screens-drafts.json`), keyed by room alone or `room|thread`; the screens are told the draft with the conversation (`opened`, the snapshot's `draft`) and only tell Rust the box's text |
 | `composed.rs` | what the message box's text is, alike in every front end (`Composed`): a message as it goes out (its text, an emote with `/me`, one slash of `//` taken off), a command (`/name argument`) or nothing; an edit is text but for `/me` (`Composed::edited`). And what is asked of the box's text: may it be kept (`keepable`, no secret), is the room told that one writes (`typing`), from where it is checked (`words_from`), a message given back as it would be typed (`as_typed`) |
 | `forward.rs` | forwarding: what the copy of a message says (who wrote it, without the HTML it came with), and taking its file along to the homeserver of the account that sends the copy (`carry`) |
 | `prefs.rs` | `Prefs`: the preferences, with their defaults |
@@ -370,6 +370,20 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   `move_in_section`, `set_favourite` and words what came of it. A line
   says what can be done to it (`Line::foldable`, `Line::own`), so the
   screens do not work that out.
+- **What goes with a room or an account** is `ClientState`'s:
+  leaving a room is `leave` (closed if open, its drafts and its threads'
+  gone), whatever front end; what this device keeps of an account
+  beside its files (its rooms in the sections, fold state, drafts) goes
+  with `forget_profile`, which `Accounts` calls when it signs one out or
+  one signs in fresh under an old name, `View::removed` for one that
+  did not start, and `Config::forget_profile` for the CLI. An account
+  that is only not running keeps all of it. The terminal's `save_state`
+  keeps the drafts `state.json` has of accounts that do not run here
+  (another mothrix's, one left out), so a sign-out also takes the
+  profile's out of the file (`forget_drafts_on_disk`). A room left on
+  another device or by a kick has no update of its own (it only goes
+  from the list, which also happens while lists are incomplete): its
+  drafts stay.
 - **Fold state** of sidebar sections is kept per account when there are
   several. Only `Folds` (core `sidebar.rs`) knows how it is keyed: a click
   hands back the `action` of a `SidebarLine`, and renaming or removing an

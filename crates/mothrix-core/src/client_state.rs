@@ -13,6 +13,7 @@ use std::{
 use crate::{
     accounts::Account,
     config::Shown,
+    drafts::Drafts,
     matrix::{Command, Update},
     model::{Item, Member, RoomEntry},
     prefs::Prefs,
@@ -58,6 +59,25 @@ pub struct Notification {
     /// where the preferences ask for no text, or the message is not
     /// known (yet).
     pub body: String,
+}
+
+/// What came of leaving a room ([`ClientState::leave`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    /// The room left (its key).
+    pub room: String,
+    /// It was the open room, which is closed now: the front end lets go
+    /// of what it showed of it.
+    pub closed: bool,
+}
+
+impl Left {
+    /// What the account is to do about it.
+    pub fn commands(&self) -> Vec<Command> {
+        vec![Command::Leave {
+            room_id: self.room.clone(),
+        }]
+    }
 }
 
 /// What came of opening a room ([`ClientState::open`]).
@@ -164,6 +184,13 @@ pub struct ClientState {
     accounts_seen: HashMap<String, Option<Instant>>,
     /// What the config file keeps of this ([`ClientState::shown`]) changed.
     pub config_dirty: bool,
+    /// What was written and not sent, by conversation. Each front end
+    /// keeps them in its own file (see [`crate::drafts`]), and writes it
+    /// again when `drafts_dirty` says so.
+    pub drafts: Drafts,
+    /// The drafts changed: by a step here (a room left, a profile
+    /// forgotten), or by the front end, which sets it then.
+    pub drafts_dirty: bool,
     /// Unread counts as last seen, by room key.
     last_unread: HashMap<String, u64>,
     /// Rooms with news whose message the list does not have yet
@@ -202,6 +229,8 @@ impl Default for ClientState {
             started: Instant::now(),
             accounts_seen: HashMap::new(),
             config_dirty: false,
+            drafts: Drafts::default(),
+            drafts_dirty: false,
             last_unread: HashMap::new(),
             news_waiting: HashMap::new(),
             invite_asked: None,
@@ -350,6 +379,53 @@ impl ClientState {
         };
         self.config_dirty = true;
         closed
+    }
+
+    /// Take out what this device keeps of the account of `profile`
+    /// beside its own files: its rooms in the own sections, its fold
+    /// state, its drafts. For an account signed out, removed without
+    /// having started, or whose profile's name another account signs in
+    /// under (which would else take them for its own, and store the
+    /// sections as its share). Accounts that are only not running (left
+    /// out at this start) keep theirs. (What the account stores of its
+    /// sections stays with it, for its other devices and the next
+    /// sign-in.) Returns whether there was anything.
+    pub fn forget_profile(&mut self, profile: &str) -> bool {
+        let prefixes = [crate::accounts::prefix_for(profile)];
+        let config =
+            self.sections.forget_account(&prefixes, 0) | self.folded.forget_profile(profile);
+        let drafts = self.drafts.forget_profile(profile);
+        self.config_dirty |= config;
+        self.drafts_dirty |= drafts;
+        config || drafts
+    }
+
+    /// The user leaves a room (its key): it is closed if it is open, and
+    /// its drafts go, its threads' too. Returns what the account is to
+    /// do, and whether the open room was closed.
+    pub fn leave(&mut self, room: &str) -> Left {
+        let closed = self.open_room.as_deref() == Some(room) && self.close();
+        self.drafts_dirty |= self.drafts.forget_room(room);
+        Left {
+            room: room.to_owned(),
+            closed,
+        }
+    }
+
+    /// Open the room of a search hit, as the user's open
+    /// ([`ClientState::open`]: the open room again leads out of its
+    /// thread, where the message is not), and the command that looks for
+    /// the message (`event_id`) there. That looks in the open room: none
+    /// where the hit's room did not open (no longer listed, an invitation
+    /// asked about, also the open room's own invitation after a kick),
+    /// and another room stays open.
+    pub fn open_hit(&mut self, room: &str, event_id: &str) -> (Opening, Option<Command>) {
+        let opening = self.open(room);
+        let opened = matches!(opening, Opening::Opened { .. } | Opening::Again { .. });
+        let reveal = opened.then(|| Command::Reveal {
+            event_id: event_id.to_owned(),
+        });
+        (opening, reveal)
     }
 
     /// Show a room (by its key), if it is listed; the open one again
@@ -956,6 +1032,81 @@ mod tests {
             }
         );
         assert!(state.members.is_empty());
+    }
+
+    #[test]
+    fn a_left_room_leaves_no_draft_nor_its_threads() {
+        let mut state = two_accounts();
+        state.drafts.keep("!a", None, "to the room");
+        state.drafts.keep("!a", Some("$root"), "to the thread");
+        state.drafts.keep("!b", None, "another room's");
+        state.open("!a");
+        state.enter_thread("$root");
+        let left = state.leave("!a");
+        assert!(left.closed && state.open_room.is_none() && state.open_thread.is_none());
+        assert!(matches!(&left.commands()[..], [Command::Leave { room_id }] if room_id == "!a"));
+        assert!(state.drafts_dirty);
+        assert_eq!(state.drafts.get("!a", None), None);
+        assert_eq!(state.drafts.get("!a", Some("$root")), None);
+        assert_eq!(state.drafts.get("!b", None), Some("another room's"));
+        // A room that is not open: the open one stays, and without
+        // drafts nothing is to be written again.
+        state.open("work/!c");
+        state.drafts_dirty = false;
+        let left = state.leave("!a");
+        assert!(!left.closed && !state.drafts_dirty);
+        assert_eq!(state.open_room.as_deref(), Some("work/!c"));
+    }
+
+    #[test]
+    fn forgetting_a_profile_takes_its_sections_folds_and_drafts_and_leaves_the_others() {
+        let mut state = two_accounts();
+        let section = |name: &str, rooms: &[&str]| crate::model::Section {
+            name: name.into(),
+            rooms: rooms.iter().map(|room| (*room).into()).collect(),
+        };
+        state.sections = OwnSections::new(vec![
+            section("Team", &["!a", "work/!c"]),
+            section("Clients", &["work/!c"]),
+        ]);
+        state.folded = Folds::new(["@work", "work:Team", "Team"].map(str::to_owned));
+        state.drafts.keep("!a", None, "mine");
+        state.drafts.keep("work/!c", Some("$t"), "work's");
+        assert!(state.forget_profile("work"));
+        assert_eq!(state.sections[..], [section("Team", &["!a"])]);
+        assert_eq!(state.folded.keys(), ["Team"]);
+        assert_eq!(state.drafts.get("work/!c", Some("$t")), None);
+        assert_eq!(state.drafts.get("!a", None), Some("mine"));
+        assert!(state.config_dirty && state.drafts_dirty);
+        // Nothing more of it: nothing to write again.
+        state.config_dirty = false;
+        state.drafts_dirty = false;
+        assert!(!state.forget_profile("work"));
+        assert!(!state.config_dirty && !state.drafts_dirty);
+    }
+
+    #[test]
+    fn a_search_hit_is_looked_for_only_where_its_room_opened() {
+        let mut state = invited();
+        state.open("!a");
+        state.enter_thread("$root");
+        // The open room again: out of its thread, and looked for there.
+        let (opening, reveal) = state.open_hit("!a", "$1");
+        assert_eq!(opening, Opening::Again { left_thread: true });
+        assert!(matches!(reveal, Some(Command::Reveal { event_id }) if event_id == "$1"));
+        // Another room opens, and the message is looked for in it.
+        let (opening, reveal) = state.open_hit("!b", "$2");
+        assert!(matches!(opening, Opening::Opened { .. }));
+        assert!(matches!(reveal, Some(Command::Reveal { event_id }) if event_id == "$2"));
+        // A room no longer listed, or an invitation, does not open: the
+        // message is not looked for in the room that stays open.
+        assert!(matches!(
+            state.open_hit("!gone", "$3"),
+            (Opening::NotListed, None)
+        ));
+        let (opening, reveal) = state.open_hit("!party", "$4");
+        assert!(matches!(opening, Opening::Invitation { .. }) && reveal.is_none());
+        assert_eq!(state.open_room.as_deref(), Some("!b"));
     }
 
     /// The rooms of `two_accounts`, and an invitation "!party".

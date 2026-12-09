@@ -324,11 +324,17 @@ async fn a_signed_out_account_s_rooms_and_folds_do_not_wait_for_the_next_of_its_
     accounts.sync_sections(&mut app);
     work.sent();
     app.state.config_dirty = false;
+    app.state.drafts.keep("work/!c", Some("$t"), "work's");
+    app.state.drafts.keep("!a", None, "mine");
 
     assert_eq!(accounts.sign_out(&mut app, 1).as_deref(), Some("work"));
     assert_eq!(app.state.sections[..], [section("Clients", &["!a"])]);
     assert_eq!(app.state.folded.keys(), ["Clients"]);
     assert!(app.state.config_dirty);
+    // Its drafts go too, and only its.
+    assert_eq!(app.state.drafts.get("work/!c", Some("$t")), None);
+    assert_eq!(app.state.drafts.get("!a", None), Some("mine"));
+    assert!(app.state.drafts_dirty);
 
     // Another account signs in as "work". What the config file still
     // held for that name (a sign-out by `mothrix logout`) is not its.
@@ -725,6 +731,6 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
         })
         .unwrap();
     pump(&mut accounts, &mut app).await;
-    assert_eq!(app.drafts.get("work/!b", None), None);
+    assert_eq!(app.state.drafts.get("work/!b", None), None);
     assert_eq!(app.composer.text(), "hello");
 }

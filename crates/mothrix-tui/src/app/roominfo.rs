@@ -369,11 +369,8 @@ impl App {
                         let user_id = other.map(|member| member.user_id.clone());
                         match (what, user_id) {
                             (InfoConfirm::Leave, _) => {
-                                commands.push(Command::Leave {
-                                    room_id: room_id.clone(),
-                                });
                                 self.close_room_info();
-                                self.forget_room(&room_id);
+                                commands.extend(self.forget_room(&room_id));
                                 return;
                             }
                             (InfoConfirm::Kick, Some(user_id)) => {
@@ -395,19 +392,26 @@ impl App {
         }
     }
 
-    /// A room we left: nothing of it stays on screen.
-    pub(crate) fn forget_room(&mut self, room_id: &str) {
-        if self.state.open_room.as_deref() == Some(room_id) {
-            self.state.close();
+    /// Leave a room ([`crate::client_state::ClientState::leave`]: closed
+    /// if open, its drafts gone): nothing of it stays on screen, nor in
+    /// the message box. Returns what the account is to do.
+    pub(crate) fn forget_room(&mut self, room_id: &str) -> Vec<Command> {
+        let left = self.state.leave(room_id);
+        if left.closed {
             self.clear_selection();
             self.focus = super::Focus::Sidebar;
+            // The room's draft was in the box: it is not kept, nor waits
+            // there for the next room.
+            self.end_compose(false);
+            self.composer.clear();
+            self.composer_mentions.clear();
+            self.state_dirty = true;
         }
         if self.cursor.room() == Some(room_id) {
             self.cursor = super::Cursor::Nowhere;
         }
-        self.drafts.forget_room(room_id);
         self.draft_extras.retain(|(room, _), _| room != room_id);
-        self.state_dirty = true;
+        left.commands()
     }
 
     pub(super) fn on_room_info_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
@@ -707,6 +711,24 @@ mod tests {
         assert!(matches!(&commands[..], [Command::Leave { room_id }] if room_id == "!a"));
         assert!(!app.overlays.is_open::<RoomInfo>());
         assert_eq!(app.state.open_room, None);
+    }
+
+    #[test]
+    fn a_room_left_takes_its_drafts_along_and_its_text_from_the_box() {
+        let mut app = open(false);
+        app.state.drafts.keep("!a", Some("$root"), "to the thread");
+        app.state.open_room = Some("!a".into());
+        app.composer.set("to the room");
+        app.on_event(key(KeyCode::Char('L')));
+        app.on_event(key(KeyCode::Char('y')));
+        assert!(app.composer.is_empty());
+        let (_, drafts) = app.session_state();
+        assert!(drafts.is_empty(), "{drafts:?}");
+        assert!(
+            app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, crate::app::Effect::SaveState))
+        );
     }
 
     #[test]

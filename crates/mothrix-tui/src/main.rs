@@ -480,7 +480,7 @@ async fn run() -> Result<()> {
     match args.mode {
         Mode::Logout => {
             let left = matrix::logout(&paths).await?;
-            forget_in_config(&paths, &primary);
+            forget_profile_files(&paths, &primary);
             match left {
                 None => println!("Signed out; local data for profile '{primary}' removed."),
                 Some(left) => println!("Local data for profile '{primary}' removed. {left}"),
@@ -512,7 +512,7 @@ async fn run() -> Result<()> {
                 );
             }
             let client = matrix::login(&paths, options).await?;
-            forget_in_config(&paths, &primary);
+            forget_profile_files(&paths, &primary);
             println!(
                 "Signed in as {}. Start mothrix to chat.",
                 plain(app::short_id(&user_of(&client), 48))
@@ -546,7 +546,7 @@ async fn run() -> Result<()> {
                     },
                 )
                 .await?;
-                forget_in_config(&paths, &primary);
+                forget_profile_files(&paths, &primary);
                 clients.push((primary, client));
             }
             init_logging(&paths);
@@ -582,16 +582,18 @@ async fn run() -> Result<()> {
 }
 
 /// A profile was signed out, or a new account signed in under its name:
-/// the sections and fold state the config file keeps for that name were
-/// another account's, and the next account of the name would take those
-/// rooms for its own (and store them). A mothrix running meanwhile writes
-/// the file as it knows it; a config with a mistake is left alone.
-fn forget_in_config(paths: &Paths, profile: &str) {
+/// the sections and fold state the config file keeps for that name, and
+/// the drafts `state.json` keeps, were another account's, and the next
+/// account of the name would take those rooms for its own (and store
+/// them). A mothrix running meanwhile writes the files as it knows them;
+/// a config with a mistake is left alone.
+fn forget_profile_files(paths: &Paths, profile: &str) {
     if let Ok(mut config) = Config::read(&paths.config_file)
         && config.forget_profile(profile)
     {
         let _ = config.save(&paths.config_file);
     }
+    forget_drafts_on_disk(profile);
 }
 
 /// The accounts to run with: the named profile, or all that are signed in.
@@ -792,12 +794,37 @@ fn state_file() -> Option<std::path::PathBuf> {
     Some(mothrix_core::folders::data()?.join("state.json"))
 }
 
-fn load_state(app: &mut App) {
-    let state: SessionState = state_file()
-        .and_then(|file| std::fs::read(file).ok())
+fn read_state(file: &std::path::Path) -> SessionState {
+    std::fs::read(file)
+        .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write_state(file: &std::path::Path, state: &SessionState) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(state) {
+        // Drafts are private.
+        let _ = mothrix_core::folders::write_private(file, &bytes);
+    }
+}
+
+fn load_state(app: &mut App) {
+    let state = state_file()
+        .map(|file| read_state(&file))
         .unwrap_or_default();
     app.restore_session(Some(state.last_room), state.drafts);
+}
+
+/// The drafts the file keeps of the account of `profile` go: it was
+/// signed out (here, or with `mothrix logout`), or another account signs
+/// in under its name. [`save_state`] keeps what the file has of accounts
+/// that do not run here, which these would be from now on.
+fn forget_drafts_on_disk(profile: &str) {
+    let Some(file) = state_file() else { return };
+    let mut state = read_state(&file);
+    if state.drafts.forget_profile(profile) {
+        write_state(&file, &state);
+    }
 }
 
 /// Whether a room key belongs to one of the accounts with these prefixes
@@ -813,18 +840,16 @@ fn save_state(app: &mut App) {
     let Some(file) = state_file() else { return };
     let (last_room, drafts) = app.session_state();
     // Another mothrix, running with other accounts, keeps its drafts in
-    // the same file: those stay as the file has them.
+    // the same file, and so do accounts left out at this start: those
+    // stay as the file has them. (A signed-out account's are not there:
+    // `forget_drafts_on_disk`.)
     let prefixes: Vec<String> = app
         .state
         .accounts
         .iter()
         .map(|account| mothrix_core::accounts::prefix_for(&account.profile))
         .collect();
-    let on_disk: SessionState = std::fs::read(&file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let mut kept = on_disk.drafts;
+    let mut kept = read_state(&file).drafts;
     kept.retain_rooms(|room| !of_these_accounts(&prefixes, room));
     // And only our accounts' from here: what was read of the others' at
     // the start is old by now.
@@ -835,10 +860,7 @@ fn save_state(app: &mut App) {
         last_room: last_room.unwrap_or_default(),
         drafts: kept,
     };
-    if let Ok(bytes) = serde_json::to_vec_pretty(&state) {
-        // Drafts are private.
-        let _ = mothrix_core::folders::write_private(&file, &bytes);
-    }
+    write_state(&file, &state);
 }
 
 /// The dictionaries named in the config, or the defaults.
@@ -943,6 +965,8 @@ fn start_account_request(
         app::AccountRequest::Swap(a, b) => backend.swap(app, a, b),
         app::AccountRequest::Remove(account) => {
             if let Some(profile) = backend.sign_out(app, account) {
+                // The state forgot its drafts; the file has them too.
+                forget_drafts_on_disk(&profile);
                 app.notice = Some(format!("Signed out '{profile}'."));
             }
         }

@@ -1056,8 +1056,6 @@ pub struct View {
     /// is listed).
     later: Vec<Command>,
     emoji_usage: emoji::Usage,
-    /// The message box's unsent text by conversation.
-    drafts: Drafts,
     /// Which theme is shown, and what the config keeps of it.
     themes: ThemeChoice,
     /// The spelling languages, for tidying what is typed for LanguageTool.
@@ -1139,7 +1137,6 @@ impl View {
             effects: Vec::new(),
             later: Vec::new(),
             emoji_usage: emoji::Usage::default(),
-            drafts: Drafts::default(),
             room_settings: HashMap::new(),
             checking: checking::Checking::default(),
             checked_for: 0,
@@ -1400,6 +1397,9 @@ impl View {
     /// What is to be done outside since the last call, in order.
     pub fn take_effects(&mut self) -> Vec<Effect> {
         let mut effects = std::mem::take(&mut self.effects);
+        if std::mem::take(&mut self.state.drafts_dirty) {
+            effects.push(Effect::Drafts(self.state.drafts.clone()));
+        }
         if std::mem::take(&mut self.state.config_dirty) {
             effects.push(Effect::SaveConfig);
         }
@@ -1484,7 +1484,7 @@ impl View {
 
     /// The drafts kept on disk.
     pub fn set_drafts(&mut self, drafts: Drafts) {
-        self.drafts = drafts;
+        self.state.drafts = drafts;
     }
 
     /// Keep `text` as the draft of `room` (and `thread`); none where it
@@ -1492,8 +1492,8 @@ impl View {
     /// it changed.
     fn keep_draft(&mut self, room: Option<&str>, thread: Option<&str>, text: &str) {
         let Some(room) = room else { return };
-        if self.drafts.keep(room, thread, text) {
-            self.effects.push(Effect::Drafts(self.drafts.clone()));
+        if self.state.drafts.keep(room, thread, text) {
+            self.state.drafts_dirty = true;
         }
     }
 
@@ -1504,7 +1504,11 @@ impl View {
             return String::new();
         };
         let thread = self.state.open_thread.as_deref();
-        self.drafts.get(room, thread).unwrap_or_default().to_owned()
+        self.state
+            .drafts
+            .get(room, thread)
+            .unwrap_or_default()
+            .to_owned()
     }
 
     fn favourites(&self) -> Vec<String> {
@@ -1777,13 +1781,11 @@ impl View {
             }
             Action::Reveal { .. } => {}
             Action::ShowHit { room, event_id } => {
-                // The open room again: out of its thread.
-                let mut commands = self.open(room.clone());
-                // Not in another room that stays open because the hit's
-                // own did not open (no longer listed, or an invitation).
-                if self.state.open_room.as_deref() == Some(room.as_str()) {
-                    commands.push(Command::Reveal { event_id });
-                }
+                // The open room again: out of its thread. The message is
+                // looked for only where the hit's room opened.
+                let (opening, reveal) = self.state.open_hit(&room, &event_id);
+                let mut commands = self.opened(opening);
+                commands.extend(reveal);
                 return commands;
             }
             Action::CreatePoll {
@@ -1977,10 +1979,12 @@ impl View {
             Action::KeepSectionUnread { name, keep } => self.state.keep_section_unread(&name, keep),
             Action::MarkRead { room } => return vec![Command::MarkRead { room_id: room }],
             Action::Leave { room } => {
-                if self.state.open_room.as_ref() == Some(&room) {
-                    self.close();
+                // Closed if open, its drafts (and its threads') gone.
+                let left = self.state.leave(&room);
+                if left.closed {
+                    self.pictures.clear();
                 }
-                return vec![Command::Leave { room_id: room }];
+                return left.commands();
             }
 
             Action::RoomDetails { room } => return vec![Command::RoomDetails { room_id: room }],
@@ -2341,11 +2345,9 @@ impl View {
                     problems: shown(self.problems.clone()),
                 });
                 // Its name is free again: the next account under it does
-                // not take over its rooms in the sections, nor its folds.
-                let prefixes = [accounts::prefix_for(profile)];
-                let mut changed = self.state.sections.forget_account(&prefixes, 0);
-                changed |= self.state.folded.forget_profile(profile);
-                self.state.config_dirty |= changed;
+                // not take over its rooms in the sections, its folds, nor
+                // its drafts.
+                self.state.forget_profile(profile);
                 // Still signed in on the server: its pusher goes on
                 // sending this phone notifications nobody can read.
                 let left = left.map(|left| format!(" {left}")).unwrap_or_default();
@@ -2892,6 +2894,41 @@ mod tests {
         assert_eq!(kept.get("!a", Some("$root")), None);
         assert_eq!(kept.get("!a", None), Some("to the room"));
         assert_eq!(view.snapshot().draft, "");
+    }
+
+    #[test]
+    fn a_room_left_takes_its_drafts_and_its_threads_from_the_file() {
+        let mut view = view_with_drafts(drafts_of(&[
+            ("!a", "to the room"),
+            ("!a|$root", "to the thread"),
+            ("work/!b", "another room's"),
+        ]));
+        view.act(Action::Open { room: "!a".into() });
+        view.take_effects();
+        let commands = view.act(Action::Leave { room: "!a".into() });
+        assert!(matches!(&commands[..], [Command::Leave { room_id }] if room_id == "!a"));
+        assert_eq!(view.state.open_room, None);
+        assert_eq!(
+            view.take_effects(),
+            [Effect::Drafts(drafts_of(&[("work/!b", "another room's")]))]
+        );
+        // A room that is not open, without drafts: nothing to write.
+        view.act(Action::Open {
+            room: "work/!b".into(),
+        });
+        view.take_effects();
+        view.act(Action::Leave { room: "!a".into() });
+        assert_eq!(view.state.open_room.as_deref(), Some("work/!b"));
+        assert!(view.take_effects().is_empty());
+    }
+
+    /// Drafts as the file keeps them, by conversation key.
+    fn drafts_of(kept: &[(&str, &str)]) -> Drafts {
+        let kept: std::collections::BTreeMap<String, String> = kept
+            .iter()
+            .map(|(key, text)| ((*key).to_owned(), (*text).to_owned()))
+            .collect();
+        kept.into()
     }
 
     fn view_with_drafts(drafts: Drafts) -> View {
@@ -5721,6 +5758,7 @@ mod tests {
             }],
             &config,
         );
+        view.set_drafts(drafts_of(&[("old/!x", "old's"), ("!a", "mine")]));
         view.take_effects();
         // Only one that is listed as not started: not a running one, and
         // no name the app made up.
@@ -5759,7 +5797,14 @@ mod tests {
         )));
         assert_eq!(view.shown().sections[0].rooms, ["!a"]);
         assert!(view.shown().folded.is_empty());
-        assert_eq!(view.take_effects(), [Effect::SaveConfig]);
+        // Nor its drafts.
+        assert_eq!(
+            view.take_effects(),
+            [
+                Effect::Drafts(drafts_of(&[("!a", "mine")])),
+                Effect::SaveConfig
+            ]
+        );
     }
 
     #[test]

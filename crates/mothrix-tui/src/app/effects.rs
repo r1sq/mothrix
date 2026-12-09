@@ -66,7 +66,7 @@ impl App {
         if self.checking.take_wait() {
             effects.push(Effect::SpellingPause);
         }
-        if std::mem::take(&mut self.state_dirty) {
+        if std::mem::take(&mut self.state_dirty) | std::mem::take(&mut self.state.drafts_dirty) {
             effects.push(Effect::SaveState);
         }
         if std::mem::take(&mut self.state.config_dirty) {

@@ -387,11 +387,10 @@ pub struct App {
     typing_told: String,
     /// The account whose room was told so.
     typing_account: usize,
-    /// What was typed but not sent, by conversation.
-    pub drafts: crate::drafts::Drafts,
     /// The room to open again once it is listed (the one open last time).
     reopen: Option<String>,
-    /// Drafts or the open room changed; the main loop saves them.
+    /// Drafts or the open room changed; the main loop saves them (the
+    /// drafts, which `state` holds, also with its `drafts_dirty`).
     pub state_dirty: bool,
     /// Where the room list's cursor is (keyboard navigation).
     pub cursor: Cursor,
@@ -425,7 +424,8 @@ pub struct App {
     pub(crate) path_cache:
         std::cell::RefCell<Option<(String, std::time::Instant, Vec<(String, String)>)>>,
     /// What belongs to a conversation's draft besides its text: who is
-    /// mentioned in it, and the message it answers.
+    /// mentioned in it, and the message it answers. Goes with the draft
+    /// (a room left: [`App::forget_room`]).
     #[allow(clippy::type_complexity)]
     draft_extras: HashMap<(String, Option<String>), (Vec<Member>, Option<Compose>)>,
     pub mention_selected: usize,
@@ -502,7 +502,6 @@ impl App {
             key_config: std::collections::BTreeMap::new(),
             typing_told: String::new(),
             typing_account: 0,
-            drafts: Default::default(),
             reopen: None,
             state_dirty: false,
             cursor: Cursor::Nowhere,
@@ -711,7 +710,7 @@ impl App {
         let typed = self.composer.text().to_owned();
         let mentions = std::mem::take(&mut self.composer_mentions);
         if let (Some(room), Some(root)) = (self.state.open_room.clone(), root) {
-            self.drafts.clear(&room, Some(&root));
+            self.state.drafts.clear(&room, Some(&root));
             self.draft_extras.remove(&(room, Some(root)));
         }
         self.changed_conversation(None);
@@ -743,7 +742,7 @@ impl App {
         self.compose = Compose::Message;
         if let Some(left) = left {
             self.keep_draft(&left);
-            if self.drafts.get(&left.0, left.1.as_deref()).is_some() {
+            if self.state.drafts.get(&left.0, left.1.as_deref()).is_some() {
                 self.draft_extras.insert(left, (mentions, answering));
             } else {
                 self.draft_extras.remove(&left);
@@ -754,7 +753,7 @@ impl App {
             return;
         };
         let extras = self.draft_extras.remove(&shown);
-        if let Some(draft) = self.drafts.get(&shown.0, shown.1.as_deref()) {
+        if let Some(draft) = self.state.drafts.get(&shown.0, shown.1.as_deref()) {
             let draft = draft.to_owned();
             self.composer.set(&draft);
             if let Some((mentions, answering)) = extras {
@@ -785,7 +784,7 @@ impl App {
             _ => self.composer.text().to_owned(),
         };
         let (room, thread) = conversation;
-        self.drafts.keep(room, thread.as_deref(), &text);
+        self.state.drafts.keep(room, thread.as_deref(), &text);
     }
 
     /// The open room and the drafts, for the next start.
@@ -793,13 +792,13 @@ impl App {
         if let Some(shown) = self.state.conversation() {
             self.keep_draft(&shown);
         }
-        (self.state.open_room.clone(), self.drafts.clone())
+        (self.state.open_room.clone(), self.state.drafts.clone())
     }
 
     /// Pick up where the last run stopped: its drafts, and its open room
     /// as soon as that is listed.
     pub fn restore_session(&mut self, last_room: Option<String>, drafts: crate::drafts::Drafts) {
-        self.drafts = drafts;
+        self.state.drafts = drafts;
         self.reopen = last_room.filter(|id| !id.is_empty());
     }
 
@@ -2232,8 +2231,8 @@ impl App {
             self.composer.set(&text);
             self.focus = Focus::Composer;
             self.notice = Some(format!("{WHY} Your text is back in the message box."));
-        } else if !shown && self.drafts.get(&room_id, None).is_none() {
-            self.drafts.keep(&room_id, None, &text);
+        } else if !shown && self.state.drafts.get(&room_id, None).is_none() {
+            self.state.drafts.keep(&room_id, None, &text);
             self.state_dirty = true;
             self.notice = Some(format!("{WHY} Your text is kept as that room's draft."));
         } else {
@@ -4824,7 +4823,7 @@ mod tests {
         app.open("!b".into(), &mut Vec::new());
         app.on_update(refused());
         assert_eq!(app.composer.text(), "");
-        assert_eq!(app.drafts.get("!a", None), Some("hello"));
+        assert_eq!(app.state.drafts.get("!a", None), Some("hello"));
     }
 
     #[test]
@@ -4858,7 +4857,7 @@ mod tests {
         type_text(&mut app, "for a");
         app.open("!b".into(), &mut Vec::new());
         assert_eq!(app.composer.text(), "");
-        assert_eq!(app.drafts.get("!a", None), Some("for a"));
+        assert_eq!(app.state.drafts.get("!a", None), Some("for a"));
 
         // A room that has a draft keeps it, with what was typed after it.
         let mut app = app_with_draft();

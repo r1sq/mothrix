@@ -497,49 +497,45 @@ impl Accounts {
     }
 
     /// An account signed in during this run starts with nothing here: the
-    /// sections and fold state the UI still holds under its profile's name
-    /// (from the config file, of an account signed out with
-    /// `mothrix logout` or deleted by hand) are another account's rooms,
-    /// and would go up to the new one as its share. Before anything of
-    /// the new account is heard or sent.
+    /// sections, fold state and drafts the UI still holds under its
+    /// profile's name (from the files, of an account deleted by hand) are
+    /// another account's rooms, and the sections would go up to the new
+    /// one as its share. Before anything of the new account is heard or
+    /// sent.
     fn welcome(&mut self, app: &mut impl Frontend) {
         if !self.slots.iter().any(|slot| slot.fresh) {
             return;
         }
-        let prefixes = self.prefixes();
         for (account, slot) in self.slots.iter_mut().enumerate() {
             if std::mem::take(&mut slot.fresh) {
-                Self::forget_sections(app, &prefixes, account);
+                Self::forget_profile(app, account);
             }
         }
     }
 
-    /// Take the rooms of the account at `account` out of the UI's
-    /// sections, and what was folded for it.
-    fn forget_sections(app: &mut impl Frontend, prefixes: &[String], account: usize) {
+    /// What the UI keeps of the account at `account` beside its files
+    /// goes ([`ClientState::forget_profile`]).
+    fn forget_profile(app: &mut impl Frontend, account: usize) {
         let state = app.state_mut();
-        let mut changed = state.sections.forget_account(prefixes, account);
         if let Some(profile) = state
             .accounts
             .get(account)
             .map(|known| known.profile.clone())
         {
-            changed |= state.folded.forget_profile(&profile);
+            state.forget_profile(&profile);
         }
-        state.config_dirty |= changed;
     }
 
     /// Sign an account out: off the server and off the disk (in a task of
     /// its own), out of the UI at once. Returns its profile.
     ///
-    /// Its rooms leave the sections and its fold state goes: the profile's
-    /// name is free again, and another account signed in under it would
-    /// else take them for its own. (What the account stores of its
-    /// sections stays with it, for its other devices and the next
-    /// sign-in.)
+    /// Its rooms leave the sections, its fold state and its drafts go
+    /// ([`ClientState::forget_profile`]): the profile's name is free
+    /// again, and another account signed in under it would else take
+    /// them for its own.
     pub fn sign_out(&mut self, app: &mut impl Frontend, account: usize) -> Option<String> {
         if account < self.slots.len() {
-            Self::forget_sections(app, &self.prefixes(), account);
+            Self::forget_profile(app, account);
         }
         let (profile, client) = self.remove(app, account)?;
         if let Some(client) = client

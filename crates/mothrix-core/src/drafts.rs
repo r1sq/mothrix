@@ -93,6 +93,18 @@ impl Drafts {
         self.0.len() != before
     }
 
+    /// No draft of the account of `profile` any more, in any of its
+    /// rooms: it was signed out, or another account takes its name. A
+    /// room key is the profile's by its prefix ([`crate::accounts::split`]:
+    /// a room id as it is is the default profile's). Whether there was one.
+    pub fn forget_profile(&mut self, profile: &str) -> bool {
+        let prefixes = [crate::accounts::prefix_for(profile)];
+        let before = self.0.len();
+        self.0
+            .retain(|key, _| crate::accounts::split(&prefixes, room_of(key)).is_none());
+        self.0.len() != before
+    }
+
     /// Only the drafts of the rooms `keep` says yes to.
     pub fn retain_rooms(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.0.retain(|key, _| keep(room_of(key)));
@@ -174,6 +186,22 @@ mod tests {
         assert!(!drafts.forget_room("!a"));
         assert_eq!(drafts.len(), 1);
         assert_eq!(drafts.get("!ab", None), Some("another room"));
+    }
+
+    #[test]
+    fn a_profile_forgotten_takes_its_drafts_and_only_its() {
+        let mut drafts = Drafts::default();
+        drafts.keep("!a", None, "default's");
+        drafts.keep("work/!b", None, "work's");
+        drafts.keep("work/!b", Some("$t"), "work's thread");
+        drafts.keep("workshop/!c", None, "another name");
+        assert!(drafts.forget_profile("work"));
+        assert!(!drafts.forget_profile("work"));
+        assert_eq!(drafts.len(), 2);
+        assert_eq!(drafts.get("workshop/!c", None), Some("another name"));
+        // The default profile's rooms are the ones without a prefix.
+        assert!(drafts.forget_profile("default"));
+        assert_eq!(drafts.len(), 1);
     }
 
     #[test]
