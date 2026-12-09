@@ -345,7 +345,7 @@ final class Store: ObservableObject {
         case .favourites(let emoji): favourites = emoji
         case .problems(let list): problems = list
         case .notify: break  // In the foreground the room list shows it.
-        case .other: break
+        case .nshOnly, .other: break
         }
     }
 
