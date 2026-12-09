@@ -5,15 +5,17 @@
 // besides writing a new message (a reply, an edit), who was picked with
 // @, the draft Rust keeps, telling others that one writes, and the
 // answers it asked Rust for (a format, what is marked, who an @-word is
-// for) or the emoji page (an emoji). Each question carries a number of
-// its own (`asked`), which the answer brings back: a box takes only the
-// answers to its own last question, never another box's (a thread's box
-// over its room's) nor an older one. The views (`MessageBox.tsx`, the
-// iPhone's input and the desktop's editor) draw it and hand it what the
-// user does; what it does to the text field goes through a `Widget`.
+// for) or the emoji page (an emoji). Each is a question asked the
+// screens' one way (`bridge.ask`, handed in as `ask`, by this box's
+// conversation), with a number of its own (`asked`) which the answer
+// brings back: a box takes only the answers to its own last question,
+// never another box's (a thread's box over its room's) nor an older one.
+// The views (`MessageBox.tsx`, the iPhone's input and the desktop's
+// editor) draw it and hand it what the user does; what it does to the
+// text field goes through a `Widget`.
 
 import { computed, signal, untracked } from "nsh";
-import type { Checked, Formatted, Mark, Member, Mentions, Message, Unsent } from "./protocol";
+import type { Asking, Checked, Formatted, Mark, Member, Mentions, Message, Picked, Unsent } from "./protocol";
 
 /** What the box is doing besides writing a new message. */
 export type Mode = { reply: Message } | { edit: Message } | null;
@@ -39,6 +41,9 @@ export interface Place {
  * about, else the one shown. */
 export type Act = (type: string, fields?: Record<string, unknown>, where?: Place) => void;
 
+/** A question for Rust (`bridge.ask`) by `by`: its number. */
+export type Ask = (kind: Asking, fields: Record<string, unknown>, by: string) => number;
+
 /** Runs `run` in `ms` milliseconds; what it gives back stops that. */
 export type Schedule = (run: () => void, ms: number) => () => void;
 
@@ -55,13 +60,8 @@ const DRAFT_PAUSE = 500;
  * selection in it holds. */
 const SETTLE = 80;
 
-/** The numbers questions are asked with: one count for every box. */
-let questions = 0;
-const nextQuestion = () => ++questions;
-
 /** The boxes there are, by their conversation: the desktop's shortcuts
- * go to the box of the conversation shown, an emoji to the box that
- * asked for it. */
+ * go to the box of the conversation shown. */
 const boxes = new Map<string, Composer>();
 const keyOf = (place: Place) => `${place.room ?? ""}\n${place.thread ?? ""}`;
 
@@ -70,15 +70,11 @@ export function boxAt(place: Place): Composer | undefined {
   return boxes.get(keyOf(place));
 }
 
-/** An emoji picked on the emoji page, for the box that asked (`asked`). */
-export function giveEmoji(asked: number, emoji: string): void {
-  for (const box of boxes.values()) box.takeEmoji(asked, emoji);
-}
-
 export interface ComposerOptions {
   room: string;
   thread: string | null;
   act: Act;
+  ask: Ask;
   /** Opens the emoji page for this box's question. */
   openEmoji: (asked: number) => void;
   schedule?: Schedule;
@@ -104,6 +100,7 @@ export class Composer {
   /** What waits for the field to be there. */
   private waiting: (() => void)[] = [];
   private readonly act: Act;
+  private readonly ask: Ask;
   private readonly openEmoji: (asked: number) => void;
   private readonly schedule: Schedule;
   /** The last question of each kind this box asked (0: none open). */
@@ -126,6 +123,7 @@ export class Composer {
     this.room = options.room;
     this.thread = options.thread;
     this.act = options.act;
+    this.ask = options.ask;
     this.openEmoji = options.openEmoji;
     this.schedule = options.schedule ?? timers;
     boxes.set(keyOf(this.place), this);
@@ -133,6 +131,11 @@ export class Composer {
 
   get place(): Place {
     return { room: this.room, thread: this.thread };
+  }
+
+  /** Who asks, among the boxes. */
+  private get by(): string {
+    return keyOf(this.place);
   }
 
   /** The text with what iOS still holds. */
@@ -338,8 +341,8 @@ export class Composer {
   /** Ask Rust to apply a format to the selection (or the word or line at
    * the caret); `takeFormatted` takes its answer. */
   askFormat(format: string): void {
-    const asked = (this.asked.format = nextQuestion());
-    this.act("format", { asked, text: this.now(), start: this.selection.start, end: this.selection.end, format });
+    const question = { text: this.now(), start: this.selection.start, end: this.selection.end, format };
+    this.asked.format = this.ask("format", question, this.by);
   }
 
   /** Rust's answer to a format: this box's last question's only. The
@@ -357,8 +360,7 @@ export class Composer {
   private askCheck(): void {
     this.stopCheck?.();
     this.stopCheck = this.schedule(() => {
-      const asked = (this.asked.check = nextQuestion());
-      this.act("check", { asked, text: this.now() });
+      this.asked.check = this.ask("check", { text: this.now() }, this.by);
     }, CHECK_PAUSE);
   }
 
@@ -386,9 +388,8 @@ export class Composer {
     // Asked already (a click that did not move the caret).
     if (this.asked.mention && text === this.mentionFor.text && cursor === this.mentionFor.cursor) return;
     this.mentionFor = { text, cursor };
-    const asked = (this.asked.mention = nextQuestion());
     this.mentionsAnswer.set(null);
-    this.act("mention", { asked, text, cursor });
+    this.asked.mention = this.ask("mention", { text, cursor }, this.by);
   }
 
   takeMentions(answer: Mentions): void {
@@ -409,12 +410,13 @@ export class Composer {
 
   /** The emoji page, for an emoji to put in at the selection. */
   askEmoji(): void {
-    const asked = (this.asked.emoji = nextQuestion());
-    this.openEmoji(asked);
+    this.asked.emoji = this.ask("emoji", {}, this.by);
+    this.openEmoji(this.asked.emoji);
   }
 
-  /** An emoji picked on the page this box opened (`giveEmoji`). */
-  takeEmoji(asked: number, emoji: string): void {
+  /** An emoji picked on the page this box opened (`picked`). */
+  takeEmoji(answer: Picked): void {
+    const { asked, emoji } = answer;
     if (!this.asked.emoji || asked !== this.asked.emoji) return;
     this.asked.emoji = 0;
     this.withWidget((widget) => {

@@ -189,12 +189,14 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     home.updates
         .send(Update::SearchResults {
             query: "lunch".into(),
+            room_id: None,
             hits: vec![hit("!a", 1)],
         })
         .unwrap();
     work.updates
         .send(Update::SearchResults {
             query: "lunch".into(),
+            room_id: None,
             hits: vec![hit("!b", 2)],
         })
         .unwrap();
@@ -202,7 +204,17 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     work.updates
         .send(Update::SearchResults {
             query: "old".into(),
+            room_id: None,
             hits: vec![hit("!c", 3)],
+        })
+        .unwrap();
+    // And one room's answer for the same words (searched there before),
+    // which came late: it is not one for all chats.
+    home.updates
+        .send(Update::SearchResults {
+            query: "lunch".into(),
+            room_id: Some("!a".into()),
+            hits: vec![hit("!d", 4)],
         })
         .unwrap();
     app.overlays.open(crate::app::Search {

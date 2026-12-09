@@ -7,7 +7,7 @@
 
 import { Clipboard, effect, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
-import { act, accounts, askPushers, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type PrefRow, type Problem, type SectionRow } from "./bridge";
+import { act, accounts, apply, askPushers, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type PrefRow, type Problem, type SectionRow } from "./bridge";
 import { ask } from "./Ask";
 import { platform } from "./platform";
 import { Page } from "./Page";
@@ -150,7 +150,7 @@ function NewRecoveryKey() {
             <View role="button" onPress={() => void Clipboard.writeText(key)} class="flex-1 h-10 rounded-xl bg-muted items-center justify-center">
               <Text class="text-foreground">Copy</Text>
             </View>
-            <View role="button" onPress={() => recoveryKey.set(null)} class="flex-1 h-10 rounded-xl bg-primary items-center justify-center">
+            <View role="button" onPress={() => apply({ type: "key_kept" })} class="flex-1 h-10 rounded-xl bg-primary items-center justify-center">
               <Text class="font-semibold text-primary-foreground">I kept it</Text>
             </View>
           </View>

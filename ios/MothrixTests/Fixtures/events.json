@@ -1309,6 +1309,7 @@
         }
       ]
     },
+    "asked": 4,
     "details": {
       "alias": "#lunch:example.org",
       "can_ban": true,
@@ -1368,6 +1369,7 @@
     "type": "members"
   },
   {
+    "asked": 5,
     "hits": [
       {
         "event_id": "$1",
@@ -1386,11 +1388,13 @@
     "type": "reveal"
   },
   {
+    "asked": 6,
     "event_id": "$3",
     "path": "/tmp/photo.jpg",
     "type": "media"
   },
   {
+    "asked": 7,
     "event_id": "$4",
     "name": "invoice.html",
     "path": "/tmp/a1b2c3-invoice.html",
@@ -1435,6 +1439,7 @@
     "type": "problems"
   },
   {
+    "asked": 8,
     "event_id": "$1",
     "type": "edit_history",
     "versions": [
@@ -1485,6 +1490,7 @@
   },
   {
     "account": 0,
+    "asked": 9,
     "pushers": [
       {
         "app": "mothrix",
@@ -1510,6 +1516,7 @@
     "type": "mentions"
   },
   {
+    "asked": 10,
     "query": "",
     "rooms": [
       "!a",

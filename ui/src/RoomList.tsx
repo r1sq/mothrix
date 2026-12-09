@@ -83,12 +83,22 @@ export function roomOf(line: Line): Room | undefined {
 /** What shows beside a room: its picture, initials, or nothing. */
 const avatarMode = () => settings()?.prefs.avatars ?? "pictures";
 
-function RoomRow(props: { line: Line }) {
-  const entry = () => roomOf(props.line);
-  const key = () => (props.line.target.type === "room" ? props.line.target.key : "");
-  const hasNews = () => props.line.unread > 0 || props.line.mentions > 0;
-  const subtitle = () => {
-    const room = entry();
+/** What a room's row is drawn from besides its line and room. */
+export interface RowHow {
+  /** Beside a room: "pictures", "initials" or "off". */
+  avatars: string;
+  /** Its picture came. */
+  picture: boolean;
+  /** The list's order (the preference `sort`). */
+  sort: string;
+}
+
+/** Everything a room's row shows, from its line, its room and `how`
+ * alone: the row draws only this, and its key in the list is made of it
+ * (`rowKey`), so that no change of what it shows keeps an old row. */
+export function roomRow(line: Line, room: Room | undefined, how: RowHow) {
+  const news = line.unread > 0 || line.mentions > 0;
+  const subtitle = (() => {
     if (!room) return "";
     if (room.is_invite) return "Invitation";
     const latest = room.latest;
@@ -98,26 +108,61 @@ function RoomRow(props: { line: Line }) {
       return room.is_dm ? latest.text : `${latest.sender}: ${latest.text}`;
     }
     return room.topic || (room.is_dm ? "Direct chat" : "");
+  })();
+  const menu = [
+    { id: "pin", label: room?.favourite ? "Unpin" : "Pin", icon: room?.favourite ? "pin.slash" : "pin" },
+    { id: "read", label: "Mark as read", icon: "checkmark.message", disabled: !news },
+    { id: "low", label: room?.low_priority ? "Not low priority" : "Low priority", icon: "arrow.down.to.line" },
+    { id: "section", label: "Move to section…", icon: "folder" },
+    // An own section keeps an order of its rooms, shown when the list
+    // is sorted by it.
+    ...(!line.own
+      ? []
+      : how.sort === "own"
+        ? [
+            { id: "up", label: "Move up", icon: "arrow.up" },
+            { id: "down", label: "Move down", icon: "arrow.down" },
+          ]
+        : [{ id: "order", label: "Order by hand", icon: "arrow.up.arrow.down" }]),
+  ];
+  return {
+    label: line.label,
+    /** The name its initials are made of. */
+    name: room?.name ?? line.label,
+    indent: line.indent,
+    unread: line.unread,
+    mentions: line.mentions,
+    news,
+    subtitle,
+    time: room?.latest?.ts_ms ?? 0,
+    avatars: how.avatars,
+    picture: how.picture,
+    menu,
   };
-  const menu = () => {
-    const room = entry();
-    return [
-      { id: "pin", label: room?.favourite ? "Unpin" : "Pin", icon: room?.favourite ? "pin.slash" : "pin" },
-      { id: "read", label: "Mark as read", icon: "checkmark.message", disabled: !hasNews() },
-      { id: "low", label: room?.low_priority ? "Not low priority" : "Low priority", icon: "arrow.down.to.line" },
-      { id: "section", label: "Move to section…", icon: "folder" },
-      // An own section keeps an order of its rooms, shown when the list
-      // is sorted by it.
-      ...(!props.line.own
-        ? []
-        : settings()?.prefs.sort === "own"
-          ? [
-              { id: "up", label: "Move up", icon: "arrow.up" },
-              { id: "down", label: "Move down", icon: "arrow.down" },
-            ]
-          : [{ id: "order", label: "Order by hand", icon: "arrow.up.arrow.down" }]),
-    ];
+}
+
+/** How the rows are drawn now (read where the list or a row is drawn). */
+function rowHow(line: Line): RowHow {
+  return {
+    avatars: avatarMode(),
+    picture: line.target.type === "room" && !!avatars()[line.target.key],
+    sort: String(settings()?.prefs.sort ?? ""),
   };
+}
+
+/** A line's key in the list: with everything its row shows, since nsh
+ * 0.8 keeps a row's content while its key stays. A room's line by its
+ * room (and `roomRow`, which is what its row draws); a header's by its
+ * place and the line itself, all of which it shows. */
+export function rowKey(line: Line, index: number): string {
+  if (line.target.type !== "room") return `${line.target.key}#${index}|${JSON.stringify(line)}`;
+  return `${line.target.key}|${JSON.stringify(roomRow(line, roomOf(line), rowHow(line)))}`;
+}
+
+function RoomRow(props: { line: Line }) {
+  const entry = () => roomOf(props.line);
+  const key = () => (props.line.target.type === "room" ? props.line.target.key : "");
+  const row = () => roomRow(props.line, entry(), rowHow(props.line));
   const choose = ({ id }: { id: string }) => {
     const room = entry();
     if (!room) return;
@@ -146,42 +191,42 @@ function RoomRow(props: { line: Line }) {
   };
   return (
     <ItemMenu
-      items={menu()}
-      title={props.line.label}
+      items={row().menu}
+      title={row().label}
       onSelect={choose}
       trigger={
         <View
           role="button"
           onPress={() => void open()}
           class="flex-row items-center gap-3 px-4 pt-2 active:bg-accent"
-          style={{ paddingLeft: props.line.indent ? 32 : 16 }}
+          style={{ paddingLeft: row().indent ? 32 : 16 }}
         >
-          {avatarMode() === "off" ? null : (
+          {row().avatars === "off" ? null : (
             <Avatar
-              name={entry()?.name ?? props.line.label}
-              src={avatarMode() === "pictures" ? avatars()[key()] : undefined}
+              name={row().name}
+              src={row().avatars === "pictures" ? avatars()[key()] : undefined}
               class="w-[52px] h-[52px] rounded-full"
               imageClass="rounded-full"
               fallbackClass="rounded-full items-center justify-center text-[19px] font-semibold text-background"
-              fallbackStyle={{ backgroundColor: colorOf(props.line.label) }}
+              fallbackStyle={{ backgroundColor: colorOf(row().label) }}
             />
           )}
           <View class="flex-1 gap-0.5 border-b border-border/60 pb-2.5 pt-1">
             <View class="flex-row items-center gap-2">
               <Text
-                class={`flex-1 line-clamp-1 text-[17px] text-foreground ${hasNews() ? "font-semibold" : "font-medium"}`}
+                class={`flex-1 line-clamp-1 text-[17px] text-foreground ${row().news ? "font-semibold" : "font-medium"}`}
               >
-                {props.line.label}
+                {row().label}
               </Text>
-              <Text class={`text-[13px] ${hasNews() ? "text-primary" : "text-muted-foreground"}`}>
-                {when(entry()?.latest?.ts_ms ?? 0)}
+              <Text class={`text-[13px] ${row().news ? "text-primary" : "text-muted-foreground"}`}>
+                {when(row().time)}
               </Text>
             </View>
             <View class="flex-row items-center gap-2">
               <Text class="flex-1 line-clamp-2 text-[15px] leading-[19px] text-muted-foreground">
-                {subtitle()}
+                {row().subtitle}
               </Text>
-              <Badge unread={props.line.unread} mentions={props.line.mentions} />
+              <Badge unread={row().unread} mentions={row().mentions} />
             </View>
           </View>
         </View>
@@ -384,11 +429,13 @@ const accountLine = () => (
 );
 
 export function RoomList(props: { onSettings: () => void; onSearch: () => void }) {
-  // A new list when the pictures change too: nsh 0.8 redraws a row only
-  // for a new key (below), and its keys are read when the list changes.
+  // A new list when what the rows show changes too (the rooms, their
+  // pictures, the settings): nsh 0.8 redraws a row only for a new key
+  // (`rowKey`), and its keys are read when the list changes.
   const shown = computed(() => {
+    rooms();
     avatars();
-    avatarMode();
+    settings();
     return lines().slice();
   });
   const unreadOnly = () => settings()?.unread_only ?? false;
@@ -401,16 +448,7 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
         contentStyle={{ paddingBottom: 110 }}
         estimatedItemSize={64}
         header={accountLine}
-        keyExtractor={(line, index) => {
-          // With what changes the row's look: nsh 0.8 keeps a row's content
-          // while its key stays (see Conversation's rowKey).
-          const room = roomOf(line);
-          const picture = line.target.type === "room" && avatars()[line.target.key] ? "p" : "";
-          const look = [line.label, line.unread, line.mentions, line.folded, line.indent,
-            room?.latest?.ts_ms ?? 0, room?.latest?.text ?? "", room?.favourite, room?.is_invite,
-            avatarMode(), picture].join("|");
-          return line.target.type === "room" ? `${line.target.key}|${look}` : `${line.target.key}#${index}|${look}`;
-        }}
+        keyExtractor={rowKey}
         empty={
           <View class="flex-1 items-center justify-center p-10">
             <Text class="text-muted-foreground text-center">

@@ -50,6 +50,8 @@ async function inInfo() {
   await app.press("text:Info");
   await app.waitUntil(() => sent(app).some((action) => action.type === "room_details"));
   const details = JSON.parse(JSON.stringify(events.find((event: { type: string }) => event.type === "room_details")));
+  // The answer to the page's question, as Rust tells it.
+  details.asked = sent(app).find((action) => action.type === "room_details").asked;
   details.admin.settings = rows;
   await app.host.send("event", JSON.stringify(details));
   await app.waitFor("text:Encryption");

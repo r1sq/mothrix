@@ -7,9 +7,8 @@
 // room list is, its first page, where the notice sits.
 
 import { effect, signal, Text, untracked, View } from "nsh";
-import { act, notice, openRoom, openThread, recoveryKey } from "./bridge";
+import { act, apply, notice, openRoom, openThread, recoveryKey } from "./bridge";
 import { Conversation } from "./Conversation";
-import { giveEmoji } from "./composer";
 import { EditsPage, EmojiPage, ForwardPage, PollPage, TextPage } from "./Pages";
 import { RoomInfo } from "./RoomInfo";
 import { type Page, pagesFor, wentBack } from "./routes";
@@ -83,7 +82,7 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
           reaction={!!route.event_id}
           onPick={(emoji) => {
             if (route.event_id) act("react", { event_id: route.event_id, key: emoji });
-            else if (route.asked) giveEmoji(route.asked, emoji);
+            else if (route.asked) apply({ type: "picked", asked: route.asked, emoji });
             back();
           }}
         />
@@ -109,16 +108,14 @@ export function Notice(props: { class: string; style?: Record<string, number> })
   effect(() => {
     const shown = notice();
     if (!shown || shown === lasting()) return;
-    const timer = setTimeout(() => {
-      if (notice() === shown) notice.set(null);
-    }, NOTICE_MS);
+    const timer = setTimeout(() => apply({ type: "notice_gone", text: shown }), NOTICE_MS);
     return () => clearTimeout(timer);
   });
   return () =>
     notice() ? (
       <View
         role="button"
-        onPress={() => notice.set(null)}
+        onPress={() => apply({ type: "notice_gone", text: notice() ?? "" })}
         class={`absolute rounded-2xl bg-card border border-border px-4 py-3 ${props.class}`}
         style={props.style}
       >

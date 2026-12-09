@@ -30,12 +30,14 @@ import {
 } from "nsh/base";
 import {
   act,
+  apply,
   checked,
   draft,
   formats,
   formatted,
   mentions,
   onDesktop,
+  picked,
   pickToSend,
   place,
   settings,
@@ -283,6 +285,10 @@ export function MessageBox(props: { model: Composer; onPage: (page: Subpage) => 
     const answer = mentions();
     if (answer) untracked(() => model.takeMentions(answer));
   });
+  effect(() => {
+    const answer = picked();
+    if (answer) untracked(() => model.takeEmoji(answer));
+  });
   // The draft Rust told with the conversation, and messages it gave back.
   effect(() => {
     const said = draft();
@@ -291,8 +297,7 @@ export function MessageBox(props: { model: Composer; onPage: (page: Subpage) => 
   effect(() => {
     const all = unsent();
     untracked(() => {
-      const rest = model.takeBack(all);
-      if (rest !== all) unsent.set(rest);
+      if (model.takeBack(all) !== all) apply({ type: "taken_back", room: model.room, thread: model.thread });
     });
   });
   effect(() => {

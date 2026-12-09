@@ -648,12 +648,17 @@ impl App {
         }
     }
 
-    pub(super) fn on_search_results(&mut self, query: String, hits: Vec<SearchHit>) {
+    /// What was found for `query`, in all chats or in one room: only the
+    /// answer to the search shown (a late one of the other place for the
+    /// same words is not).
+    pub(super) fn on_search_results(
+        &mut self,
+        query: String,
+        all_chats: bool,
+        hits: Vec<SearchHit>,
+    ) {
         if let Some(search) = self.overlays.get_mut::<Search>()
-            && search
-                .searched
-                .as_ref()
-                .is_some_and(|(searched, _)| *searched == query)
+            && search.searched == Some((query, all_chats))
         {
             search.hits = hits;
             search.selected = 0;
@@ -1062,6 +1067,7 @@ mod tests {
         ));
         app.on_update(Update::SearchResults {
             query: "pizza".into(),
+            room_id: Some("!a".into()),
             hits: vec![hit("!a", "$9", "pizza one"), hit("!a", "$1", "pizza two")],
         });
 
@@ -1086,6 +1092,7 @@ mod tests {
         ));
         app.on_update(Update::SearchResults {
             query: "deploy".into(),
+            room_id: None,
             hits: vec![hit("!b", "$77", "deploy now")],
         });
 
@@ -1119,7 +1126,35 @@ mod tests {
         app.on_event(key(KeyCode::Enter));
         app.on_update(Update::SearchResults {
             query: "old".into(),
+            room_id: Some("!a".into()),
             hits: vec![hit("!a", "$1", "old")],
+        });
+        assert!(
+            app.overlays
+                .get::<Search>()
+                .is_some_and(|search| search.hits.is_empty() && search.waiting)
+        );
+    }
+
+    #[test]
+    fn results_for_the_same_words_in_the_other_place_are_dropped() {
+        let mut app = chat();
+        app.on_event(ctrl('f'));
+        type_text(&mut app, "lunch");
+        // This room first, then all chats.
+        app.on_event(key(KeyCode::Enter));
+        app.on_event(key(KeyCode::Tab));
+        app.on_event(key(KeyCode::Enter));
+        assert!(
+            app.overlays
+                .get::<Search>()
+                .is_some_and(|search| search.searched == Some(("lunch".into(), true)))
+        );
+        // The room's answer comes late.
+        app.on_update(Update::SearchResults {
+            query: "lunch".into(),
+            room_id: Some("!a".into()),
+            hits: vec![hit("!a", "$1", "lunch")],
         });
         assert!(
             app.overlays

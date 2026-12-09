@@ -7,7 +7,7 @@
 
 import { Clipboard, computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { AlertDialog, Input, Switch } from "nsh/base";
-import { accounts, act, editHistory, emojiGroups, favourites, forwardTargets, place, rooms, type Room } from "./bridge";
+import { accounts, act, ask, editHistory, emojiGroups, favourites, forwardTargets, place, rooms, type Room } from "./bridge";
 import { clock, day } from "./format";
 import { Page } from "./Page";
 import { Group, Row } from "./Settings";
@@ -15,12 +15,13 @@ import { header } from "./theme";
 
 const field = "h-11 rounded-xl bg-muted px-3 text-[17px] text-foreground";
 
-/** The rooms a message can go to for what is typed (`query`), as Rust
- * listed them (joined ones, no spaces, found by name; the open room's
- * account's first): none until it answered for that text. */
-export function forwardList(query: string): Room[] {
+/** The rooms a message can go to for what is typed, as Rust listed them
+ * (joined ones, no spaces, found by name; the open room's account's
+ * first) answering the last question (asked at each change of the
+ * text): none until it answered. */
+export function forwardList(): Room[] {
   const told = forwardTargets();
-  if (!told || told.query !== query) return [];
+  if (!told) return [];
   const all = rooms();
   return told.rooms.flatMap((key) => all.filter((room) => room.id === key)).slice(0, 80);
 }
@@ -30,9 +31,9 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
   const query = signal("");
   effect(() => {
     const now = query();
-    untracked(() => act("forward_targets", { query: now }));
+    untracked(() => ask("forward_targets", { query: now }));
   });
-  const found = computed(() => forwardList(query()));
+  const found = computed(() => forwardList());
   // With several accounts, whose room it is (a copy goes out as that account).
   const where = (room: Room) => {
     const account = accounts().length > 1 ? accounts()[room.account]?.label : undefined;
@@ -137,12 +138,9 @@ export function EmojiPage(props: { reaction: boolean; onPick: (emoji: string) =>
 
 /** The versions of an edited message, newest first; asked from Rust. */
 export function EditsPage(props: { event_id: string }) {
-  editHistory.set(null);
-  act("edit_history", { event_id: props.event_id });
-  const versions = () => {
-    const told = editHistory();
-    return told?.event_id === props.event_id ? told.versions : null;
-  };
+  ask("edit_history", { event_id: props.event_id });
+  // The answer to this page's question (the last one asked).
+  const versions = () => editHistory()?.versions ?? null;
   return (
     <Page headerStyle={header()} title="Earlier versions" headerBackTitle="">
       <Scroll class="flex-1 bg-background" contentClass="px-4 pb-12">

@@ -135,12 +135,18 @@ pub enum Event {
         key: String,
     },
     /// Where the homeserver sends an account's push notifications
-    /// (answering `pushers`, and after one was removed).
+    /// (answering `pushers`, and after one was removed). `asked`: the
+    /// account's last `pushers` (as with every answer: [`Asked`]).
     Pushers {
+        asked: u64,
         account: usize,
         pushers: Cleaned<Vec<PushTarget>>,
     },
+    /// A room's details, asked for (`room_details`) or sent again after
+    /// a change. `asked`: the last `room_details`, where it was about
+    /// this room; 0 where none was.
     RoomDetails {
+        asked: u64,
         details: Cleaned<RoomDetails>,
         /// What may be changed of the room and its members, in words.
         admin: Cleaned<Admin>,
@@ -151,7 +157,10 @@ pub enum Event {
         room: String,
         members: Cleaned<Vec<Member>>,
     },
+    /// What was found (all accounts' together, newest first). `asked`:
+    /// the last `search`, where it looked for `query` there.
     SearchResults {
+        asked: u64,
         query: String,
         hits: Cleaned<Vec<SearchHit>>,
     },
@@ -159,14 +168,17 @@ pub enum Event {
     Reveal {
         event_id: String,
     },
-    /// An attachment is on disk, for the app to show.
+    /// An attachment is on disk, for the app to show. `asked`: the last
+    /// `open_media`, where it asked for this message's.
     Media {
+        asked: u64,
         event_id: String,
         path: String,
     },
     /// An attachment is on disk and of a kind that is not opened: for
     /// the app to offer for sharing, under the name its sender gave it.
     MediaKept {
+        asked: u64,
         event_id: String,
         path: String,
         name: Cleaned<String>,
@@ -188,8 +200,10 @@ pub enum Event {
         marks: Cleaned<Vec<Mark>>,
     },
     /// The versions of an edited message, the first as it was sent;
-    /// none where they could not be loaded.
+    /// none where they could not be loaded. `asked`: the last
+    /// `edit_history`, where it asked about this message.
     EditHistory {
+        asked: u64,
         event_id: String,
         versions: Cleaned<Vec<Version>>,
     },
@@ -222,8 +236,10 @@ pub enum Event {
         members: Cleaned<Vec<Member>>,
     },
     /// The rooms a message can be forwarded to (answering
-    /// `forward_targets`, for its `query`), by key, in their order.
+    /// `forward_targets`, for its `query`, with its `asked`), by key, in
+    /// their order.
     ForwardTargets {
+        asked: u64,
         query: String,
         rooms: Vec<String>,
     },
@@ -558,6 +574,8 @@ pub enum Action {
     Close,
     LoadOlder,
     OpenMedia {
+        #[serde(default)]
+        asked: u64,
         event_id: String,
     },
     /// Send this message of the open room on to another room (of any
@@ -569,6 +587,8 @@ pub enum Action {
     /// The rooms to forward to, narrowed by what was typed (`query`):
     /// answered with `forward_targets`.
     ForwardTargets {
+        #[serde(default)]
+        asked: u64,
         query: String,
     },
     PreviewLink {
@@ -658,7 +678,10 @@ pub enum Action {
     },
 
     // Rooms and people.
+    /// Answered with `room_details`, and again after each change.
     RoomDetails {
+        #[serde(default)]
+        asked: u64,
         room: String,
     },
     Invite {
@@ -753,6 +776,8 @@ pub enum Action {
     },
     /// Tell the account's push targets (`pushers`).
     Pushers {
+        #[serde(default)]
+        asked: u64,
         account: usize,
     },
     /// The homeserver stops sending push notifications there.
@@ -794,8 +819,10 @@ pub enum Action {
     },
 
     // Searching, polls, help with writing.
-    /// In the open room, or `everywhere`.
+    /// In the open room, or `everywhere`: answered with `search_results`.
     Search {
+        #[serde(default)]
+        asked: u64,
         text: String,
         everywhere: bool,
     },
@@ -828,8 +855,9 @@ pub enum Action {
     },
     /// The message box's text, typing having paused (so the word at the
     /// cursor is finished too): answered with `checked`. `asked`: a
-    /// number the screens chose for this question (each box its own),
-    /// told back with the answer; the same for `mention` and `format`.
+    /// number the screens chose for this question, told back with the
+    /// answer ([`Asked`]); the same for `mention`, `format` and every
+    /// other question whose answer comes as an event of its own.
     Check {
         #[serde(default)]
         asked: u64,
@@ -850,6 +878,8 @@ pub enum Action {
     /// The earlier versions of an edited message of the open
     /// conversation; answered with `edit_history`.
     EditHistory {
+        #[serde(default)]
+        asked: u64,
         event_id: String,
     },
     /// The message box's `text` with `format` applied to its selection
@@ -1070,6 +1100,37 @@ struct Told {
     settings: Option<Settings>,
 }
 
+/// The screens' last question of each kind whose answer comes later,
+/// with what it was about. An answer is told with the number of the
+/// question it answers (`asked`, the screens chose it), and with 0 where
+/// it answers none of these (a room's details sent again for another
+/// room, a search's answer for other words): the screens take only the
+/// answer to their last question of a kind (`ui/src/protocol.ts`), and
+/// the classic screens, which ask with none, all of them.
+#[derive(Default)]
+struct Asked {
+    /// What was looked for, and in which room (its key; none: everywhere).
+    search: Option<(u64, String, Option<String>)>,
+    /// Whose details (a room key).
+    details: Option<(u64, String)>,
+    /// Whose versions (an event id of the open room).
+    history: Option<(u64, String)>,
+    /// Whose file (an event id).
+    media: Option<(u64, String)>,
+    /// By account.
+    pushers: HashMap<usize, u64>,
+}
+
+impl Asked {
+    /// The number of the question `about` answers, if it is the last.
+    fn answers<T: PartialEq>(question: &Option<(u64, T)>, about: &T) -> u64 {
+        match question {
+            Some((asked, of)) if of == about => *asked,
+            _ => 0,
+        }
+    }
+}
+
 pub struct View {
     /// What core keeps of the accounts and rooms.
     state: ClientState,
@@ -1100,6 +1161,8 @@ pub struct View {
     /// The `check` that asked about the text being checked, told with
     /// every `checked` about it.
     checked_for: u64,
+    /// The screens' last questions whose answers come later.
+    asked: Asked,
     /// The dictionaries were said to be missing.
     told_missing: bool,
     /// The push token this app registered (its pusher's key).
@@ -1176,6 +1239,7 @@ impl View {
             room_settings: HashMap::new(),
             checking: checking::Checking::default(),
             checked_for: 0,
+            asked: Asked::default(),
             told_missing: false,
             typing: false,
             push_token: None,
@@ -1679,14 +1743,18 @@ impl View {
                     members: shown(members),
                 });
             }
-            Action::ForwardTargets { query } => {
+            Action::ForwardTargets { asked, query } => {
                 let rooms = self
                     .state
                     .forward_targets(&query)
                     .into_iter()
                     .map(|room| room.id.clone())
                     .collect();
-                self.events.push(Event::ForwardTargets { query, rooms });
+                self.events.push(Event::ForwardTargets {
+                    asked,
+                    query,
+                    rooms,
+                });
             }
             Action::AcceptInvitation { room } => {
                 let opening = self.state.accept(&room);
@@ -1775,8 +1843,9 @@ impl View {
                 }
                 self.tell_checked(false);
             }
-            Action::EditHistory { event_id } => {
+            Action::EditHistory { asked, event_id } => {
                 if let Some(room_id) = self.state.open_room.clone() {
+                    self.asked.history = Some((asked, event_id.clone()));
                     return vec![Command::EditHistory { room_id, event_id }];
                 }
             }
@@ -1808,17 +1877,20 @@ impl View {
                 self.state.config_dirty = true;
                 self.tell_items();
             }
-            Action::Search { text, everywhere } => {
+            Action::Search {
+                asked,
+                text,
+                everywhere,
+            } => {
                 let query = text.trim().to_owned();
                 if !query.is_empty() && (everywhere || self.state.open_room.is_some()) {
-                    return vec![Command::Search {
-                        query,
-                        room_id: if everywhere {
-                            None
-                        } else {
-                            self.state.open_room.clone()
-                        },
-                    }];
+                    let room_id = if everywhere {
+                        None
+                    } else {
+                        self.state.open_room.clone()
+                    };
+                    self.asked.search = Some((asked, query.clone(), room_id.clone()));
+                    return vec![Command::Search { query, room_id }];
                 }
             }
             Action::Reveal { event_id } if self.state.open_room.is_some() => {
@@ -1893,7 +1965,10 @@ impl View {
             }
             Action::LoadOlder if self.state.open_room.is_some() => return vec![Command::Paginate],
             Action::LoadOlder => {}
-            Action::OpenMedia { event_id } => return vec![Command::OpenMedia { event_id }],
+            Action::OpenMedia { asked, event_id } => {
+                self.asked.media = Some((asked, event_id.clone()));
+                return vec![Command::OpenMedia { event_id }];
+            }
             Action::Forward { event_id, room } if self.state.open_room.is_some() => {
                 let item = self
                     .state
@@ -2032,7 +2107,10 @@ impl View {
                 return left.commands();
             }
 
-            Action::RoomDetails { room } => return vec![Command::RoomDetails { room_id: room }],
+            Action::RoomDetails { asked, room } => {
+                self.asked.details = Some((asked, room.clone()));
+                return vec![Command::RoomDetails { room_id: room }];
+            }
             Action::Invite { room, user_id } => {
                 return vec![Command::Invite {
                     room_id: room,
@@ -2198,7 +2276,8 @@ impl View {
                     return vec![to(account, Command::ResetIdentity { password })];
                 }
             }
-            Action::Pushers { account } if self.has_account(account) => {
+            Action::Pushers { asked, account } if self.has_account(account) => {
+                self.asked.pushers.insert(account, asked);
                 return vec![to(account, Command::Pushers)];
             }
             Action::RemovePusher {
@@ -2522,6 +2601,7 @@ impl Frontend for View {
                 // Asked about the conversation shown: another room's is late.
                 if self.state.open_room.as_deref() == Some(room_id.as_str()) {
                     self.events.push(Event::EditHistory {
+                        asked: Asked::answers(&self.asked.history, &event_id),
                         event_id,
                         versions: shown(versions),
                     });
@@ -2589,6 +2669,7 @@ impl Frontend for View {
                     })
                     .collect();
                 self.events.push(Event::Pushers {
+                    asked: self.asked.pushers.get(&account).copied().unwrap_or(0),
                     account,
                     pushers: shown(pushers),
                 });
@@ -2601,26 +2682,40 @@ impl Frontend for View {
                 self.room_settings
                     .insert(details.room_id.clone(), details.settings.clone());
                 self.events.push(Event::RoomDetails {
+                    asked: Asked::answers(&self.asked.details, &details.room_id),
                     details: shown(details),
                     admin,
                 })
             }
             Update::Notice(text) => self.notice(text),
-            Update::SearchResults { query, mut hits } => {
+            Update::SearchResults {
+                query,
+                room_id,
+                mut hits,
+            } => {
                 // In one line, without Markdown's marks, as the list
                 // shows them.
                 for hit in &mut hits {
                     hit.text = mothrix_core::message::one_line(&hit.text);
                 }
+                let asked = match &self.asked.search {
+                    Some((asked, searched, room)) if *searched == query && *room == room_id => {
+                        *asked
+                    }
+                    _ => 0,
+                };
                 self.events.push(Event::SearchResults {
+                    asked,
                     query,
                     hits: shown(hits),
                 });
             }
             Update::Reveal(event_id) => self.events.push(Event::Reveal { event_id }),
-            Update::MediaFile { event_id, path } => {
-                self.events.push(Event::Media { event_id, path })
-            }
+            Update::MediaFile { event_id, path } => self.events.push(Event::Media {
+                asked: Asked::answers(&self.asked.media, &event_id),
+                event_id,
+                path,
+            }),
             // The app's own folders are none its user gets to: no use
             // in saying where it lies. The app offers to pass it on.
             Update::MediaKept {
@@ -2633,6 +2728,7 @@ impl Frontend for View {
                      video and documents. It can be shared from its message."
                 ));
                 self.events.push(Event::MediaKept {
+                    asked: Asked::answers(&self.asked.media, &event_id),
                     event_id,
                     path,
                     name: shown(name),
@@ -3329,6 +3425,7 @@ mod tests {
         view.on_update(Update::Notice(words()));
         view.on_update(Update::SearchResults {
             query: "lunch".into(),
+            room_id: None,
             hits: vec![SearchHit {
                 room_id: "!a".into(),
                 room_name: words(),
@@ -4212,6 +4309,7 @@ mod tests {
                 Event::Pushers {
                     account: 1,
                     pushers,
+                    ..
                 } => Some(pushers),
                 _ => None,
             });
@@ -4403,6 +4501,7 @@ mod tests {
                 key: "EsTc 5Sv9 fixt ure0".into(),
             },
             Event::RoomDetails {
+                asked: 4,
                 details: shown(RoomDetails {
                     room_id: "!a".into(),
                     name: "Lunch".into(),
@@ -4522,6 +4621,7 @@ mod tests {
                 }]),
             },
             Event::SearchResults {
+                asked: 5,
                 query: "lunch".into(),
                 hits: shown(vec![SearchHit {
                     room_id: "!a".into(),
@@ -4536,10 +4636,12 @@ mod tests {
                 event_id: "$1".into(),
             },
             Event::Media {
+                asked: 6,
                 event_id: "$3".into(),
                 path: "/tmp/photo.jpg".into(),
             },
             Event::MediaKept {
+                asked: 7,
                 event_id: "$4".into(),
                 path: "/tmp/a1b2c3-invoice.html".into(),
                 name: shown("invoice.html".into()),
@@ -4561,6 +4663,7 @@ mod tests {
                 problems: shown(view.problems.clone()),
             },
             Event::EditHistory {
+                asked: 8,
                 event_id: "$1".into(),
                 versions: shown(vec![
                     Version {
@@ -4602,6 +4705,7 @@ mod tests {
                 ]),
             },
             Event::Pushers {
+                asked: 9,
                 account: 0,
                 pushers: shown(vec![PushTarget {
                     app_id: "de.tmrk.mothrix".into(),
@@ -4622,6 +4726,7 @@ mod tests {
                 }]),
             },
             Event::ForwardTargets {
+                asked: 10,
                 query: "".into(),
                 rooms: vec!["!a".into(), "work/!b".into()],
             },
@@ -4757,6 +4862,7 @@ mod tests {
         assert_eq!(
             view.take_events(),
             [Event::Media {
+                asked: 0,
                 event_id: "$1".into(),
                 path: "/tmp/x.jpg".into()
             }]
@@ -5707,18 +5813,19 @@ mod tests {
         let mut view = view();
         assert!(
             view.act(Action::Search {
+                asked: 0,
                 text: "x".into(),
                 everywhere: false
             })
             .is_empty()
         );
         assert!(matches!(
-            &view.act(Action::Search { text: " lunch ".into(), everywhere: true })[..],
+            &view.act(Action::Search { asked: 0, text: " lunch ".into(), everywhere: true })[..],
             [Command::Search { query, room_id: None }] if query == "lunch"
         ));
         view.act(Action::Open { room: "!a".into() });
         assert!(matches!(
-            &view.act(Action::Search { text: "x".into(), everywhere: false })[..],
+            &view.act(Action::Search { asked: 0, text: "x".into(), everywhere: false })[..],
             [Command::Search { room_id: Some(room), .. }] if room == "!a"
         ));
         assert!(matches!(
@@ -6251,6 +6358,7 @@ mod tests {
         assert_eq!(
             targets(""),
             [Event::ForwardTargets {
+                asked: 0,
                 query: String::new(),
                 rooms: vec!["work/!b".into(), "!a".into()],
             }]
@@ -6258,9 +6366,124 @@ mod tests {
         assert_eq!(
             targets("!A"),
             [Event::ForwardTargets {
+                asked: 0,
                 query: "!A".into(),
                 rooms: vec!["!a".into()],
             }]
         );
+    }
+    #[test]
+    fn each_answer_brings_back_the_number_of_the_question_it_answers() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.take_events();
+        // The `asked` of the one event of `kind` that came.
+        let answered = |view: &mut View, kind: &str| -> Vec<u64> {
+            view.take_events()
+                .into_iter()
+                .map(|event| serde_json::to_value(event).unwrap())
+                .filter(|json| json["type"] == kind)
+                .map(|json| json["asked"].as_u64().expect("asked"))
+                .collect()
+        };
+        let pusher = || mothrix_core::push::Registered {
+            app_id: "app".into(),
+            pushkey: "key".into(),
+            app_name: String::new(),
+            device_name: String::new(),
+            gateway: String::new(),
+            event_id_only: true,
+        };
+
+        act(
+            &mut view,
+            serde_json::json!({"type": "forward_targets", "asked": 11, "query": ""}),
+        );
+        assert_eq!(answered(&mut view, "forward_targets"), [11]);
+
+        // The same words here, then in all chats: the room's late answer
+        // answers no question asked now.
+        act(
+            &mut view,
+            serde_json::json!({"type": "search", "asked": 12, "text": "lunch", "everywhere": false}),
+        );
+        act(
+            &mut view,
+            serde_json::json!({"type": "search", "asked": 13, "text": "lunch", "everywhere": true}),
+        );
+        for (query, room_id) in [("lunch", Some("!a")), ("lunch", None), ("old", None)] {
+            view.on_update(Update::SearchResults {
+                query: query.into(),
+                room_id: room_id.map(String::from),
+                hits: Vec::new(),
+            });
+        }
+        assert_eq!(answered(&mut view, "search_results"), [0, 13, 0]);
+
+        // Sent again after a change: still the answer, for its room only.
+        act(
+            &mut view,
+            serde_json::json!({"type": "room_details", "asked": 14, "room": "!a"}),
+        );
+        for room_id in ["!a", "work/!b", "!a"] {
+            view.on_update(Update::RoomDetails(RoomDetails {
+                room_id: room_id.into(),
+                ..RoomDetails::default()
+            }));
+        }
+        assert_eq!(answered(&mut view, "room_details"), [14, 0, 14]);
+
+        act(
+            &mut view,
+            serde_json::json!({"type": "edit_history", "asked": 15, "event_id": "$1"}),
+        );
+        for event_id in ["$2", "$1"] {
+            view.on_update(Update::EditHistory {
+                room_id: "!a".into(),
+                event_id: event_id.into(),
+                versions: Vec::new(),
+            });
+        }
+        assert_eq!(answered(&mut view, "edit_history"), [0, 15]);
+
+        act(
+            &mut view,
+            serde_json::json!({"type": "open_media", "asked": 16, "event_id": "$1"}),
+        );
+        view.on_update(Update::MediaFile {
+            event_id: "$1".into(),
+            path: "/tmp/a".into(),
+        });
+        assert_eq!(answered(&mut view, "media"), [16]);
+        view.on_update(Update::MediaKept {
+            event_id: "$2".into(),
+            path: "/tmp/b".into(),
+            name: "b".into(),
+        });
+        assert_eq!(answered(&mut view, "media_kept"), [0]);
+
+        // By account: the other account's are no answer to it.
+        act(
+            &mut view,
+            serde_json::json!({"type": "pushers", "asked": 17, "account": 1}),
+        );
+        for account in [0, 1] {
+            view.on_update(Update::Pushers {
+                account,
+                pushers: vec![pusher()],
+            });
+        }
+        assert_eq!(answered(&mut view, "pushers"), [0, 17]);
+
+        // The classic screens ask with none: every answer comes to them.
+        act(
+            &mut view,
+            serde_json::json!({"type": "room_details", "room": "work/!b"}),
+        );
+        view.on_update(Update::RoomDetails(RoomDetails {
+            room_id: "work/!b".into(),
+            ..RoomDetails::default()
+        }));
+        assert_eq!(answered(&mut view, "room_details"), [0]);
     }
 }

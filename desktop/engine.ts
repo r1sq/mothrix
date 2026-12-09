@@ -10,7 +10,7 @@
 
 import { Notifications } from "nsh";
 import proc, { platform, spawn } from "process";
-import { act, notice, type Transport } from "../ui/src/bridge";
+import { act, apply, type Transport } from "../ui/src/bridge";
 import { lasting } from "../ui/src/Shell";
 
 let engine: ReturnType<typeof spawn> | null = null;
@@ -53,7 +53,7 @@ export const engineTransport: Transport = {
       engine = null;
       const ended = `mothrix-engine ended (${result.error ?? result.signal ?? `code ${result.code}`}).`;
       lasting.set(ended);
-      notice.set(ended);
+      apply({ type: "say", text: ended });
     });
     // The first snapshot comes by itself; this one is for a reload.
     tellEngine("refresh");
@@ -78,5 +78,5 @@ export const engineTransport: Transport = {
   pickAvatar: (target) => act("pick", { what: "avatar", ...target }),
   // The engine opened it already.
   showFile: () => {},
-  keptFile: (path) => notice.set(`Saved: ${path}`),
+  keptFile: (path) => apply({ type: "say", text: `Saved: ${path}` }),
 };

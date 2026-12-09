@@ -1132,9 +1132,12 @@ pub enum Update {
     /// The sync stopped after [`Command::Pause`]: this account holds
     /// nothing of its store any more.
     Paused,
-    /// Results for the search that asked for `query`.
+    /// Results for the search that asked for `query` in the room
+    /// `room_id`, or with `None` everywhere: an answer is known by both
+    /// (one room's late answer is not one for all chats).
     SearchResults {
         query: String,
+        room_id: Option<String>,
         hits: Vec<SearchHit>,
     },
     /// The message asked for with [`Command::Reveal`] is now loaded.
@@ -1273,9 +1276,10 @@ impl Update {
             | Self::EditHistory { room_id, .. }
             | Self::RoomAvatar { room_id, .. } => vec![room_id],
             Self::RoomDetails(details) => vec![&mut details.room_id],
-            Self::SearchResults { hits, .. } => {
-                hits.iter_mut().map(|hit| &mut hit.room_id).collect()
-            }
+            Self::SearchResults { room_id, hits, .. } => room_id
+                .iter_mut()
+                .chain(hits.iter_mut().map(|hit| &mut hit.room_id))
+                .collect(),
             Self::OwnName(_)
             | Self::OwnAvatar { .. }
             | Self::PastedImage(_)
@@ -2740,7 +2744,11 @@ impl Session {
                 tokio::spawn(async move {
                     let room = room_id.as_deref().and_then(|id| RoomId::parse(id).ok());
                     let hits = crate::search::search(&client, &query, room.as_deref()).await;
-                    let _ = tx.send(Update::SearchResults { query, hits });
+                    let _ = tx.send(Update::SearchResults {
+                        query,
+                        room_id,
+                        hits,
+                    });
                 });
             }
             Command::Reveal { event_id } => {

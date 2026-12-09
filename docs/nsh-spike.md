@@ -12,7 +12,9 @@ longbridge/nsh: TSX screens drawn with UIKit, Android views, AppKit, GTK
   `protocol.ts` has Rust's events and what each does to the screens'
   state (`reduce`); `bridge.ts` keeps that state as signals and sends
   actions, through `platform.ts` (the Swift host; the desktop's engine
-  is `desktop/engine.ts`).
+  is `desktop/engine.ts`). Questions whose answer comes later go through
+  `bridge.ask` (a number the answer brings back; only the last of each
+  kind is answered).
 - The Swift app stays the host (`ios/App/NshHost.swift`): an
   `NshAppView` gets every event of Rust as the JSON Rust wrote
   (`NshBridge.forward`), and hands the screens' actions back

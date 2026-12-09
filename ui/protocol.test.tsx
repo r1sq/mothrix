@@ -17,8 +17,10 @@ import {
   type Effect,
   type Event,
   initialState,
+  type Input,
   type Line,
   type Message,
+  type Asking,
   reduce,
   type Room,
   type Settings,
@@ -45,22 +47,22 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   settings: ["prefs", "rows", "sections", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"],
   verify: ["state"],
   recovery_key: ["key"],
-  pushers: ["account", "pushers"],
-  room_details: ["details", "admin"],
+  pushers: ["asked", "account", "pushers"],
+  room_details: ["asked", "details", "admin"],
   sign_in: ["busy", "error", "lines"],
   members: ["room", "members"],
-  search_results: ["query", "hits"],
+  search_results: ["asked", "query", "hits"],
   reveal: ["event_id"],
-  media: ["event_id", "path"],
-  media_kept: ["event_id", "path", "name"],
+  media: ["asked", "event_id", "path"],
+  media_kept: ["asked", "event_id", "path", "name"],
   not_sent: ["room", "thread", "text"],
   checked: ["asked", "text", "marks"],
-  edit_history: ["event_id", "versions"],
+  edit_history: ["asked", "event_id", "versions"],
   formatted: ["asked", "text", "start", "end"],
   favourites: ["emoji"],
   problems: ["problems"],
   mentions: ["asked", "text", "cursor", "start", "members"],
-  forward_targets: ["query", "rooms"],
+  forward_targets: ["asked", "query", "rooms"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
   raise: [],
 };
@@ -98,6 +100,29 @@ function hasAll(value: object, keys: string[], what: string) {
   expect(`${what} without ${missing.join(", ")}`).toBe(`${what} without `);
 }
 
+/** The question of each answer, by the answer's kind: every event that
+ * carries `asked` answers one. */
+const QUESTION_OF: Partial<Record<Event["type"], Asking>> = {
+  search_results: "search",
+  room_details: "room_details",
+  edit_history: "edit_history",
+  media: "open_media",
+  media_kept: "open_media",
+  pushers: "pushers",
+  forward_targets: "forward_targets",
+  formatted: "format",
+  checked: "check",
+  mentions: "mention",
+};
+
+/** A message box's name as an asker (`composer.ts`): its conversation. */
+const BOX = "!a\n";
+
+/** The state with `asked` the last question of `kind` (by `by`). */
+function asking(kind: Asking, asked: number, by = ""): Partial<State> {
+  return { asked: { [kind]: { [by]: asked } } };
+}
+
 /** The state after the snapshot. */
 function afterSnapshot(): State {
   return reduce(initialState(), told).state;
@@ -109,7 +134,7 @@ function sample<K extends Event["type"]>(type: K, nth = 0): Extract<Event, { typ
 }
 
 /** What `event` does to `state`. */
-function step(state: State, event: Event): { state: State; effects: Effect[]; changed: string[] } {
+function step(state: State, event: Input): { state: State; effects: Effect[]; changed: string[] } {
   const { state: next, effects } = reduce(state, event);
   const changed = (Object.keys(next) as (keyof State)[]).filter((key) => next[key] !== state[key]);
   return { state: next, effects, changed: changed.sort() };
@@ -263,16 +288,19 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   }),
   recovery_key: { changed: ["recoveryKey"], check: (after) => expect(after.recoveryKey).toBe("EsTc 5Sv9 fixt ure0") },
   pushers: {
+    from: asking("pushers", 9),
     changed: [],
     effects: [
       {
         type: "pushers",
+        asked: 9,
         account: 0,
         targets: [{ app: "mothrix", app_id: "de.tmrk.mothrix", device: "iPhone", pushkey: "a1b2c3", this_device: true }],
       },
     ],
   },
   room_details: {
+    from: asking("room_details", 4),
     changed: ["roomAdmin", "roomDetails"],
     check: (after) => {
       expect(after.roomDetails?.room_id).toBe("!a");
@@ -290,6 +318,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   // The classic screens': these ask Rust per @-word.
   members: { changed: [] },
   search_results: {
+    from: asking("search", 5),
     changed: ["searchHits"],
     check: (after) => {
       expect(after.searchHits?.query).toBe("lunch");
@@ -304,11 +333,11 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     },
   },
   reveal: { changed: ["reveal"], check: (after) => expect(after.reveal).toBe("$1") },
-  // The file asked for is shown; one not asked for is not.
-  media: { from: { mediaAsked: "$3" }, changed: ["mediaAsked"], effects: [{ type: "show_file", path: "/tmp/photo.jpg" }] },
+  // The file asked for is shown, once (one not asked for is not: below).
+  media: { from: asking("open_media", 6), changed: ["asked"], effects: [{ type: "show_file", path: "/tmp/photo.jpg" }] },
   media_kept: {
-    from: { mediaAsked: "$4" },
-    changed: ["mediaAsked"],
+    from: asking("open_media", 7),
+    changed: ["asked"],
     effects: [{ type: "kept_file", path: "/tmp/a1b2c3-invoice.html" }],
   },
   // Its conversation is not on the screen: said, so that the words are
@@ -318,6 +347,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     check: (after) => expect(after.notice).toBe(`Not sent: ${event.text}`),
   }),
   checked: {
+    from: asking("check", 2, BOX),
     changed: ["checked"],
     check: (after) => {
       expect(after.checked?.asked).toBe(2);
@@ -329,6 +359,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     },
   },
   edit_history: {
+    from: asking("edit_history", 8),
     changed: ["editHistory"],
     check: (after) =>
       expect(after.editHistory).toEqual({
@@ -339,7 +370,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
         ],
       }),
   },
-  formatted: { changed: ["formatted"], check: (after) => expect(after.formatted).toEqual({ asked: 1, text: "say **hello**", start: 6, end: 11 }) },
+  formatted: { from: asking("format", 1, BOX), changed: ["formatted"], check: (after) => expect(after.formatted).toEqual({ asked: 1, text: "say **hello**", start: 6, end: 11 }) },
   favourites: {
     changed: ["favourites"],
     check: (after) => {
@@ -352,6 +383,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     check: (after) => expect(after.problems).toEqual([{ profile: "old", text: "old: its store could not be opened" }]),
   },
   mentions: {
+    from: asking("mention", 3, BOX),
     changed: ["mentions"],
     check: (after) =>
       expect(after.mentions).toEqual({
@@ -363,6 +395,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
       }),
   },
   forward_targets: {
+    from: asking("forward_targets", 10),
     changed: ["forwardTargets"],
     check: (after) => expect(after.forwardTargets).toEqual({ query: "", rooms: ["!a", "work/!b"] }),
   },
@@ -397,17 +430,109 @@ test("a message given back goes into the box of its conversation where that is s
   expect(under.changed).toEqual(["unsent"]);
 });
 
+test("an answer to no question, or to one before the last, is not taken", () => {
+  const before = afterSnapshot();
+  for (const event of samples) {
+    if (!("asked" in event)) continue;
+    const kind = QUESTION_OF[event.type];
+    expect(`${event.type} answers ${kind}`).toBe(`${event.type} answers ${kind ?? "nothing named"}`);
+    if (!kind) continue;
+    const asked = (event as { asked: number }).asked;
+    // Only a saved file is offered all the same (Rust said it was saved).
+    const offered = event.type === "media_kept" ? [{ type: "kept_file", path: event.path }] : [];
+    for (const from of [{}, asking(kind, asked + 1), asking(kind, asked + 1, BOX)]) {
+      const after = step({ ...before, ...from }, event);
+      expect(`${event.type}: ${after.changed.join(", ")}`).toBe(`${event.type}: `);
+      expect(after.effects).toEqual(offered);
+    }
+  }
+});
+
+test("a question clears the answer to the one before; a box's last is answered when another box asked since", () => {
+  let state = afterSnapshot();
+  const take = (input: Input) => (state = reduce(state, input).state);
+  const results = (asked: number, query: string) => ({ type: "search_results" as const, asked, query, hits: [] });
+  // "lunch" in this room, then in all chats: the room's answer comes late.
+  take({ type: "ask", kind: "search", asked: 1, by: "" });
+  take({ type: "ask", kind: "search", asked: 2, by: "" });
+  take(results(1, "lunch"));
+  expect(state.searchHits).toBe(null);
+  take(results(2, "lunch"));
+  expect(state.searchHits).toEqual({ query: "lunch", hits: [] });
+  // Other words: the answer before goes at once, and does not come back.
+  take({ type: "ask", kind: "search", asked: 3, by: "" });
+  expect(state.searchHits).toBe(null);
+  take(results(2, "lunch"));
+  expect(state.searchHits).toBe(null);
+  // A page made anew forgets the question: nothing is taken for it.
+  take(results(3, "pizza"));
+  take({ type: "forget", kind: "search", by: "" });
+  expect(state.searchHits).toBe(null);
+  take(results(3, "pizza"));
+  expect(state.searchHits).toBe(null);
+  // Two boxes: each one's last question is answered.
+  const checked = (asked: number) => ({ type: "checked" as const, asked, text: "x", marks: [] });
+  take({ type: "ask", kind: "check", asked: 4, by: "!a\n" });
+  take({ type: "ask", kind: "check", asked: 5, by: "!a\n$t" });
+  take(checked(4));
+  expect(state.checked?.asked).toBe(4);
+  take(checked(5));
+  expect(state.checked?.asked).toBe(5);
+  take({ type: "ask", kind: "check", asked: 6, by: "!a\n" });
+  take(checked(4));
+  expect(state.checked).toBe(null);
+  // The emoji page's question: answered by a pick, not by Rust.
+  take({ type: "ask", kind: "emoji", asked: 7, by: "!a\n$t" });
+  take({ type: "picked", asked: 1, emoji: "🐝" });
+  expect(state.picked).toBe(null);
+  take({ type: "picked", asked: 7, emoji: "🦋" });
+  expect(state.picked).toEqual({ asked: 7, emoji: "🦋" });
+});
+
+test("a room's details sent again after a change are taken for the question that asked", () => {
+  const details = sample("room_details");
+  let state = { ...afterSnapshot(), ...asking("room_details", details.asked) };
+  state = reduce(state, details).state;
+  const again = { ...details, details: { ...details.details, name: "Dinner" } };
+  expect(reduce(state, again).state.roomDetails?.name).toBe("Dinner");
+  // Another room's, sent after a change there, answers nothing asked.
+  expect(reduce(state, { ...again, asked: 0 }).state.roomDetails?.name).toBe("Lunch");
+});
+
+test("what the screens are done with goes through the reducer too", () => {
+  const before = { ...afterSnapshot(), notice: "Saved.", recoveryKey: "EsTc", reveal: "$1" };
+  // A notice gone by its time, or pressed; a newer one stays.
+  expect(step(before, { type: "notice_gone", text: "Saved." }).state.notice).toBe(null);
+  expect(step(before, { type: "notice_gone", text: "older" }).changed).toEqual([]);
+  expect(step(before, { type: "say", text: "Engine ended." }).state.notice).toBe("Engine ended.");
+  expect(step(before, { type: "key_kept" }).state.recoveryKey).toBe(null);
+  // Scrolled to: a message asked to be shown since stays.
+  expect(step(before, { type: "revealed", event_id: "$1" }).state.reveal).toBe(null);
+  expect(step(before, { type: "revealed", event_id: "$0" }).changed).toEqual([]);
+  // Taken back by the box of its conversation: the others' stay.
+  const unsent = [
+    { room: "!a", thread: null, text: "room" },
+    { room: "!a", thread: "$1", text: "thread" },
+  ];
+  const taken = step({ ...before, unsent }, { type: "taken_back", room: "!a", thread: null });
+  expect(taken.state.unsent.map((back) => back.text)).toEqual(["thread"]);
+  expect(step({ ...before, unsent }, { type: "taken_back", room: "work/!b", thread: null }).changed).toEqual([]);
+});
+
 test("a file not asked for (or asked for in another conversation) is not opened", () => {
   const before = afterSnapshot();
   expect(step(before, sample("media")).effects).toEqual([]);
-  expect(step({ ...before, mediaAsked: "$9" }, sample("media")).changed).toEqual([]);
+  // Answered once.
+  const once = step({ ...before, ...asking("open_media", 6) }, sample("media"));
+  expect(step(once.state, sample("media")).effects).toEqual([]);
 });
 
 test("another room opened leaves the last one's pictures and asked file behind; a thread keeps the pictures", () => {
-  const before = { ...afterSnapshot(), pictures: { $3: "data:" }, mediaAsked: "$3", typing: "Amy is writing…" };
+  const before = { ...afterSnapshot(), pictures: { $3: "data:" }, ...asking("open_media", 6), typing: "Amy is writing…" };
   const thread = step(before, { type: "opened", room: "!a", thread: "$1", pinned: false, draft: "half" });
   expect(thread.state.pictures).toEqual({ $3: "data:" });
-  expect(thread.state.mediaAsked).toBe(null);
+  expect(thread.state.asked.open_media).toBe(undefined);
+  expect(step(thread.state, sample("media")).effects).toEqual([]);
   expect(thread.state.typing).toBe("");
   expect(thread.state.draft).toEqual({ room: "!a", thread: "$1", text: "half" });
   const other = step(before, { type: "opened", room: "work/!b", thread: null, pinned: false, draft: "" });

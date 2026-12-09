@@ -28,6 +28,9 @@ import {
 import { AlertDialog } from "nsh/base";
 import {
   act,
+  apply,
+  ask as askRust,
+  askPreview,
   favourites,
   items,
   linkPreviews,
@@ -64,7 +67,7 @@ function keyOf(m: Message): string {
 export type Subpage =
   | { name: "forward"; event_id: string }
   // A reaction to `event_id`; without it, an emoji for the message box
-  // that asked (`asked`, its question's number: `giveEmoji`).
+  // that asked (`asked`, its question's number, which the pick answers).
   | { name: "emoji"; event_id?: string; asked?: number }
   | { name: "poll" }
   | { name: "edits"; event_id: string }
@@ -90,16 +93,10 @@ function react(m: Message, key: string) {
   act("react", { event_id: m.event_id, key });
 }
 
-/** Links whose preview was asked for (Rust asks the server once too). */
-const previewsAsked = new Set<string>();
-
 /** A link's preview; Rust sends `preview_link` only where previews are
  * wanted. */
 function LinkCard(props: { url: string; own: boolean }) {
-  if (!previewsAsked.has(props.url)) {
-    previewsAsked.add(props.url);
-    act("preview_link", { url: props.url });
-  }
+  askPreview(props.url);
   return () => {
     const preview = linkPreviews()[props.url];
     if (!preview || !(preview[0] || preview[1])) return null;
@@ -520,6 +517,7 @@ export function Conversation(props: {
         room: props.room,
         thread: props.thread ?? null,
         act,
+        ask: askRust,
         openEmoji: (asked) => props.onPage({ name: "emoji", asked }),
       });
   const title = () =>
@@ -599,12 +597,12 @@ export function Conversation(props: {
         timer = setTimeout(() => {
           const settled = rowTop.get(id);
           if (settled !== undefined) scroller?.scrollTo({ y: Math.max(0, settled - 120), animated: true });
-          timer = setTimeout(() => reveal.set(null), 2000);
+          timer = setTimeout(() => apply({ type: "revealed", event_id: id }), 2000);
         }, 400);
       } else if (tries++ < 20) {
         timer = setTimeout(jump, 200);
       } else {
-        reveal.set(null);
+        apply({ type: "revealed", event_id: id });
       }
     };
     timer = setTimeout(jump, 150);

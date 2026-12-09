@@ -13,6 +13,7 @@ import { Scroll, Text, View } from "nsh";
 import { AlertDialog, Avatar } from "nsh/base";
 import {
   act,
+  ask as askRust,
   avatars,
   pickAvatar,
   room as roomOf,
@@ -158,13 +159,11 @@ function Setting(props: { room: string; row: SettingsRow; last: boolean }) {
 }
 
 export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: () => void; onLeft: () => void }) {
-  roomDetails.set(null);
-  act("room_details", { room: props.room });
-  // This room's only: an answer about the room shown before can come late.
-  const shown = () => {
-    const details = roomDetails();
-    return details?.room_id === props.room ? details : null;
-  };
+  // Answered, and again by itself after each change (with this
+  // question's number); an answer to an earlier page's question (the room
+  // shown before) is not taken.
+  askRust("room_details", { room: props.room });
+  const shown = () => roomDetails();
   const entry = () => roomOf(props.room);
   const leave = async () => {
     const answer = await AlertDialog.show({
@@ -179,7 +178,6 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
       props.onLeft();
     }
   };
-  roomAdmin.set(null);
   const offersOf = (user_id: string) => roomAdmin()?.members.find((offers) => offers.user_id === user_id);
   const changePicture = () => pickAvatar({ room: props.room });
   return (

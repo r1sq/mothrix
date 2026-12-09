@@ -402,8 +402,9 @@ pub struct Accounts {
     /// Updates of all accounts, with the mark of the account they come
     /// from (for [`Accounts::deliver`]).
     pub updates: mpsc::UnboundedReceiver<(u64, Update)>,
-    /// The running search.
-    search: String,
+    /// The running search: what it looks for, and the room it looks in
+    /// (its key), none for everywhere.
+    search: (String, Option<String>),
     /// The account whose room is open.
     open: Option<usize>,
     /// The account a verification is going on with.
@@ -425,7 +426,7 @@ pub fn spawn(clients: Vec<(String, Client)>) -> (Accounts, Vec<Account>) {
         next_id: 0,
         merged,
         updates,
-        search: String::new(),
+        search: (String::new(), None),
         open: None,
         verify: 0,
         verifying: false,
@@ -715,8 +716,14 @@ impl Accounts {
                 app.on_update(Update::Rooms(all.collect()));
             }
             Update::Pushers { pushers, .. } => app.on_update(Update::Pushers { account, pushers }),
-            Update::SearchResults { query, mut hits } => {
-                if query != self.search {
+            Update::SearchResults {
+                query,
+                room_id,
+                mut hits,
+            } => {
+                // Only the running search's: an older one's, or the same
+                // words' in another place (one room, all chats), is gone.
+                if (&query, &room_id) != (&self.search.0, &self.search.1) {
                     return;
                 }
                 // The same room can turn up in two accounts.
@@ -733,7 +740,11 @@ impl Accounts {
                     .flat_map(|slot| slot.found.clone())
                     .collect();
                 all.sort_by_key(|hit| std::cmp::Reverse(hit.ts_ms));
-                app.on_update(Update::SearchResults { query, hits: all });
+                app.on_update(Update::SearchResults {
+                    query,
+                    room_id,
+                    hits: all,
+                });
             }
             // Read by the open room's account; sent by the target's.
             Update::ToForward {
@@ -920,7 +931,7 @@ impl Accounts {
         } = &command
         {
             // Everywhere: all accounts, or the one being shown.
-            self.start_search(query);
+            self.start_search(query, None);
             for (account, slot) in self.slots.iter().enumerate() {
                 if app
                     .state()
@@ -935,6 +946,14 @@ impl Accounts {
             }
             return;
         }
+        // A search in one room is known by the room's key, as its answer
+        // will name it.
+        let searched_in = match &command {
+            Command::Search {
+                room_id: Some(key), ..
+            } => Some(key.clone()),
+            _ => None,
+        };
         // About a room: goes to the account the room's key names, and to
         // nobody when that account is not running.
         let prefixes = self.prefixes();
@@ -966,7 +985,7 @@ impl Accounts {
                 account
             }
             (Command::Search { query, .. }, Some(account)) => {
-                self.start_search(query);
+                self.start_search(query, searched_in);
                 account
             }
             (_, Some(account)) => account,
@@ -982,8 +1001,8 @@ impl Accounts {
     }
 
     /// A new search: what was found for the last one goes.
-    fn start_search(&mut self, query: &str) {
-        self.search = query.to_owned();
+    fn start_search(&mut self, query: &str, room: Option<String>) {
+        self.search = (query.to_owned(), room);
         for slot in &mut self.slots {
             slot.found.clear();
         }

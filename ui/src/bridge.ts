@@ -4,9 +4,12 @@
 // what the user does goes out as actions, through the platform's
 // transport (`platform.ts`). What each event does is `protocol.ts`'s
 // (`reduce`); this keeps its state as signals, one per field, which the
-// screens read (and set where they are done with something: a notice
-// pressed away, a message revealed), and carries out what an event asks
-// of the platform. All decisions are Rust's (mothrix-ffi's `view.rs`).
+// screens only read, and carries out what an event asks of the platform.
+// What the screens do to that state themselves (a notice pressed away, a
+// message revealed) goes through `reduce` too (`apply`, its `Local`
+// inputs), and so does every question to Rust (`ask`): its answer is
+// taken only while it is the last of its kind. All decisions are Rust's
+// (mothrix-ffi's `view.rs`).
 
 import { batch, signal, untracked, type Signal } from "nsh";
 import { platform } from "./platform";
@@ -15,7 +18,9 @@ import {
   reduce,
   type Effect,
   type Event,
+  type Input,
   type PushTarget,
+  type Asking,
   type Room,
   type State,
 } from "./protocol";
@@ -26,6 +31,8 @@ export { onDesktop, useTransport, type Transport } from "./platform";
 // -- What the screens show ---------------------------------------------------
 
 type View = { [K in keyof State]: Signal<State[K]> };
+/** The same as the screens get them: to read; what changes them is `apply`. */
+type Shown = { [K in keyof State]: () => State[K] };
 
 /** The state as signals, one per field. */
 const view = (() => {
@@ -87,8 +94,9 @@ export const {
   editHistory,
   checked,
   formatted,
+  picked,
   verify,
-} = view;
+} = view as Shown;
 
 export function room(key: string | null): Room | undefined {
   return key ? rooms().find((room) => room.id === key) : undefined;
@@ -96,8 +104,8 @@ export function room(key: string | null): Room | undefined {
 
 // -- What the platform does -------------------------------------------------
 
-/** Who waits for an account's push targets (`askPushers`). */
-let pushersAsked: { account: number; told: (targets: PushTarget[]) => void }[] = [];
+/** Who waits for the answer to a `pushers` question (`askPushers`), by its number. */
+const pushersAsked = new Map<number, (targets: PushTarget[] | null) => void>();
 
 function carryOut(effect: Effect) {
   const transport = platform();
@@ -114,19 +122,17 @@ function carryOut(effect: Effect) {
     case "kept_file":
       transport.keptFile(effect.path);
       break;
-    case "pushers": {
-      const answered = pushersAsked.filter((waiting) => waiting.account === effect.account);
-      pushersAsked = pushersAsked.filter((waiting) => waiting.account !== effect.account);
-      for (const waiting of answered) waiting.told(effect.targets);
+    case "pushers":
+      pushersAsked.get(effect.asked)?.(effect.targets);
       break;
-    }
   }
 }
 
-/** One event, as JSON. */
-function handle(json: string) {
+/** What an event of Rust's, or one of the screens' own (`Local`), does:
+ * the only way the state changes. */
+export function apply(input: Input) {
   const before = current();
-  const { state, effects } = reduce(before, JSON.parse(json) as Event);
+  const { state, effects } = reduce(before, input);
   show(state, before);
   effects.forEach(carryOut);
 }
@@ -134,11 +140,41 @@ function handle(json: string) {
 export function start() {
   platform().start((json) => {
     try {
-      handle(json);
+      apply(JSON.parse(json) as Event);
     } catch (error) {
-      notice.set(`could not read an event: ${error}`);
+      apply({ type: "say", text: `could not read an event: ${error}` });
     }
   });
+}
+
+/** The numbers questions are asked with: one count for all the screens. */
+let questions = 0;
+
+/** Ask Rust something whose answer comes as an event of its own: the
+ * action `kind`, with `fields` and a number of its own (`asked`), which
+ * the answer brings back. Only the answer to the last question of a kind
+ * is taken (`protocol.ts`, `answers`), and asking clears the answer to
+ * the one before. `by`: who asks, where several may ask the same at once
+ * (a message box, by its conversation): each one's last question is
+ * answered. `emoji` is the emoji page's question: Rust is not asked, a
+ * pick answers it (`picked`). Returns the question's number. */
+export function ask(kind: Asking, fields: Record<string, unknown> = {}, by = ""): number {
+  const asked = ++questions;
+  apply({ type: "ask", kind, asked, by });
+  if (kind !== "emoji") act(kind, { ...fields, asked });
+  return asked;
+}
+
+/** Links whose preview was asked for. Not a question (`ask`): many are
+ * asked at once, each once by its address, and each answer is kept by
+ * it (`linkPreviews`); Rust asks the server once too. */
+const previewsAsked = new Set<string>();
+
+/** A link's preview, asked for once. */
+export function askPreview(url: string): void {
+  if (previewsAsked.has(url)) return;
+  previewsAsked.add(url);
+  act("preview_link", { url });
 }
 
 /** A file or picture to send into the open room. */
@@ -151,10 +187,10 @@ export function pickAvatar(target: { room: string } | { account: number }) {
   platform().pickAvatar(target);
 }
 
-/** Fetch a message's file and open it. */
+/** Fetch a message's file and open it (once it came, if this was the
+ * last asked, in the conversation still shown). */
 export function openMedia(eventId: string): void {
-  view.mediaAsked.set(eventId);
-  act("open_media", { event_id: eventId });
+  ask("open_media", { event_id: eventId });
 }
 
 /** Install the newest release (the desktop GUI's engine does it). */
@@ -164,22 +200,19 @@ export function installRelease() {
 
 /** Where the homeserver sends an account's push notifications: asked of
  * Rust, and given when its answer (`pushers`) comes; null when none came
- * within `ms`. */
+ * within `ms`, or another account's were asked for meanwhile (the
+ * question before is answered no more). */
 export function askPushers(account: number, ms = 15000): Promise<PushTarget[] | null> {
+  for (const told of [...pushersAsked.values()]) told(null);
   return new Promise((resolve) => {
-    const waiting = {
-      account,
-      told: (targets: PushTarget[]) => {
-        clearTimeout(timer);
-        resolve(targets);
-      },
+    const asked = ask("pushers", { account });
+    const told = (targets: PushTarget[] | null) => {
+      clearTimeout(timer);
+      pushersAsked.delete(asked);
+      resolve(targets);
     };
-    const timer = setTimeout(() => {
-      pushersAsked = pushersAsked.filter((other) => other !== waiting);
-      resolve(null);
-    }, ms);
-    pushersAsked.push(waiting);
-    act("pushers", { account });
+    const timer = setTimeout(() => told(null), ms);
+    pushersAsked.set(asked, told);
   });
 }
 

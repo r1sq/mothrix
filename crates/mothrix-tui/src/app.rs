@@ -1469,7 +1469,11 @@ impl App {
             | Update::Typing { .. }
             | Update::Members { .. }
             | Update::LinkPreview { .. } => {}
-            Update::SearchResults { query, hits } => self.on_search_results(query, hits),
+            Update::SearchResults {
+                query,
+                room_id,
+                hits,
+            } => self.on_search_results(query, room_id.is_none(), hits),
             Update::Reveal(event_id) => {
                 self.pending_reveal = Some(event_id);
                 self.try_reveal();

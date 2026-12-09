@@ -374,12 +374,28 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   host; `desktop/engine.ts`: the engine). A new event needs its case
   there and in `ui/protocol.test.tsx`, which feeds every sample through
   `reduce` and fails on a kind it does not know or a field renamed.
-  What a message box asks (`format`, `check`, `mention`) carries a
-  number the screens chose (`asked`), which the answer brings back: the
-  box (`ui/src/composer.ts`, a model without views, drawn by
-  `MessageBox.tsx`) takes only the answers to its own last question,
-  never a thread's box's over its room's; an emoji from the emoji page
-  goes the same way (`giveEmoji`).
+  The screens change that state only through `reduce` too
+  (`bridge.apply` with one of protocol.ts's `Local` inputs: a notice
+  gone, the recovery key kept, a message revealed), never by setting a
+  signal: `bridge.ts` hands them out to read only.
+  What the screens ask whose answer comes as an event of its own (a
+  search, a room's details, earlier versions, a file to open, push
+  targets, rooms to forward to, a message box's `format`, `check` and
+  `mention`: protocol.ts's `Asking`) goes one way, `bridge.ask`: the
+  question gets a number (`asked`), Rust brings it back in the answer
+  (the View's `Asked` keeps the last of each kind with what it was
+  about, and sends 0 for an answer to none of them, such as a room's
+  details sent again for another room), and `reduce` takes only the
+  answer to the last question of each kind, which a new question clears.
+  A message box asks by its conversation (`by`), so that each box's last
+  question is answered (`ui/src/composer.ts`, a model without views,
+  drawn by `MessageBox.tsx`, takes only those, never a thread's box's
+  over its room's); the emoji page is asked the same way and answered by
+  the pick (`picked`), without Rust. A new question needs its kind in
+  `Asking`, `asked` in its action (`#[serde(default)]`, for the classic
+  screens) and its answer event, and a case in `ui/protocol.test.tsx`'s
+  `QUESTION_OF`. Link previews are no question: many are asked at once,
+  each once by its address (`bridge.askPreview`), and all are kept.
 - **Two sync loops.** The SDK's `SyncService` runs the room list and
   encryption on separate connections. Answers the crypto layer queues
   after a message that arrived in a room (verification with another

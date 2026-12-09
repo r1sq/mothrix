@@ -5,7 +5,7 @@
 
 import { computed, List, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { accounts, act, openRoom, room as roomOf, rooms, searchHits, type Room } from "./bridge";
+import { accounts, act, apply, ask, openRoom, room as roomOf, rooms, searchHits, type Room } from "./bridge";
 import { Page } from "./Page";
 import { when } from "./format";
 import { header } from "./theme";
@@ -62,10 +62,13 @@ export function FindRoom(props: { onDone: () => void }) {
 export function SearchPage(props: { everywhere: boolean }) {
   const everywhere = signal(props.everywhere || !openRoom());
   const query = signal("");
-  searchHits.set(null);
+  // A new page: what an earlier one found is not shown.
+  apply({ type: "forget", kind: "search", by: "" });
+  // Each search is a question of its own: the answer to one before (other
+  // words, the other place) is not taken when it comes late.
   const run = () => {
     const text = query().trim();
-    if (text) act("search", { text, everywhere: everywhere() });
+    if (text) ask("search", { text, everywhere: everywhere() });
   };
   const scope = (all: boolean, label: string) => (
     <View
@@ -84,6 +87,7 @@ export function SearchPage(props: { everywhere: boolean }) {
       <View class="flex-1 bg-background">
         <View class="gap-2 px-4 pt-3 pb-2">
           <Input
+            testID="search"
             autoFocus
             placeholder="Search messages"
             returnKeyType="search"

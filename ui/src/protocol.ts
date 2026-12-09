@@ -2,10 +2,18 @@
 //
 // What Rust tells the screens (mothrix-ffi's `view.rs`, and the desktop
 // engine's own lines), as types, and what each event does to what the
-// screens know: `reduce`, a plain function of the state and an event. No
-// transport, no platform, no signals here: `bridge.ts` keeps the state as
-// signals and carries out the effects through the platform
-// (`platform.ts`); `protocol.test.tsx` feeds it the samples Rust writes.
+// screens know: `reduce`, a plain function of the state and an event. The
+// screens' own doings go the same way (`Local`): a question asked, a
+// notice gone, a recovery key kept. No transport, no platform, no
+// signals here: `bridge.ts` keeps the state as signals and carries out
+// the effects through the platform (`platform.ts`); `protocol.test.tsx`
+// feeds it the samples Rust writes.
+//
+// What the screens ask Rust and get answered by an event of its own
+// (search, a room's details, …: `Asking`) carries a number of its own
+// (`asked`, from `bridge.ask`), which the answer brings back. Only the
+// answer to the last question of each kind is taken (`answers`); a new
+// question clears the answer to the one before.
 
 // -- What Rust sends ---------------------------------------------------------
 
@@ -518,25 +526,100 @@ export type Event =
   | ({ type: "settings" } & Settings)
   | { type: "verify"; state: Verify | null }
   | { type: "recovery_key"; key: string }
-  | { type: "pushers"; account: number; pushers: PushTarget[] }
-  | { type: "room_details"; details: RoomDetails; admin: Admin }
+  | { type: "pushers"; asked: number; account: number; pushers: PushTarget[] }
+  | { type: "room_details"; asked: number; details: RoomDetails; admin: Admin }
   | ({ type: "sign_in" } & SignIn)
   | { type: "members"; room: string; members: Member[] }
-  | { type: "search_results"; query: string; hits: SearchHit[] }
+  | { type: "search_results"; asked: number; query: string; hits: SearchHit[] }
   | { type: "reveal"; event_id: string }
-  | { type: "media"; event_id: string; path: string }
-  | { type: "media_kept"; event_id: string; path: string; name: string }
+  | { type: "media"; asked: number; event_id: string; path: string }
+  | { type: "media_kept"; asked: number; event_id: string; path: string; name: string }
   | { type: "not_sent"; room: string; thread: string | null; text: string }
   | ({ type: "checked" } & Checked)
-  | { type: "edit_history"; event_id: string; versions: Version[] }
+  | { type: "edit_history"; asked: number; event_id: string; versions: Version[] }
   | ({ type: "formatted" } & Formatted)
   | { type: "favourites"; emoji: string[] }
   | { type: "problems"; problems: Problem[] }
   | ({ type: "mentions" } & Mentions)
-  | { type: "forward_targets"; query: string; rooms: string[] }
+  | { type: "forward_targets"; asked: number; query: string; rooms: string[] }
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
   | { type: "raise" };
+
+// -- What the screens ask and do ---------------------------------------------
+
+/** What the screens ask whose answer comes as an event of its own, each
+ * as the action of its name (`bridge.ask`) with a number (`asked`) its
+ * answer brings back; `emoji` is the emoji page's, answered by `picked`
+ * (Rust is not asked). Link previews are not among them: many are asked
+ * at once, each once by its address, and every one is kept. */
+export type Asking =
+  | "search"
+  | "room_details"
+  | "edit_history"
+  | "open_media"
+  | "pushers"
+  | "forward_targets"
+  | "format"
+  | "check"
+  | "mention"
+  | "emoji";
+
+/** What answers each question in the state: cleared when it is asked
+ * anew. The answer to `open_media` and `pushers` is an effect. */
+const ANSWERS: Record<Asking, (keyof State)[]> = {
+  search: ["searchHits"],
+  room_details: ["roomDetails", "roomAdmin"],
+  edit_history: ["editHistory"],
+  open_media: [],
+  pushers: [],
+  forward_targets: ["forwardTargets"],
+  format: ["formatted"],
+  check: ["checked"],
+  mention: ["mentions"],
+  emoji: ["picked"],
+};
+
+/** What the screens do to what they know, beside Rust's events. */
+export type Local =
+  /** A question asked (`bridge.ask`), by `by` where several ask the same
+   * at once (each message box, by its conversation; "" for the screens
+   * as a whole): each one's last is answered. */
+  | { type: "ask"; kind: Asking; asked: number; by: string }
+  /** A question no longer asked (a page made anew), its answer gone. */
+  | { type: "forget"; kind: Asking; by: string }
+  /** An emoji picked on the emoji page, for the box that asked (`asked`). */
+  | { type: "picked"; asked: number; emoji: string }
+  /** What the screens say themselves (the desktop's engine ended, a file
+   * saved, an event that could not be read). */
+  | { type: "say"; text: string }
+  /** The notice `text` went (its time was up, or it was pressed); a
+   * newer one stays. */
+  | { type: "notice_gone"; text: string }
+  /** The new recovery key was kept. */
+  | { type: "key_kept" }
+  /** The message `event_id` was scrolled to (or could not be found). */
+  | { type: "revealed"; event_id: string }
+  /** The message box of this conversation took back what came unsent there. */
+  | { type: "taken_back"; room: string; thread: string | null };
+
+/** What `reduce` takes: Rust's events and the screens' own. */
+export type Input = Event | Local;
+
+/** Whether `asked` is the number of the last question of `kind` that
+ * someone asked (each asker's last counts: a thread's box and its room's
+ * both). */
+export function answers(state: State, kind: Asking, asked: number): boolean {
+  return asked > 0 && Object.values(state.asked[kind] ?? {}).includes(asked);
+}
+
+/** The questions without those of `kind` (by `by`; all of them without). */
+function forgotten(state: State, kind: Asking, by?: string): State["asked"] {
+  const { [kind]: of, ...rest } = state.asked;
+  if (by === undefined || !of) return rest;
+  const { [by]: _, ...others } = of;
+  return { ...rest, [kind]: others };
+}
 
 // -- What the screens know ---------------------------------------------------
 
@@ -556,6 +639,12 @@ export interface Mentions {
   cursor: number;
   start: number;
   members: Member[];
+}
+
+/** An emoji picked on the emoji page, answering the box's `asked`. */
+export interface Picked {
+  asked: number;
+  emoji: string;
 }
 
 /** Everything the events told, as the screens show it. */
@@ -619,11 +708,13 @@ export interface State {
   checked: Checked | null;
   /** The answer to the last `format`: the message box that asked takes it. */
   formatted: Formatted | null;
+  /** The emoji picked for the last `emoji` question: the box that asked takes it. */
+  picked: Picked | null;
   verify: Verify | null;
-  /** The message whose file the user asked to open (`open_media`), until
-   * it came: a file asked for in another conversation is not opened over
-   * this one. */
-  mediaAsked: string | null;
+  /** The last question of each kind, by who asked (`Local`'s `ask`): only
+   * its answer is taken. A file asked for (`open_media`) is forgotten when
+   * another conversation is shown: it is not opened over that one. */
+  asked: { [K in Asking]?: Record<string, number> };
 }
 
 export function initialState(): State {
@@ -661,8 +752,9 @@ export function initialState(): State {
     editHistory: null,
     checked: null,
     formatted: null,
+    picked: null,
     verify: null,
-    mediaAsked: null,
+    asked: {},
   };
 }
 
@@ -676,8 +768,8 @@ export type Effect =
   | { type: "show_file"; path: string }
   /** A file that is saved and not opened (a kind not shown), to be offered. */
   | { type: "kept_file"; path: string }
-  /** An account's push targets, for whoever waits for them. */
-  | { type: "pushers"; account: number; targets: PushTarget[] };
+  /** An account's push targets, for whoever waits for the answer to `asked`. */
+  | { type: "pushers"; asked: number; account: number; targets: PushTarget[] };
 
 /** What an event made of the state, and what it asks of the platform. */
 export interface Step {
@@ -685,8 +777,9 @@ export interface Step {
   effects: Effect[];
 }
 
-/** What `event` does to `state` (which stays as it is). */
-export function reduce(state: State, event: Event): Step {
+/** What `event` (Rust's, or the screens' own) does to `state` (which
+ * stays as it is). */
+export function reduce(state: State, event: Input): Step {
   const effects: Effect[] = [];
   const next = (changes: Partial<State>): Step => ({ state: { ...state, ...changes }, effects });
   switch (event.type) {
@@ -729,7 +822,7 @@ export function reduce(state: State, event: Event): Step {
         ...(room ? { pictures: {} } : {}),
         // A file asked for in the conversation shown before would open
         // over this one.
-        ...(room || thread !== state.openThread ? { mediaAsked: null } : {}),
+        ...(room || thread !== state.openThread ? { asked: forgotten(state, "open_media") } : {}),
         openRoom: event.room,
         openThread: thread,
         openPinned: !!event.pinned,
@@ -766,10 +859,13 @@ export function reduce(state: State, event: Event): Step {
     case "favourites":
       return next({ favourites: event.emoji });
     case "edit_history":
+      if (!answers(state, "edit_history", event.asked)) return next({});
       return next({ editHistory: { event_id: event.event_id, versions: event.versions } });
     case "checked":
+      if (!answers(state, "check", event.asked)) return next({});
       return next({ checked: { asked: event.asked, text: event.text, marks: event.marks } });
     case "formatted":
+      if (!answers(state, "format", event.asked)) return next({});
       return next({ formatted: { asked: event.asked, text: event.text, start: event.start, end: event.end } });
     case "notice":
       return next({ notice: event.text });
@@ -788,13 +884,20 @@ export function reduce(state: State, event: Event): Step {
       return next({ notice: `Not sent: ${event.text}` });
     }
     case "search_results":
+      // Only the last search's: an older one's, or the same words' in
+      // the other place (this room, all chats), come late.
+      if (!answers(state, "search", event.asked)) return next({});
       return next({ searchHits: { query: event.query, hits: event.hits } });
     case "room_details":
+      // Also after a change, by itself, with the question's number.
+      if (!answers(state, "room_details", event.asked)) return next({});
       return next({ roomDetails: event.details, roomAdmin: event.admin ?? null });
     case "recovery_key":
       return next({ recoveryKey: event.key });
     case "pushers":
-      effects.push({ type: "pushers", account: event.account, targets: event.pushers });
+      if (answers(state, "pushers", event.asked)) {
+        effects.push({ type: "pushers", asked: event.asked, account: event.account, targets: event.pushers });
+      }
       return next({});
     case "reveal":
       return next({ reveal: event.event_id });
@@ -804,6 +907,7 @@ export function reduce(state: State, event: Event): Step {
       // For the classic screens: these ask Rust per @-word (`mention`).
       return next({});
     case "mentions":
+      if (!answers(state, "mention", event.asked)) return next({});
       return next({
         mentions: {
           asked: event.asked,
@@ -814,6 +918,7 @@ export function reduce(state: State, event: Event): Step {
         },
       });
     case "forward_targets":
+      if (!answers(state, "forward_targets", event.asked)) return next({});
       return next({ forwardTargets: { query: event.query, rooms: event.rooms } });
     case "link_preview":
       return next({ linkPreviews: { ...state.linkPreviews, [event.url]: [event.title, event.description] } });
@@ -826,13 +931,41 @@ export function reduce(state: State, event: Event): Step {
       effects.push({ type: "raise" });
       return next({});
     case "media":
-      // Only the file the user asked to open (in this conversation).
-      if (state.mediaAsked !== event.event_id) return next({});
+      // Only the file the user asked to open last (in this conversation), once.
+      if (!answers(state, "open_media", event.asked)) return next({});
       effects.push({ type: "show_file", path: event.path });
-      return next({ mediaAsked: null });
+      return next({ asked: forgotten(state, "open_media") });
     case "media_kept":
+      // Offered in any case (Rust said it was saved).
       effects.push({ type: "kept_file", path: event.path });
-      return next(state.mediaAsked === event.event_id ? { mediaAsked: null } : {});
+      return next(answers(state, "open_media", event.asked) ? { asked: forgotten(state, "open_media") } : {});
+
+    // The screens' own.
+    case "ask": {
+      const cleared = Object.fromEntries(ANSWERS[event.kind].map((field) => [field, null])) as Partial<State>;
+      const asked = { ...state.asked, [event.kind]: { ...state.asked[event.kind], [event.by]: event.asked } };
+      return next({ ...cleared, asked });
+    }
+    case "forget": {
+      const cleared = Object.fromEntries(ANSWERS[event.kind].map((field) => [field, null])) as Partial<State>;
+      return next({ ...cleared, asked: forgotten(state, event.kind, event.by) });
+    }
+    case "picked":
+      if (!answers(state, "emoji", event.asked)) return next({});
+      return next({ picked: { asked: event.asked, emoji: event.emoji } });
+    case "say":
+      return next({ notice: event.text });
+    case "notice_gone":
+      return state.notice === event.text ? next({ notice: null }) : next({});
+    case "key_kept":
+      return next({ recoveryKey: null });
+    case "revealed":
+      return state.reveal === event.event_id ? next({ reveal: null }) : next({});
+    case "taken_back": {
+      const thread = event.thread ?? null;
+      const unsent = state.unsent.filter((back) => back.room !== event.room || back.thread !== thread);
+      return unsent.length === state.unsent.length ? next({}) : next({ unsent });
+    }
     default: {
       // A kind the screens do not know: Rust and the screens went apart.
       const unknown: never = event;

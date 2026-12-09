@@ -6,7 +6,7 @@
 // real one does), and the box's timers run when the test says.
 
 import { expect, test } from "nsh/test";
-import { boxAt, Composer, giveEmoji, type Place, type Widget } from "./src/composer";
+import { boxAt, Composer, type Place, type Widget } from "./src/composer";
 import type { Message } from "./src/protocol";
 
 /** A text field as the box sees one: it keeps its text and selection,
@@ -51,6 +51,13 @@ function made(room = "!a", thread: string | null = null, attached = true) {
     room,
     thread,
     act: (type, fields = {}, where) => sent.push({ ...fields, type, where }),
+    // As `bridge.ask`: a number of its own; Rust is asked all but `emoji`.
+    ask: (kind, fields, by) => {
+      const asked = ++questions;
+      if (kind !== "emoji") sent.push({ ...fields, asked, type: kind });
+      askers.push(by);
+      return asked;
+    },
     openEmoji: (asked) => pages.push(asked),
     schedule: (run) => {
       const timer = { run, stopped: false };
@@ -70,6 +77,14 @@ function made(room = "!a", thread: string | null = null, attached = true) {
   return { box, field, sent, pages, later, last };
 }
 
+/** The numbers questions are asked with, and who asked each. */
+let questions = 0;
+const askers: string[] = [];
+
+/** An emoji picked on the page for the question `asked`, as the
+ * conversation hands it to its box (`picked`). */
+const pick = (box: Composer, asked: number, emoji: string) => box.takeEmoji({ asked, emoji });
+
 const message = (event_id: string, body: string) => ({ event_id, body, sender_name: "Amy" }) as unknown as Message;
 
 test("an emoji goes to the box that asked for it, not to one that asked before and went back", () => {
@@ -79,19 +94,23 @@ test("an emoji goes to the box that asked for it, not to one that asked before a
   room.box.askEmoji();
   // The thread's box asks; the pick is for it.
   thread.box.askEmoji();
+  // Each asked as itself.
+  expect(askers.slice(-2)).toEqual(["!a\n", "!a\n$t"]);
   expect(thread.pages[0] > room.pages[0]).toBe(true);
-  giveEmoji(thread.pages[0], "🦋");
+  // Every box hears of it; only the one that asked takes it.
+  pick(room.box, thread.pages[0], "🦋");
+  pick(thread.box, thread.pages[0], "🦋");
   expect(thread.field.text).toBe("🦋");
   expect(room.field.text).toBe("");
   expect(thread.sent.filter((action) => action.type === "used_emoji")).toHaveLength(1);
   expect(room.sent.filter((action) => action.type === "used_emoji")).toHaveLength(0);
   // Taken once: the same pick again puts nothing more in.
-  giveEmoji(thread.pages[0], "🦋");
+  pick(thread.box, thread.pages[0], "🦋");
   expect(thread.field.text).toBe("🦋");
   // The room's own question is still open; it goes in at the selection.
   room.field.type("ab");
   room.field.select(1, 1);
-  giveEmoji(room.pages[0], "🐝");
+  pick(room.box, room.pages[0], "🐝");
   expect(room.field.text).toBe("a🐝b");
   room.box.dispose();
   thread.box.dispose();
@@ -271,6 +290,6 @@ test("the box of a conversation is found by it until it goes, and takes nothing 
   box.askEmoji();
   box.dispose();
   expect(boxAt({ room: "!c", thread: "$x" })).toBe(undefined);
-  giveEmoji(pages[0], "🦋");
+  pick(box, pages[0], "🦋");
   expect(field.text).toBe("");
 });
