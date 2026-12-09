@@ -453,10 +453,17 @@ final class Store: ObservableObject {
         act("forward", ["event_id": eventId, "room": room])
     }
 
-    /// The draft of a room or thread, and keeping one.
+    /// The draft of a room or thread, and keeping one. A command with a
+    /// secret in it (`/recover` and the recovery key) is not left in a
+    /// file, as core's `drafts::keepable` says for the other screens.
     func draft(_ key: String) -> String { drafts[key] ?? "" }
     func keepDraft(_ key: String, _ text: String) {
-        if text.isEmpty { drafts.removeValue(forKey: key) } else { drafts[key] = text }
+        let secret = text.drop(while: { $0.isWhitespace }).hasPrefix("/recover")
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || secret {
+            drafts.removeValue(forKey: key)
+        } else {
+            drafts[key] = text
+        }
         keep(drafts: drafts)
     }
 
