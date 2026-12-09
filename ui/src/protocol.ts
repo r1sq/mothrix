@@ -106,6 +106,35 @@ export type Kind =
   | "ReadMarker"
   | { Poll: Poll };
 
+/** What can be done to a message (Rust's `message::Offered`). */
+export interface Offered {
+  reply: boolean;
+  react: boolean;
+  edit: boolean;
+  delete: boolean;
+  /** It is a picture or file to open. */
+  open_media: boolean;
+  /** Its text has a link to open (`link`). */
+  open_link: boolean;
+  copy: boolean;
+  /** Part of its text can be selected to copy. */
+  select: boolean;
+  /** Its text has a code block to copy alone (`code`). */
+  copy_code: boolean;
+  pin: boolean;
+  forward: boolean;
+  /** Its thread can be opened (not from inside a thread). */
+  thread: boolean;
+  /** It is a poll that still runs: it can be voted in. */
+  vote: boolean;
+  /** It is a poll of one's own that still runs. */
+  end_poll: boolean;
+  /** It was edited: its versions can be shown. */
+  history: boolean;
+  /** It has reactions: who gave each can be shown. */
+  reactions: boolean;
+}
+
 export interface Message {
   key: string;
   event_id: string;
@@ -121,7 +150,8 @@ export interface Message {
   code: string;
   /** What Open link opens (Rust's `message::link`; a mail address too). */
   link: string | null;
-  /** The link whose preview is shown under it, and asked for. */
+  /** The link whose preview is shown under it, and asked for; null where
+   * the preferences want no previews (Rust decides). */
   preview_link: string | null;
   /** It goes on under the name above it: sender and time are not shown again. */
   continues: boolean;
@@ -141,8 +171,17 @@ export interface Message {
   reply: [string, string] | null;
   reply_to: string;
   read_by: string[];
+  /** The line under it that says who read it, in Rust's words and as the
+   * preferences want it ("✓ read by Amy, Ben"); null where none is shown. */
+  read_by_line: string | null;
   thread: [number, [string, string] | null] | null;
-  can: Record<string, boolean>;
+  /** Under a message that a thread started at, in Rust's words: how many
+   * replies ("3 replies"), and the newest with who wrote it ("Ben: me
+   * too"; empty where it is not known). */
+  thread_line: [string, string] | null;
+  /** What can be done to it (Rust's `message::offered`): each a menu entry,
+   * but `vote`, which the poll's answers are. */
+  can: Offered;
   /** Its picture, once Rust sent it (set by the conversation, not by Rust). */
   picture?: string;
 }
@@ -424,7 +463,8 @@ export type Event =
   | { type: "picture"; event_id: string; url: string }
   | { type: "avatar"; room: string; url: string }
   | { type: "link_preview"; url: string; title: string; description: string }
-  | { type: "typing"; room: string; names: string[] }
+  // Who is writing, as the conversation says it ("" when nobody is).
+  | { type: "typing"; room: string; line: string }
   | { type: "notice"; text: string }
   | ({ type: "settings" } & Settings)
   | { type: "verify"; state: Verify | null }
@@ -495,7 +535,8 @@ export interface State {
   /** The rooms' pictures by room key (an account's own by its user id),
    * as `data:` addresses. */
   avatars: Record<string, string>;
-  typing: string[];
+  /** Who is writing in the open room, in Rust's words ("" when nobody is). */
+  typing: string;
   settings: Settings | null;
   signIn: SignIn;
   favourites: string[];
@@ -550,7 +591,7 @@ export function initialState(): State {
     items: [],
     pictures: {},
     avatars: {},
-    typing: [],
+    typing: "",
     settings: null,
     signIn: { busy: false, error: null, lines: [] },
     favourites: [],
@@ -644,7 +685,7 @@ export function reduce(state: State, event: Event): Step {
         openThread: thread,
         openPinned: !!event.pinned,
         draft: { room: event.room, thread, text: event.draft ?? "" },
-        typing: [],
+        typing: "",
         opened: state.opened + 1,
       });
     }
@@ -662,7 +703,7 @@ export function reduce(state: State, event: Event): Step {
     case "picture":
       return next({ pictures: { ...state.pictures, [event.event_id]: event.url } });
     case "typing":
-      return event.room === state.openRoom ? next({ typing: event.names }) : next({});
+      return event.room === state.openRoom ? next({ typing: event.line }) : next({});
     case "settings": {
       const { type: _, ...settings } = event;
       // Pictures switched off: the ones loaded are not shown any more

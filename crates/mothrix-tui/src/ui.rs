@@ -766,13 +766,7 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
                 .alignment(Alignment::Right),
         );
     }
-    if !app.state.typing.is_empty() {
-        let who = match &app.state.typing[..] {
-            [one] => format!("{one} is writing…"),
-            [one, two] => format!("{one} and {two} are writing…"),
-            [one, rest @ ..] => format!("{one} and {} others are writing…", rest.len()),
-            [] => String::new(),
-        };
+    if let Some(who) = crate::message::typing_line(&app.state.typing) {
         let room = (area.width as usize).saturating_sub(JUMP_LABEL.width() + 6);
         block = block.title_bottom(Line::from(Span::styled(
             format!(" {} ", fit(&who, room)),

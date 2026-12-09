@@ -3,7 +3,9 @@
 // A conversation (a room, a thread of it, or its pinned messages):
 // messages as bubbles (own ones on the right), grouped by sender, with
 // replies, reactions, pictures and files; the message box below.
-// Long-pressing a message offers what Rust says can be done to it.
+// Long-pressing a message (a right click on the desktop) offers what Rust
+// says can be done to it. What each row holds is `rows.ts`'s; this lays
+// it out.
 
 import {
   Clipboard,
@@ -46,6 +48,7 @@ import {
 } from "./bridge";
 import { Composer, type Mode } from "./composer";
 import { ItemMenu } from "./Menu";
+import { chosen, endPoll, rowOf, type Badges, type Does, type Question, type Row } from "./rows";
 import { MessageBox } from "./MessageBox";
 import { Page } from "./Page";
 import { clock, day } from "./format";
@@ -90,8 +93,9 @@ function react(m: Message, key: string) {
 /** Links whose preview was asked for (Rust asks the server once too). */
 const previewsAsked = new Set<string>();
 
+/** A link's preview; Rust sends `preview_link` only where previews are
+ * wanted. */
 function LinkCard(props: { url: string; own: boolean }) {
-  if (settings()?.prefs.link_previews === false) return null;
   if (!previewsAsked.has(props.url)) {
     previewsAsked.add(props.url);
     act("preview_link", { url: props.url });
@@ -237,24 +241,198 @@ function Reactions(props: { message: Message; own: boolean }) {
   );
 }
 
-/** Who read up to a message: a few names, then how many more. */
-function readers(names: string[]): string {
-  return names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} +${names.length - 3}`;
+/** What a row's entry or button does, carried out. */
+function carry(does: Does, m: Message, props: { onMode: (mode: Mode) => void; onPage: (page: Subpage) => void }) {
+  switch (does.type) {
+    case "react":
+      return react(m, does.key);
+    case "page":
+      return props.onPage(does.page);
+    case "mode":
+      return props.onMode(does.mode);
+    case "act":
+      return act(does.action, does.fields);
+    case "copy":
+      return void Clipboard.writeText(does.text);
+    case "open_url":
+      return openUrl(does.url);
+    case "open_media":
+      return openMedia(does.event_id);
+    case "who_reacted":
+      return showReactions(m);
+    case "ask":
+      return void ask(does.question, m, props);
+  }
 }
 
-async function confirmDelete(m: Message) {
+async function ask(question: Question, m: Message, props: { onMode: (mode: Mode) => void; onPage: (page: Subpage) => void }) {
   const answer = await AlertDialog.show({
-    title: "Delete this message?",
-    description: "It goes for everyone in the room.",
+    title: question.title,
+    description: question.description,
     actions: [
       { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "delete", label: "Delete", role: "destructive" },
+      { id: "yes", label: question.yes, role: "destructive" },
     ],
   });
-  if (answer.action === "delete") act("delete", { event_id: m.event_id });
+  if (answer.action === "yes") carry(question.then, m, props);
 }
 
-function Bubble(props: {
+/** What is shown beside a message's time: pinned, a warning, edited. */
+function BadgeLine(props: { badges: Badges; faint: string; class?: string }) {
+  const b = props.badges;
+  return (
+    <View class={`flex-row flex-wrap justify-end items-center gap-1 ${props.class ?? ""}`}>
+      {b.pinned ? <Text class={`text-[11px] ${props.faint}`}>📌</Text> : null}
+      {b.warning ? <Text class="text-[11px] text-destructive">{`⚠ ${b.warning}`}</Text> : null}
+      {b.edited ? <Text class={`text-[11px] ${props.faint}`}>edited</Text> : null}
+      <Text class={`text-[11px] ${b.failed ? "text-destructive" : props.faint}`}>{b.status}</Text>
+    </View>
+  );
+}
+
+/** A bubble of words or a file. */
+function Bubble(props: { message: Message; row: Row; marked: boolean }) {
+  const m = props.message;
+  const own = m.is_own;
+  const textClass = own ? "text-primary-foreground" : "text-foreground";
+  const faint = own ? "text-primary-foreground/70" : "text-muted-foreground";
+  return (
+    <View
+      class={`px-3.5 py-2 ${bubbleClass(own)} ${m.pending ? "opacity-60" : ""} ${props.marked ? "border-2 border-primary" : ""}`}
+      style={{ maxWidth: bubbleWidth() }}
+    >
+      {m.reply ? (
+        <View
+          role="button"
+          onPress={() => m.reply_to && act("reveal", { event_id: m.reply_to })}
+          class={`border-l-2 pl-2 mb-1 ${own ? "border-primary-foreground/60" : "border-primary"}`}
+        >
+          <Text class={`line-clamp-1 text-[12px] font-semibold ${own ? "text-primary-foreground" : "text-primary"}`}>
+            {m.reply[0]}
+          </Text>
+          <Text class={`line-clamp-2 text-[13px] ${faint}`}>{m.reply[1]}</Text>
+        </View>
+      ) : null}
+      <Folded class={own ? "text-primary-foreground/80" : "text-primary"}>{m.kind === "Media" ? (
+        <View role="button" onPress={() => openMedia(m.event_id)} class="flex-row items-center gap-2.5">
+          <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
+            <Text class="text-[18px]">{m.image ? "🖼" : m.voice ? "🎤" : "📄"}</Text>
+          </View>
+          <View class="shrink">
+            <Text class={`line-clamp-2 text-[15px] font-medium ${textClass}`}>{m.body}</Text>
+            <Text class={`text-[12px] ${faint}`}>{m.image ? "loading picture…" : "tap to open"}</Text>
+          </View>
+        </View>
+      ) : m.kind === "Emote" ? (
+        <Text class={`text-[16px] italic ${textClass}`}>* {m.sender_name} {m.body}</Text>
+      ) : m.blocks.length ? (
+        <Blocks blocks={m.blocks} own={own} />
+      ) : (
+        <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
+      )}</Folded>
+      {m.preview_link ? <LinkCard url={m.preview_link} own={own} /> : null}
+      <BadgeLine badges={props.row.badges} faint={faint} class="mt-0.5" />
+    </View>
+  );
+}
+
+const bubbleClass = (own: boolean) =>
+  own ? "bg-primary rounded-[20px] rounded-br-md" : "bg-card rounded-[20px] rounded-bl-md border border-border";
+
+/** How wide a bubble may be. */
+const bubbleWidth = () => Math.round(Math.min(paneWidth(), 900) * 0.78);
+
+/** A picture filling its bubble; a tap shows it whole. */
+function Picture(props: { message: Message; row: Row; src: string; marked: boolean }) {
+  const m = props.message;
+  const own = m.is_own;
+  const width = Math.min(bubbleWidth(), 260);
+  const faint = own ? "text-primary-foreground/70" : "text-muted-foreground";
+  return (
+    <View
+      role="button"
+      onPress={() => openMedia(m.event_id)}
+      class={`overflow-hidden ${bubbleClass(own)} ${props.marked ? "border-2 border-primary" : ""}`}
+      style={{ width }}
+    >
+      <Image src={props.src} style={{ width, height: 260, objectFit: "cover" }} />
+      {m.caption ? (
+        <Text class={`px-3.5 pt-2 text-[16px] ${own ? "text-primary-foreground" : "text-foreground"}`}>{m.caption}</Text>
+      ) : null}
+      <BadgeLine badges={props.row.badges} faint={faint} class="px-3.5 pb-1.5 pt-1" />
+    </View>
+  );
+}
+
+function PollCard(props: { message: Message; row: Row; poll: Poll; vote: boolean; end: boolean; onEnd: () => void }) {
+  const poll = props.poll;
+  const total = Math.max(1, poll.voter_count);
+  const shown = poll.results_visible || poll.is_ended;
+  return (
+    <View class="w-[85%] rounded-[20px] bg-card border border-border p-3.5 gap-2">
+      <Text class="text-[12px] font-semibold" style={{ color: props.message.sender_color }}>
+        {props.message.sender_name} ·{" "}
+        {poll.is_ended ? "poll ended" : poll.max_selections > 1 ? "poll, several answers" : "poll"}
+      </Text>
+      <Text class="text-[17px] font-semibold text-foreground">{poll.question}</Text>
+      {poll.answers.map((answer) => {
+        const share = shown ? answer.voters.length / total : 0;
+        return (
+          <View
+            role="button"
+            onPress={() => props.vote && act("vote", { event_id: props.message.event_id, answer: answer.id })}
+            class={`rounded-xl border overflow-hidden ${answer.self_voted ? "border-primary" : "border-border"}`}
+          >
+            <View class="absolute left-0 top-0 bottom-0 bg-primary/25" style={{ width: `${Math.round(share * 100)}%` }} />
+            <View class="flex-row items-center justify-between gap-2 px-3 py-2.5">
+              <View class="shrink">
+                <Text class={`text-[16px] text-foreground ${answer.is_winner && poll.is_ended ? "font-semibold" : ""}`}>
+                  {answer.self_voted ? "✓ " : ""}
+                  {answer.text}
+                </Text>
+                {/* Who voted for it, as far as the room may see. */}
+                {answer.voters.length ? (
+                  <Text class="text-[12px] text-muted-foreground line-clamp-2">{answer.voters.join(", ")}</Text>
+                ) : null}
+              </View>
+              {shown ? <Text class="text-[14px] text-muted-foreground">{answer.voters.length}</Text> : null}
+            </View>
+          </View>
+        );
+      })}
+      <View class="flex-row justify-between items-center">
+        <Text class="text-[12px] text-muted-foreground">
+          {poll.voter_count} {poll.voter_count === 1 ? "vote" : "votes"}
+          {shown ? "" : " · results when it ends"}
+        </Text>
+        {props.end ? (
+          <View role="button" onPress={props.onEnd}>
+            <Text class="text-[13px] font-semibold text-primary">End poll</Text>
+          </View>
+        ) : null}
+      </View>
+      <BadgeLine badges={props.row.badges} faint="text-muted-foreground" />
+    </View>
+  );
+}
+
+/** A line in the middle (a join, a deleted or unreadable message), with
+ * a warning where it has one. */
+function Line(props: { row: Row; text: string }) {
+  const b = props.row.badges;
+  return (
+    <View class="items-center">
+      <Text class="text-[12px] text-muted-foreground text-center">{props.text}</Text>
+      {b.warning || b.pinned ? (
+        <BadgeLine badges={{ ...b, status: "" }} faint="text-muted-foreground" />
+      ) : null}
+    </View>
+  );
+}
+
+/** A message as its row says (`rows.ts`): what it is, its menu, and the
+ * reactions, read receipts and thread under it, for every kind alike. */
+function MessageRow(props: {
   message: Message;
   first: boolean;
   picture?: string;
@@ -263,261 +441,68 @@ function Bubble(props: {
   onPage: (page: Subpage) => void;
 }) {
   const m = props.message;
+  const row = rowOf(m, { picture: props.picture, favourites: favourites() });
+  const shape = row.shape;
+  if (shape.kind === "date") return <Centered text={shape.text} pill />;
+  if (shape.kind === "marker") {
+    return (
+      <View class="flex-row items-center gap-2 px-4 py-2">
+        <View class="flex-1 h-px bg-primary" />
+        <Text class="text-[11px] font-semibold text-primary">NEW</Text>
+        <View class="flex-1 h-px bg-primary" />
+      </View>
+    );
+  }
   const own = m.is_own;
-  const menu = () => {
-    const can = m.can;
-    const entries: any[] = [];
-    if (can.react) {
-      entries.push({
-        id: "reactions",
-        label: "",
-        inline: true,
-        items: favourites()
-          .slice(0, 6)
-          .map((emoji) => ({ id: `react:${emoji}`, label: emoji })),
-      });
-      entries.push({ id: "emoji", label: "More reactions…", icon: "face.smiling" });
-    }
-    if (can.reply) entries.push({ id: "reply", label: "Reply", icon: "arrowshape.turn.up.left" });
-    if (m.reactions.length) entries.push({ id: "reactions", label: "Who reacted", icon: "face.smiling" });
-    if (can.thread) entries.push({ id: "thread", label: m.thread ? "Open thread" : "Reply in thread", icon: "bubble.left.and.bubble.right" });
-    if (can.edit) entries.push({ id: "edit", label: "Edit", icon: "pencil" });
-    if (can.copy) entries.push({ id: "copy", label: "Copy", icon: "doc.on.doc" });
-    if (can.select) entries.push({ id: "select", label: "Select text", icon: "selection.pin.in.out" });
-    if (can.copy_code) entries.push({ id: "code", label: "Copy code", icon: "chevron.left.forwardslash.chevron.right" });
-    if (can.open_link) entries.push({ id: "link", label: "Open link", icon: "link" });
-    if (can.history) entries.push({ id: "edits", label: "Earlier versions", icon: "clock.arrow.circlepath" });
-    if (can.forward) entries.push({ id: "forward", label: "Forward…", icon: "arrowshape.turn.up.right" });
-    if (can.open_media) entries.push({ id: "open", label: "Open", icon: "arrow.up.forward.square" });
-    if (can.pin) entries.push({ id: "pin", label: m.pinned ? "Unpin" : "Pin", icon: m.pinned ? "pin.slash" : "pin" });
-    if (can.delete) entries.push({ id: "delete", label: "Delete", icon: "trash", destructive: true });
-    return entries;
-  };
-  const choose = ({ id }: { id: string }) => {
-    if (id.startsWith("react:")) react(m, id.slice(6));
-    else if (id === "emoji") props.onPage({ name: "emoji", event_id: m.event_id });
-    else if (id === "forward") props.onPage({ name: "forward", event_id: m.event_id });
-    else if (id === "reply") props.onMode({ reply: m });
-    else if (id === "reactions") showReactions(m);
-    else if (id === "edit") props.onMode({ edit: m });
-    else if (id === "thread") act("open_thread", { event_id: m.event_id });
-    else if (id === "copy") void Clipboard.writeText(m.copy);
-    else if (id === "select") props.onPage({ name: "text", body: m.copy });
-    else if (id === "code") void Clipboard.writeText(m.code);
-    else if (id === "link") {
-      // The address Rust says "open link" opens (a mail address too).
-      if (m.link) openUrl(m.link);
-    } else if (id === "edits") props.onPage({ name: "edits", event_id: m.event_id });
-    else if (id === "open") openMedia(m.event_id);
-    else if (id === "pin") act("toggle_pin", { event_id: m.event_id });
-    else if (id === "delete") void confirmDelete(m);
-  };
-  const bubbleClass = own
-    ? "bg-primary rounded-[20px] rounded-br-md"
-    : "bg-card rounded-[20px] rounded-bl-md border border-border";
-  const textClass = own ? "text-primary-foreground" : "text-foreground";
-  const faint = own ? "text-primary-foreground/70" : "text-muted-foreground";
-  const width = Math.round(Math.min(paneWidth(), 900) * 0.78);
-  const picture = m.image && props.picture;
+  const run = (does: Does) => carry(does, m, props);
+  const body =
+    shape.kind === "picture" ? (
+      <Picture message={m} row={row} src={shape.src} marked={props.marked} />
+    ) : shape.kind === "poll" ? (
+      <PollCard message={m} row={row} poll={shape.poll} vote={shape.vote} end={shape.end} onEnd={() => run(endPoll(m))} />
+    ) : shape.kind === "line" ? (
+      <Line row={row} text={shape.text} />
+    ) : (
+      <Bubble message={m} row={row} marked={props.marked} />
+    );
+  const line = shape.kind === "line";
+  const side = line ? "items-center" : own && shape.kind !== "poll" ? "items-end" : "items-start";
+  const gap = line ? "px-6 py-2" : `px-3 ${props.first || shape.kind === "poll" ? "pt-2.5" : "pt-0.5"}`;
   return (
-    <View class={`px-3 ${props.first ? "pt-2.5" : "pt-0.5"} ${own ? "items-end" : "items-start"}`}>
-      {!own && props.first ? (
+    <View class={`${gap} ${side}`}>
+      {!own && props.first && (shape.kind === "bubble" || shape.kind === "picture") ? (
         <Text class="text-[12px] font-semibold ml-3 mb-0.5" style={{ color: m.sender_color || colorOf(m.sender_name) }}>
           {m.sender_name}
         </Text>
       ) : null}
-      <ItemMenu
-        items={menu()}
-        onSelect={choose}
-        trigger={
-          picture ? (
-            // A picture fills its bubble; a tap shows it whole.
-            <View
-              role="button"
-              onPress={() => openMedia(m.event_id)}
-              class={`overflow-hidden ${own ? "rounded-[20px] rounded-br-md" : "rounded-[20px] rounded-bl-md"} ${bubbleClass}`}
-              style={{ width: Math.min(width, 260) }}
-            >
-              <Image src={picture} style={{ width: Math.min(width, 260), height: 260, objectFit: "cover" }} />
-              {m.caption ? (
-                <Text class={`px-3.5 pt-2 text-[16px] ${textClass}`}>{m.caption}</Text>
-              ) : null}
-              <Text class={`px-3.5 pb-1.5 pt-1 text-[11px] text-right ${faint}`}>{clock(m.ts_ms)}</Text>
-            </View>
-          ) : (
-            <View
-              class={`px-3.5 py-2 ${bubbleClass} ${m.pending ? "opacity-60" : ""} ${props.marked ? "border-2 border-primary" : ""}`}
-              style={{ maxWidth: width }}
-            >
-              {m.reply ? (
-                <View
-                  role="button"
-                  onPress={() => m.reply_to && act("reveal", { event_id: m.reply_to })}
-                  class={`border-l-2 pl-2 mb-1 ${own ? "border-primary-foreground/60" : "border-primary"}`}
-                >
-                  <Text class={`line-clamp-1 text-[12px] font-semibold ${own ? "text-primary-foreground" : "text-primary"}`}>
-                    {m.reply[0]}
-                  </Text>
-                  <Text class={`line-clamp-2 text-[13px] ${faint}`}>{m.reply[1]}</Text>
-                </View>
-              ) : null}
-              <Folded class={own ? "text-primary-foreground/80" : "text-primary"}>{m.kind === "Media" ? (
-                <View role="button" onPress={() => openMedia(m.event_id)} class="flex-row items-center gap-2.5">
-                  <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
-                    <Text class="text-[18px]">{m.image ? "🖼" : m.voice ? "🎤" : "📄"}</Text>
-                  </View>
-                  <View class="shrink">
-                    <Text class={`line-clamp-2 text-[15px] font-medium ${textClass}`}>{m.body}</Text>
-                    <Text class={`text-[12px] ${faint}`}>{m.image ? "loading picture…" : "tap to open"}</Text>
-                  </View>
-                </View>
-              ) : m.kind === "Emote" ? (
-                <Text class={`text-[16px] italic ${textClass}`}>* {m.sender_name} {m.body}</Text>
-              ) : m.blocks.length ? (
-                <Blocks blocks={m.blocks} own={own} />
-              ) : (
-                <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
-              )}</Folded>
-              {m.preview_link ? <LinkCard url={m.preview_link} own={own} /> : null}
-              <View class="flex-row justify-end items-center gap-1 mt-0.5">
-                {m.pinned ? <Text class={`text-[11px] ${faint}`}>📌</Text> : null}
-                {m.warning ? <Text class="text-[11px] text-destructive">⚠ {m.warning}</Text> : null}
-                {m.edited ? <Text class={`text-[11px] ${faint}`}>edited</Text> : null}
-                <Text class={`text-[11px] ${m.failed ? "text-destructive" : faint}`}>
-                  {m.failed ? "not sent" : m.pending ? "sending…" : clock(m.ts_ms)}
-                </Text>
-              </View>
-            </View>
-          )
-        }
-      />
-      {m.reactions.length ? <Reactions message={m} own={own} /> : null}
-      {m.read_by.length && settings()?.prefs.read_receipts !== false ? (
-        <Text class={`mt-0.5 mx-3 text-[11px] text-muted-foreground line-clamp-1 ${own ? "text-right" : ""}`}>
-          {settings()?.prefs.read_receipts_count
-            ? `✓ read by ${m.read_by.length} ${m.read_by.length === 1 ? "person" : "people"}`
-            : `✓ read by ${readers(m.read_by)}`}
-        </Text>
-      ) : null}
-      {m.thread ? (
-        <View role="button" onPress={() => act("open_thread", { event_id: m.event_id })} class="mt-1 mx-3 flex-row gap-1">
-          <Text class="text-[13px] font-semibold text-primary">
-            {m.thread[0]} {m.thread[0] === 1 ? "reply" : "replies"}
-          </Text>
-          {m.thread[1] ? (
-            <Text class="line-clamp-1 shrink text-[13px] text-muted-foreground">
-              · {m.thread[1][0]}: {m.thread[1][1]}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-function PollCard(props: { message: Message }) {
-  const poll = (props.message.kind as { Poll: Poll }).Poll;
-  const total = Math.max(1, poll.voter_count);
-  const shown = poll.results_visible || poll.is_ended;
-  const end = async () => {
-    const answer = await AlertDialog.show({
-      title: "End this poll?",
-      description: "Nobody can vote any more, and everyone sees the results.",
-      actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "end", label: "End poll", role: "destructive" },
-      ],
-    });
-    if (answer.action === "end") act("end_poll", { event_id: props.message.event_id });
-  };
-  return (
-    <View class="px-3 pt-2.5 items-start">
-      <View class="w-[85%] rounded-[20px] bg-card border border-border p-3.5 gap-2">
-        <Text class="text-[12px] font-semibold" style={{ color: props.message.sender_color }}>
-          {props.message.sender_name} ·{" "}
-          {poll.is_ended ? "poll ended" : poll.max_selections > 1 ? "poll, several answers" : "poll"}
-        </Text>
-        <Text class="text-[17px] font-semibold text-foreground">{poll.question}</Text>
-        {poll.answers.map((answer) => {
-          const share = shown ? answer.voters.length / total : 0;
-          return (
-            <View
-              role="button"
-              onPress={() => !poll.is_ended && act("vote", { event_id: props.message.event_id, answer: answer.id })}
-              class={`rounded-xl border overflow-hidden ${answer.self_voted ? "border-primary" : "border-border"}`}
-            >
-              <View class="absolute left-0 top-0 bottom-0 bg-primary/25" style={{ width: `${Math.round(share * 100)}%` }} />
-              <View class="flex-row items-center justify-between gap-2 px-3 py-2.5">
-                <View class="shrink">
-                  <Text class={`text-[16px] text-foreground ${answer.is_winner && poll.is_ended ? "font-semibold" : ""}`}>
-                    {answer.self_voted ? "✓ " : ""}
-                    {answer.text}
-                  </Text>
-                  {/* Who voted for it, as far as the room may see. */}
-                  {(shown || answer.voters.length) && answer.voters.length ? (
-                    <Text class="text-[12px] text-muted-foreground line-clamp-2">{answer.voters.join(", ")}</Text>
-                  ) : null}
-                </View>
-                {shown ? <Text class="text-[14px] text-muted-foreground">{answer.voters.length}</Text> : null}
-              </View>
-            </View>
-          );
-        })}
-        <View class="flex-row justify-between items-center">
-          <Text class="text-[12px] text-muted-foreground">
-            {poll.voter_count} {poll.voter_count === 1 ? "vote" : "votes"}
-            {shown ? "" : " · results when it ends"}
-          </Text>
-          {props.message.can.end_poll && !poll.is_ended ? (
-            <View role="button" onPress={end}>
-              <Text class="text-[13px] font-semibold text-primary">End poll</Text>
-            </View>
-          ) : null}
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function Row(props: {
-  message: Message;
-  first: boolean;
-  picture?: string;
-  marked: boolean;
-  onMode: (mode: Mode) => void;
-  onPage: (page: Subpage) => void;
-}) {
-  const m = props.message;
-  if (typeof m.kind === "object") return <PollCard message={m} />;
-  switch (m.kind) {
-    case "DateDivider":
-      return <Centered text={m.body || day(m.ts_ms)} pill />;
-    case "ReadMarker":
-      return (
-        <View class="flex-row items-center gap-2 px-4 py-2">
-          <View class="flex-1 h-px bg-primary" />
-          <Text class="text-[11px] font-semibold text-primary">NEW</Text>
-          <View class="flex-1 h-px bg-primary" />
-        </View>
-      );
-    case "State":
-      return <Centered text={m.body} />;
-    case "Redacted":
-      return <Centered text={`${m.sender_name} deleted a message`} />;
-    case "Undecryptable":
-      return <Centered text={`${m.sender_name}: could not decrypt this message yet`} />;
-    default:
-      return (
-        <Bubble
-          message={m}
-          first={props.first}
-          picture={props.picture}
-          marked={props.marked}
-          onMode={props.onMode}
-          onPage={props.onPage}
+      {row.menu.length ? (
+        <ItemMenu
+          items={row.menu}
+          onSelect={({ id }) => {
+            const does = chosen(row.menu, id);
+            if (does) run(does);
+          }}
+          trigger={body}
         />
-      );
-  }
+      ) : (
+        body
+      )}
+      {row.reactions.length ? <Reactions message={m} own={own} /> : null}
+      {row.readBy ? (
+        <Text class={`mt-0.5 mx-3 text-[11px] text-muted-foreground line-clamp-1 ${own ? "text-right" : ""}`}>
+          {row.readBy}
+        </Text>
+      ) : null}
+      {row.thread ? (
+        <View role="button" onPress={() => row.thread && run(row.thread.does)} class="mt-1 mx-3 flex-row gap-1">
+          <Text class="text-[13px] font-semibold text-primary">{row.thread.replies}</Text>
+          {row.thread.newest ? (
+            <Text class="line-clamp-1 shrink text-[13px] text-muted-foreground">{`· ${row.thread.newest}`}</Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 export function Conversation(props: {
@@ -539,10 +524,8 @@ export function Conversation(props: {
       });
   const title = () =>
     props.thread ? (pinnedView ? "Pinned" : "Thread") : roomOf(props.room)?.name ?? "";
-  const subtitle = () => {
-    const names = typing();
-    return names.length ? `${names.join(", ")} ${names.length === 1 ? "is" : "are"} writing…` : "";
-  };
+  // Who is writing, in Rust's words.
+  const subtitle = () => typing();
   // In reading order, with the pictures that came. nsh 0.8 redraws a
   // row only for a new item object: a message whose picture came is a
   // copy with it.
@@ -673,7 +656,7 @@ export function Conversation(props: {
               ) : (
                 shown().map((m) => (
                   <View onLayout={({ bounds }) => m.event_id && rowTop.set(m.event_id, bounds.origin.y)}>
-                    <Row
+                    <MessageRow
                       message={m}
                       first={firsts().has(keyOf(m))}
                       picture={m.picture}

@@ -3,7 +3,8 @@
 //! The rules about one message, alike in both front ends: what can be
 //! done to it, what "copy" takes, which link "open link" opens, which
 //! poll answers a vote sends, what a new poll needs, who an @-word is
-//! for and which mentions go out with a text.
+//! for and which mentions go out with a text; and the words said around
+//! messages (who read one, its thread, who is writing).
 
 use crate::model::{Item, ItemKind, Member, Poll};
 
@@ -37,6 +38,8 @@ pub struct Offered {
     pub end_poll: bool,
     /// It was edited: its versions can be shown.
     pub history: bool,
+    /// It has reactions: who gave each can be shown.
+    pub reactions: bool,
 }
 
 /// What can be done to `item`; `in_thread`: a thread (or the pinned
@@ -70,6 +73,7 @@ pub fn offered(item: &Item, in_thread: bool) -> Offered {
         vote: matches!(&item.kind, ItemKind::Poll(poll) if !poll.is_ended),
         end_poll: matches!(&item.kind, ItemKind::Poll(poll) if item.is_own && !poll.is_ended),
         history: item.edited && alive && !item.event_id.is_empty(),
+        reactions: alive && !item.reactions.is_empty(),
     }
 }
 
@@ -318,9 +322,10 @@ pub fn continues(items: &[Item], show_room_events: bool) -> Vec<bool> {
         .collect()
 }
 
-/// A message's words in one line, as a list or a notification shows
-/// them: without the quote a reply carries, without Markdown's marks and
-/// a code block's fences, its lines joined by spaces.
+/// How many names a line of them (who read a message, who reacted so)
+/// shows before "+N"; the rest show where the whole message is shown.
+pub const NAMES_SHOWN: usize = 3;
+
 /// The line under a message that says it was read, as a number when the
 /// names would be too many to read (`read_receipts_count`): "✓ read by
 /// 12 people". Nothing when nobody has read it.
@@ -332,6 +337,72 @@ pub fn read_by_count(readers: usize) -> Option<String> {
     }
 }
 
+/// The line under a message that says who read it, by name: "✓ read by
+/// Amy, Ben, Cleo", with every one of `names` (`all`) or the first
+/// [`NAMES_SHOWN`], and then how many more there are ("+2"). Nothing when
+/// nobody has read it.
+pub fn read_by_names(names: &[String], all: bool) -> Option<(String, Option<String>)> {
+    if names.is_empty() {
+        return None;
+    }
+    let shown = if all {
+        names.len()
+    } else {
+        names.len().min(NAMES_SHOWN)
+    };
+    let more = (shown < names.len()).then(|| format!("+{}", names.len() - shown));
+    Some((format!("✓ read by {}", names[..shown].join(", ")), more))
+}
+
+/// The line under a message that says who read it, in one line as the
+/// preferences want it: none where read receipts are not shown
+/// (`read_receipts`), how many (`read_receipts_count`), else the first
+/// names and how many more ("✓ read by Amy, Ben, Cleo +2").
+pub fn read_by_line(names: &[String], prefs: &crate::prefs::Prefs) -> Option<String> {
+    if !prefs.read_receipts {
+        None
+    } else if prefs.read_receipts_count {
+        read_by_count(names.len())
+    } else {
+        read_by_names(names, false).map(|(line, more)| match more {
+            Some(more) => format!("{line} {more}"),
+            None => line,
+        })
+    }
+}
+
+/// What is said under a message that a thread started at: how many
+/// replies it has ("1 reply", "3 replies"), and who wrote the newest one
+/// with its words ("Ben: me too"; the name alone where it has none; empty
+/// where that is not known).
+pub fn thread_line(replies: u32, newest: Option<&(String, String)>) -> (String, String) {
+    let count = match replies {
+        1 => "1 reply".to_owned(),
+        count => format!("{count} replies"),
+    };
+    let newest = match newest {
+        Some((name, text)) if !text.is_empty() => format!("{name}: {text}"),
+        Some((name, _)) => name.clone(),
+        None => String::new(),
+    };
+    (count, newest)
+}
+
+/// Who is writing in the open room, as the conversation says it: "Amy is
+/// writing…", "Amy and Ben are writing…", "Amy and 2 others are
+/// writing…". Nothing when nobody is.
+pub fn typing_line(names: &[String]) -> Option<String> {
+    match names {
+        [] => None,
+        [one] => Some(format!("{one} is writing…")),
+        [one, two] => Some(format!("{one} and {two} are writing…")),
+        [one, rest @ ..] => Some(format!("{one} and {} others are writing…", rest.len())),
+    }
+}
+
+/// A message's words in one line, as a list or a notification shows
+/// them: without the quote a reply carries, without Markdown's marks and
+/// a code block's fences, its lines joined by spaces.
 pub fn one_line(body: &str) -> String {
     let body = crate::convert::reply_fallback(body).map_or(body, |fallback| fallback.rest);
     let mut lines = Vec::new();
@@ -361,6 +432,94 @@ mod tests {
         assert_eq!(super::read_by_count(0), None);
         assert_eq!(super::read_by_count(1).unwrap(), "✓ read by 1 person");
         assert_eq!(super::read_by_count(50).unwrap(), "✓ read by 50 people");
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn read_receipts_by_name_show_three_and_how_many_more() {
+        assert_eq!(read_by_names(&[], false), None);
+        let said = |list: &[&str], all| read_by_names(&names(list), all).unwrap();
+        assert_eq!(said(&["Amy"], false), ("✓ read by Amy".into(), None));
+        assert_eq!(
+            said(&["Amy", "Ben"], false),
+            ("✓ read by Amy, Ben".into(), None)
+        );
+        assert_eq!(
+            said(&["Amy", "Ben", "Cleo"], false),
+            ("✓ read by Amy, Ben, Cleo".into(), None)
+        );
+        let five = ["Amy", "Ben", "Cleo", "Dan", "Eve"];
+        assert_eq!(
+            said(&five, false),
+            ("✓ read by Amy, Ben, Cleo".into(), Some("+2".into()))
+        );
+        assert_eq!(
+            said(&five, true),
+            ("✓ read by Amy, Ben, Cleo, Dan, Eve".into(), None)
+        );
+    }
+
+    #[test]
+    fn the_read_receipts_line_is_as_the_preferences_want_it() {
+        let mut prefs = crate::prefs::Prefs {
+            read_receipts: true,
+            read_receipts_count: false,
+            ..Default::default()
+        };
+        let five = names(&["Amy", "Ben", "Cleo", "Dan", "Eve"]);
+        assert_eq!(
+            read_by_line(&five, &prefs).unwrap(),
+            "✓ read by Amy, Ben, Cleo +2"
+        );
+        assert_eq!(
+            read_by_line(&five[..2], &prefs).unwrap(),
+            "✓ read by Amy, Ben"
+        );
+        assert_eq!(read_by_line(&[], &prefs), None);
+        prefs.read_receipts_count = true;
+        assert_eq!(read_by_line(&five, &prefs).unwrap(), "✓ read by 5 people");
+        assert_eq!(
+            read_by_line(&five[..1], &prefs).unwrap(),
+            "✓ read by 1 person"
+        );
+        prefs.read_receipts = false;
+        assert_eq!(read_by_line(&five, &prefs), None);
+    }
+
+    #[test]
+    fn a_thread_says_how_many_replies_and_the_newest() {
+        let newest = ("Ben".to_owned(), "me too".to_owned());
+        assert_eq!(
+            thread_line(1, Some(&newest)),
+            ("1 reply".into(), "Ben: me too".into())
+        );
+        let unread = ("Ben".to_owned(), String::new());
+        assert_eq!(
+            thread_line(3, Some(&unread)),
+            ("3 replies".into(), "Ben".into())
+        );
+        assert_eq!(thread_line(0, None), ("0 replies".into(), String::new()));
+    }
+
+    #[test]
+    fn who_is_writing_names_two_and_counts_the_rest() {
+        assert_eq!(typing_line(&[]), None);
+        assert_eq!(typing_line(&names(&["Amy"])).unwrap(), "Amy is writing…");
+        assert_eq!(
+            typing_line(&names(&["Amy", "Ben"])).unwrap(),
+            "Amy and Ben are writing…"
+        );
+        assert_eq!(
+            typing_line(&names(&["Amy", "Ben", "Cleo"])).unwrap(),
+            "Amy and 2 others are writing…"
+        );
+        assert_eq!(
+            typing_line(&names(&["Amy", "Ben", "Cleo", "Dan", "Eve"])).unwrap(),
+            "Amy and 4 others are writing…"
+        );
     }
 
     use super::*;

@@ -596,15 +596,12 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
         if let Some((replies, latest)) = &item.thread
             && !item.event_id.is_empty()
         {
-            let count = match replies {
-                1 => "1 reply".to_owned(),
-                count => format!("{count} replies"),
-            };
+            let (count, newest) = crate::message::thread_line(*replies, latest.as_ref());
             let head = format!("  ↳ {count}");
-            let newest = match latest {
-                Some((name, text)) if !text.is_empty() => format!(" · {name}: {text}"),
-                Some((name, _)) => format!(" · {name}"),
-                None => String::new(),
+            let newest = if newest.is_empty() {
+                newest
+            } else {
+                format!(" · {newest}")
             };
             let newest = fit(&newest, width.saturating_sub(head.width() + 1));
             let mut entry = Row::of(
@@ -648,9 +645,9 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
     lines
 }
 
-/// How many names a reaction or "read by" shows before `+N`; the rest
-/// show when the message is expanded (`x`, or a click on `+N`).
-const NAMES_SHOWN: usize = 3;
+// How many names a reaction or "read by" shows before `+N` (core's); the
+// rest show when the message is expanded (`x`, or a click on `+N`).
+use crate::message::NAMES_SHOWN;
 
 /// Where the links of a row are on the screen: (link, first column,
 /// cells) for the spans that are of a link (`links`, one entry per span).
@@ -882,22 +879,18 @@ fn read_by_lines(item: &Item, open: bool, width: usize, theme: &Theme) -> Vec<Ro
         }
         entry
     };
-    let names = &item.read_by;
+    // Cut only where a click can open it.
+    let all = open || item.event_id.is_empty();
+    let Some((text, more)) = crate::message::read_by_names(&item.read_by, all) else {
+        return Vec::new();
+    };
     if open {
-        return wrap(&format!("✓ read by {}", names.join(", ")), room)
+        return wrap(&text, room)
             .into_iter()
             .map(|piece| right(piece, None))
             .collect();
     }
-    if names.len() > NAMES_SHOWN && !item.event_id.is_empty() {
-        let more = format!(" +{}", names.len() - NAMES_SHOWN);
-        vec![right(
-            format!("✓ read by {}", names[..NAMES_SHOWN].join(", ")),
-            Some(more),
-        )]
-    } else {
-        vec![right(format!("✓ read by {}", names.join(", ")), None)]
-    }
+    vec![right(text, more.map(|more| format!(" {more}")))]
 }
 
 fn push_poll(lines: &mut Vec<Row>, item: &Item, poll: &Poll, width: usize, theme: &Theme) {

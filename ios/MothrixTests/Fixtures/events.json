@@ -170,6 +170,7 @@
           "open_media": false,
           "pin": true,
           "react": true,
+          "reactions": true,
           "reply": true,
           "select": true,
           "thread": true,
@@ -191,7 +192,7 @@
         "link": "https://example.org",
         "pending": false,
         "pinned": false,
-        "preview_link": "https://example.org",
+        "preview_link": null,
         "reactions": [
           {
             "count": 2,
@@ -201,12 +202,14 @@
           }
         ],
         "read_by": [],
+        "read_by_line": null,
         "reply": null,
         "reply_to": "",
         "sender_color": "#a9c98a",
         "sender_id": "@amy:example.org",
         "sender_name": "Amy",
         "thread": null,
+        "thread_line": null,
         "ts_ms": 1763500000000,
         "voice": false,
         "warning": ""
@@ -237,6 +240,7 @@
           "open_media": false,
           "pin": true,
           "react": true,
+          "reactions": false,
           "reply": true,
           "select": true,
           "thread": true,
@@ -260,7 +264,10 @@
         "pinned": false,
         "preview_link": null,
         "reactions": [],
-        "read_by": [],
+        "read_by": [
+          "Amy"
+        ],
+        "read_by_line": "✓ read by Amy",
         "reply": [
           "Amy",
           "Hello there"
@@ -275,6 +282,10 @@
             "Ben",
             "me too"
           ]
+        ],
+        "thread_line": [
+          "3 replies",
+          "Ben: me too"
         ],
         "ts_ms": 0,
         "voice": false,
@@ -295,6 +306,7 @@
           "open_media": true,
           "pin": true,
           "react": true,
+          "reactions": false,
           "reply": true,
           "select": false,
           "thread": true,
@@ -319,12 +331,14 @@
         "preview_link": null,
         "reactions": [],
         "read_by": [],
+        "read_by_line": null,
         "reply": null,
         "reply_to": "",
         "sender_color": "#f2c46d",
         "sender_id": "",
         "sender_name": "",
         "thread": null,
+        "thread_line": null,
         "ts_ms": 0,
         "voice": false,
         "warning": ""
@@ -344,6 +358,7 @@
           "open_media": false,
           "pin": true,
           "react": true,
+          "reactions": false,
           "reply": true,
           "select": true,
           "thread": true,
@@ -393,12 +408,14 @@
         "preview_link": null,
         "reactions": [],
         "read_by": [],
+        "read_by_line": null,
         "reply": null,
         "reply_to": "",
         "sender_color": "#f2c46d",
         "sender_id": "",
         "sender_name": "",
         "thread": null,
+        "thread_line": null,
         "ts_ms": 0,
         "voice": false,
         "warning": ""
@@ -418,6 +435,7 @@
           "open_media": false,
           "pin": false,
           "react": false,
+          "reactions": false,
           "reply": false,
           "select": false,
           "thread": false,
@@ -442,12 +460,14 @@
         "preview_link": null,
         "reactions": [],
         "read_by": [],
+        "read_by_line": null,
         "reply": null,
         "reply_to": "",
         "sender_color": "#f2c46d",
         "sender_id": "",
         "sender_name": "",
         "thread": null,
+        "thread_line": null,
         "ts_ms": 0,
         "voice": false,
         "warning": ""
@@ -651,9 +671,7 @@
     "url": "https://example.org"
   },
   {
-    "names": [
-      "Amy"
-    ],
+    "line": "Amy is writing…",
     "room": "!a",
     "type": "typing"
   },

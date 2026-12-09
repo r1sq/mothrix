@@ -30,7 +30,8 @@ enum MothrixEvent: Decodable {
     /// A room's picture (under a user id, an account's own) as a `data:`
     /// address; empty: it has none. The nsh screens show them.
     case avatar(room: String, url: String)
-    case typing(room: String, names: [String])
+    /// Who is writing, as the conversation says it ("" when nobody is).
+    case typing(room: String, line: String)
     case notice(String)
     case settings(Settings)
     case signIn(SignInState)
@@ -59,7 +60,7 @@ enum MothrixEvent: Decodable {
     case other(String)
 
     private enum Keys: String, CodingKey {
-        case type, snapshot, accounts, rooms, lines, room, thread, items, eventId, url, names,
+        case type, snapshot, accounts, rooms, lines, room, thread, items, eventId, url, line,
              text, emoji, title, query, hits, details, state, key, members, path, description,
              problems, name, pinned, admin
     }
@@ -94,7 +95,7 @@ enum MothrixEvent: Decodable {
         case "typing":
             self = .typing(
                 room: try c.decode(String.self, forKey: .room),
-                names: try c.decode([String].self, forKey: .names))
+                line: try c.decode(String.self, forKey: .line))
         case "notice": self = .notice(try c.decode(String.self, forKey: .text))
         case "settings": self = .settings(try Settings(from: decoder))
         case "sign_in": self = .signIn(try SignInState(from: decoder))
@@ -337,6 +338,9 @@ struct Message: Decodable, Hashable, Identifiable {
     var pinned: Bool
     /// Who has read up to this message.
     var readBy: [String]
+    /// The line under it that says who read it, as the preferences want
+    /// it (Rust's words, as the terminal's); nil where none is shown.
+    var readByLine: String?
     var thread: ThreadSummary?
     var blocks: [Block]
     var senderColor: String

@@ -439,7 +439,7 @@ struct RoomView: View {
             .id((store.openRoom ?? "") + "|" + (store.thread ?? ""))
             }
             if !store.typing.isEmpty {
-                Text(store.typing.joined(separator: ", ") + " …")
+                Text(store.typing)
                     .font(.mono(.caption)).foregroundStyle(store.theme.faint)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10)
             }
@@ -915,10 +915,8 @@ struct MessageRow: View {
                     }
                 }
             }
-            if !message.readBy.isEmpty, store.prefs?.readReceipts != false {
-                Text(store.prefs?.readReceiptsCount == true
-                    ? "✓ read by \(message.readBy.count) \(message.readBy.count == 1 ? "person" : "people")"
-                    : "✓ read by " + message.readBy.joined(separator: ", "))
+            if let line = message.readByLine {
+                Text(line)
                     .font(.mono(.caption2)).foregroundStyle(store.theme.faint)
             }
         }

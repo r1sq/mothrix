@@ -142,7 +142,8 @@ final class Store: ObservableObject {
     @Published var pinned = false
     @Published var items: [Message] = []
     @Published var pictures: [String: UIImage] = [:]
-    @Published var typing: [String] = []
+    /// Who is writing in the open room, as Rust says it; "" when nobody is.
+    @Published var typing = ""
     @Published var theme: Palette = .fallback
     @Published var themes: [String] = []
     @Published var prefs: Prefs?
@@ -212,7 +213,7 @@ final class Store: ObservableObject {
     private func show(room: String?, thread: String?, pinned: Bool) {
         self.pinned = pinned
         if room != openRoom {
-            typing = []
+            typing = ""
             members = []
             pictures = [:]
             // As Rust forgets which links it asked about (`ClientState::open`).
@@ -297,8 +298,8 @@ final class Store: ObservableObject {
             leftOut(dropped)
         case .picture: break  // Decoded by the sink, off the main thread.
         case .avatar: break  // The nsh screens draw the rooms' pictures; these do not.
-        case .typing(let room, let names):
-            if room == openRoom { typing = names }
+        case .typing(let room, let line):
+            if room == openRoom { typing = line }
         case .notice(let text): notice = text
         case .settings(let settings):
             theme = settings.theme

@@ -112,10 +112,11 @@ pub enum Event {
         title: Cleaned<String>,
         description: Cleaned<String>,
     },
-    /// Who is writing in the open room right now.
+    /// Who is writing in the open room right now, as the conversation
+    /// says it ([`message::typing_line`]); empty when nobody is.
     Typing {
         room: String,
-        names: Cleaned<Vec<String>>,
+        line: Cleaned<String>,
     },
     /// Something to tell the user, like an error of the server (which
     /// may name people and files).
@@ -257,8 +258,15 @@ pub struct Message {
     /// What "open link" opens ([`message::link`]).
     pub link: Option<String>,
     /// The link whose preview is shown under it, and asked for
-    /// ([`message::preview_link`]).
+    /// ([`message::preview_link`]); none where the preferences want no
+    /// previews (`link_previews`).
     pub preview_link: Option<String>,
+    /// The line under it that says who read it, as the preferences want
+    /// it ([`message::read_by_line`]); none where it is not shown.
+    pub read_by_line: Cleaned<Option<String>>,
+    /// Under a message that a thread started at: how many replies, and
+    /// who wrote the newest with its words ([`message::thread_line`]).
+    pub thread_line: Cleaned<Option<(String, String)>>,
     /// What "copy code" takes: its code blocks, one after the other
     /// (empty where it has none).
     pub code: Cleaned<String>,
@@ -270,8 +278,10 @@ pub struct Message {
 impl Message {
     /// `in_thread`: they are a thread's (or the pinned ones), not the
     /// room's conversation. Join and leave lines are left out where the
-    /// preferences ask for none (`room_events`).
-    fn of(items: &[Item], in_thread: bool, room_events: bool, theme: &Palette) -> Vec<Self> {
+    /// preferences ask for none (`room_events`); read receipts and link
+    /// previews are there as they ask.
+    fn of(items: &[Item], in_thread: bool, prefs: &Prefs, theme: &Palette) -> Vec<Self> {
+        let room_events = prefs.room_events;
         // The "new" line with nothing shown below it (only join lines
         // that are left out) would stand at the end alone.
         let kept = |item: &Item| room_events || item.kind != ItemKind::State;
@@ -286,7 +296,14 @@ impl Message {
             .map(|(item, continues)| {
                 let can = message::offered(item, in_thread);
                 let copy = shown(message::copy_text(item));
-                let (link, preview_link) = (message::link(item), message::preview_link(item));
+                let link = message::link(item);
+                let preview_link = message::preview_link(item).filter(|_| prefs.link_previews);
+                let read_by_line = shown(message::read_by_line(&item.read_by, prefs));
+                let thread_line = shown(
+                    item.thread
+                        .as_ref()
+                        .map(|(replies, newest)| message::thread_line(*replies, newest.as_ref())),
+                );
                 let code = shown(if can.copy_code {
                     codeblock::code_blocks(&item.body).join("\n\n")
                 } else {
@@ -300,6 +317,8 @@ impl Message {
                     code,
                     link,
                     preview_link,
+                    read_by_line,
+                    thread_line,
                     continues,
                     sender_color: theme.sender_color(&item.sender_id).to_string(),
                     blocks: match item.kind {
@@ -2192,12 +2211,13 @@ impl View {
                 }
             }
             Action::SetPref { name, value } => {
-                let room_events = self.state.prefs.room_events;
+                let messages = self.messages();
                 let dictionaries = self.state.prefs.dictionaries();
                 match self.state.set_pref(&name, value, &self.dictionaries) {
                     Ok(changed) => {
-                        // Join and leave lines come or go.
-                        if room_events != self.state.prefs.room_events {
+                        // Join and leave lines come or go, read receipts
+                        // and link previews are shown or not.
+                        if messages != self.messages() {
                             self.events.extend(self.timeline());
                         }
                         if changed.pictures_off {
@@ -2320,7 +2340,7 @@ impl View {
         Message::of(
             &self.state.items,
             self.state.open_thread.is_some(),
-            self.state.prefs.room_events,
+            &self.state.prefs,
             self.themes.shown(),
         )
     }
@@ -2427,9 +2447,10 @@ impl Frontend for View {
             Taken::Items | Taken::LeftThread => return self.tell_items(),
             Taken::Typing => {
                 if let Some(room) = self.state.open_room.clone() {
+                    let line = message::typing_line(&self.state.typing).unwrap_or_default();
                     self.events.push(Event::Typing {
                         room,
-                        names: shown(self.state.typing.clone()),
+                        line: shown(line),
                     });
                 }
                 return;
@@ -2756,12 +2777,22 @@ mod tests {
             [Event::Timeline {
                 room: "work/!b".into(),
                 thread: None,
-                items: Message::of(&[item("hi")], false, true, &theme::default_palette())
+                items: Message::of(
+                    &[item("hi")],
+                    false,
+                    &view.state.prefs,
+                    &theme::default_palette()
+                )
             }]
         );
         assert_eq!(
             view.snapshot().items,
-            Message::of(&[item("hi")], false, true, &theme::default_palette())
+            Message::of(
+                &[item("hi")],
+                false,
+                &view.state.prefs,
+                &theme::default_palette()
+            )
         );
         assert_eq!(view.snapshot().items[0].blocks.len(), 1);
         // Commands without a room go to the open room's account.
@@ -3718,7 +3749,7 @@ mod tests {
         assert_eq!(view.state.typing, ["Amy"]);
         assert!(view.take_events().contains(&Event::Typing {
             room: "!a".into(),
-            names: shown(vec!["Amy".into()])
+            line: shown("Amy is writing…".to_owned())
         }));
         view.act(Action::Close);
         assert!(view.state.typing.is_empty() && view.state.members.is_empty());
@@ -4262,6 +4293,7 @@ mod tests {
                     is_own: true,
                     reply: Some(("Amy".into(), "Hello there".into())),
                     thread: Some((3, Some(("Ben".into(), "me too".into())))),
+                    read_by: vec!["Amy".into()],
                     ..item("Yes!")
                 },
                 Item {
@@ -4323,7 +4355,7 @@ mod tests {
             },
             Event::Typing {
                 room: "!a".into(),
-                names: shown(vec!["Amy".into()]),
+                line: shown("Amy is writing…".to_owned()),
             },
             Event::Notice {
                 text: shown("Open a room first.".into()),
@@ -5338,7 +5370,10 @@ mod tests {
                 by(ItemKind::State, "Ben joined"),
             ],
             false,
-            false,
+            &Prefs {
+                room_events: false,
+                ..Prefs::default()
+            },
             &theme::default_palette(),
         );
         assert_eq!(marker.len(), 1);
@@ -5347,6 +5382,59 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, Event::Timeline { items, .. } if items.len() == 2))
         );
+    }
+
+    #[test]
+    fn read_receipts_threads_and_link_previews_come_said_as_the_preferences_want() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.state.prefs.link_previews = true;
+        view.state.prefs.read_receipts = true;
+        view.state.prefs.read_receipts_count = false;
+        let readers = ["Amy", "Ben", "Cleo", "Dan"].map(String::from).to_vec();
+        view.on_update(Update::Timeline {
+            room_id: "!a".into(),
+            items: vec![Item {
+                event_id: "$1".into(),
+                kind: ItemKind::Text,
+                read_by: readers,
+                thread: Some((2, Some(("Ben".into(), "me too".into())))),
+                ..item("see https://x.example")
+            }],
+        });
+        let first = |view: &View| view.snapshot().items.remove(0);
+        let message = first(&view);
+        assert_eq!(
+            message.read_by_line.as_deref(),
+            Some("✓ read by Amy, Ben, Cleo +1")
+        );
+        assert_eq!(
+            *message.thread_line,
+            Some(("2 replies".to_owned(), "Ben: me too".to_owned()))
+        );
+        assert_eq!(message.preview_link.as_deref(), Some("https://x.example"));
+        // Each switch tells the conversation again, as it is now said.
+        let set = |view: &mut View, name: &str, value: bool| {
+            view.take_events();
+            view.act(Action::SetPref {
+                name: name.into(),
+                value: value.into(),
+            });
+            view.take_events()
+                .into_iter()
+                .any(|event| matches!(event, Event::Timeline { .. }))
+        };
+        assert!(set(&mut view, "read_receipts_count", true));
+        assert_eq!(
+            first(&view).read_by_line.as_deref(),
+            Some("✓ read by 4 people")
+        );
+        assert!(set(&mut view, "read_receipts", false));
+        assert_eq!(*first(&view).read_by_line, None);
+        assert!(set(&mut view, "link_previews", false));
+        assert_eq!(first(&view).preview_link, None);
+        // A switch that changes nothing of it does not.
+        assert!(!set(&mut view, "typing_notices", false));
     }
 
     #[test]
@@ -5979,6 +6067,7 @@ mod tests {
     #[test]
     fn a_message_says_which_link_opens_and_whether_its_text_can_be_selected() {
         let mut view = view();
+        view.state.prefs.link_previews = true;
         view.act(Action::Open { room: "!a".into() });
         view.on_update(Update::Timeline {
             room_id: "!a".into(),

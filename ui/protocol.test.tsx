@@ -40,7 +40,7 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   picture: ["event_id", "url"],
   avatar: ["room", "url"],
   link_preview: ["url", "title", "description"],
-  typing: ["room", "names"],
+  typing: ["room", "line"],
   notice: ["text"],
   settings: ["prefs", "sections", "account_filter", "unread_only", "theme", "themes", "shortcuts"],
   verify: ["state"],
@@ -78,7 +78,8 @@ const SNAPSHOT: (keyof Snapshot)[] = [
 const MESSAGE: (keyof Message)[] = [
   "key", "event_id", "sender_id", "sender_name", "sender_color", "ts_ms", "kind", "body", "copy", "code",
   "link", "preview_link", "continues", "voice", "blocks", "caption", "image", "is_own", "edited", "warning",
-  "pending", "failed", "pinned", "reactions", "reply", "reply_to", "read_by", "thread", "can",
+  "pending", "failed", "pinned", "reactions", "reply", "reply_to", "read_by", "read_by_line", "thread",
+  "thread_line", "can",
 ];
 const ROOM: (keyof Room)[] = [
   "id", "account", "name", "topic", "is_dm", "is_space", "is_invite", "favourite", "low_priority", "unread",
@@ -206,14 +207,14 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   },
   opened: {
     changed: ["draft", "opened", "typing"],
-    from: { typing: ["Amy"] },
+    from: { typing: "Amy is writing…" },
     check: (after) => {
       expect(after.openRoom).toBe("!a");
       expect(after.openThread).toBe(null);
       expect(after.openPinned).toBe(false);
       expect(after.draft).toEqual({ room: "!a", thread: null, text: "" });
       expect(after.opened).toBe(1);
-      expect(after.typing).toEqual([]);
+      expect(after.typing).toBe("");
     },
   },
   timeline: {
@@ -238,7 +239,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     changed: ["linkPreviews"],
     check: (after) => expect(after.linkPreviews["https://example.org"]).toEqual(["Example", "A domain for examples."]),
   },
-  typing: { changed: ["typing"], check: (after) => expect(after.typing).toEqual(["Amy"]) },
+  typing: { changed: ["typing"], check: (after) => expect(after.typing).toBe("Amy is writing…") },
   notice: { changed: ["notice"], check: (after) => expect(after.notice).toBe("Open a room first.") },
   settings: {
     changed: ["settings"],
@@ -397,11 +398,11 @@ test("a file not asked for (or asked for in another conversation) is not opened"
 });
 
 test("another room opened leaves the last one's pictures and asked file behind; a thread keeps the pictures", () => {
-  const before = { ...afterSnapshot(), pictures: { $3: "data:" }, mediaAsked: "$3", typing: ["Amy"] };
+  const before = { ...afterSnapshot(), pictures: { $3: "data:" }, mediaAsked: "$3", typing: "Amy is writing…" };
   const thread = step(before, { type: "opened", room: "!a", thread: "$1", pinned: false, draft: "half" });
   expect(thread.state.pictures).toEqual({ $3: "data:" });
   expect(thread.state.mediaAsked).toBe(null);
-  expect(thread.state.typing).toEqual([]);
+  expect(thread.state.typing).toBe("");
   expect(thread.state.draft).toEqual({ room: "!a", thread: "$1", text: "half" });
   const other = step(before, { type: "opened", room: "work/!b", thread: null, pinned: false, draft: "" });
   expect(other.state.pictures).toEqual({});

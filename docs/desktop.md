@@ -17,8 +17,9 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   search), each page with a header of its own (`ui/src/Page.tsx`: on
   the iPhone the system draws it, on the desktops nsh draws none). Menus
   open with a right click (`ui/src/Menu.tsx`: the system's menu on the
-  iPhone, drawn items on the desktops). Enter sends, Shift+Enter is a new
-  line.
+  iPhone, drawn items on the desktops); a message's menu, like the rest
+  of its row, is `ui/src/rows.ts`'s, tested in `ui/rows.test.tsx`. Enter
+  sends, Shift+Enter is a new line.
 - What the two shells do alike is in `ui/src/Shell.tsx`: the pages
   follow what Rust opened and going back tells Rust (the rule itself is
   `ui/src/routes.ts`, tested in `ui/routes.test.tsx`), the pages above
