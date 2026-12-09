@@ -282,10 +282,6 @@ pub fn mention_matches(members: &[Member], query: &str, own: &str) -> Vec<Member
         .collect()
 }
 
-/// Whether what is in the message box is a command, not a message being
-/// written. Spaces in front do not make " /recover KEY" a message: it is
-/// not told to the room as typing, not sent to a grammar server, and its
-/// words are not for the spell checker either.
 /// Messages by one person that follow each other within this time are
 /// one group, the name shown once.
 const GROUP_WINDOW_MS: u64 = 5 * 60 * 1000;
@@ -358,6 +354,10 @@ pub fn one_line(body: &str) -> String {
     lines.join(" ")
 }
 
+/// Whether what is in the message box is a command, not a message being
+/// written. Spaces in front do not make " /recover KEY" a message: it is
+/// not told to the room as typing, not sent to a grammar server, and its
+/// words are not for the spell checker either.
 pub fn is_command(text: &str) -> bool {
     text.trim_start().starts_with('/')
 }

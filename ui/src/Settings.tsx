@@ -3,9 +3,9 @@
 // Settings: the accounts (signing in and out), the theme, and the
 // switches. Rust keeps every preference; this page only shows and asks.
 
-import { Clipboard, effect, host, openUrl, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
+import { Clipboard, effect, host, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
-import { act, accounts, avatars, installRelease, onDesktop, pickAvatar, problems, pushers, recoveryKey, release, settings, signIn, type Account, type Problem } from "./bridge";
+import { act, accounts, askPushers, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type Problem } from "./bridge";
 import { ask } from "./Ask";
 import { Page } from "./Page";
 import { colorOf, header } from "./theme";
@@ -88,12 +88,7 @@ function keyLabel(key: string): string {
 /** Where the homeserver sends the account's push notifications: asked
  * of it, listed, and one stopped (an old phone's). */
 async function pushTargets(account: number) {
-  pushers.set(null);
-  act("pushers", { account });
-  const told = await until(() => {
-    const now = pushers();
-    return now && now.account === account ? now.pushers : null;
-  });
+  const told = await askPushers(account);
   if (!told) return;
   const answer = await AlertDialog.show({
     title: "Push notifications",
@@ -122,16 +117,6 @@ async function pushTargets(account: number) {
     ],
   });
   if (sure.action === "stop") act("remove_pusher", { account, app_id: chosen.app_id, pushkey: chosen.pushkey });
-}
-
-/** What `read` gives once it is not null, or null after `ms`. */
-async function until<T>(read: () => T | null, ms = 15000): Promise<T | null> {
-  for (let waited = 0; waited < ms; waited += 100) {
-    const value = untracked(read);
-    if (value !== null) return value;
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  return null;
 }
 
 /** A new cross-signing identity: asked first, since every other device
@@ -248,8 +233,7 @@ function ProblemRow(props: { problem: Problem; last: boolean }) {
 
 /** One own section: kept in the unread view or not, moved, renamed, removed. */
 async function sectionActions(name: string, index: number, count: number) {
-  const prefs = settings()?.prefs;
-  const kept = prefs?.unread_sections.includes(name) ?? false;
+  const kept = settings()?.prefs.unread_sections.includes(name) ?? false;
   const answer = await AlertDialog.show({
     title: name,
     presentation: "actionSheet",
@@ -262,10 +246,8 @@ async function sectionActions(name: string, index: number, count: number) {
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
-  if (answer.action === "unread" && prefs) {
-    const sections = kept ? prefs.unread_sections.filter((s) => s !== name) : [...prefs.unread_sections, name];
-    act("set_pref", { name: "unread_sections", value: sections });
-  }
+  // This section alone: Rust keeps the others as they are now.
+  if (answer.action === "unread") act("keep_section_unread", { name, keep: !kept });
   if (answer.action === "up") act("move_section", { name, down: false });
   if (answer.action === "down") act("move_section", { name, down: true });
   if (answer.action === "rename") {
@@ -504,11 +486,12 @@ export function SettingsPage() {
             </Row>
           )}
           {() => {
-            const lines = Number(prefs()?.long_messages ?? 15);
+            // Rust's, with its default; none before the settings came.
+            const lines = prefs()?.long_messages;
             return (
               <Row
                 label="Long messages"
-                value={lines ? `folded after ${lines} lines` : "in full"}
+                value={lines === undefined ? undefined : lines ? `folded after ${lines} lines` : "in full"}
                 onPress={async () => {
                   const answer = await AlertDialog.show({
                     title: "Long messages",

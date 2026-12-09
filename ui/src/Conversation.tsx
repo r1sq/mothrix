@@ -188,7 +188,11 @@ function Blocks(props: { blocks: Block[]; own: boolean }) {
 function Folded(props: { class: string; children: JSX.Element }) {
   const open = signal(false);
   const height = signal(0);
-  const limit = () => (settings()?.prefs.long_messages ?? 0) * LINE;
+  // Rust's, with its default; nothing is folded before the settings came.
+  const limit = () => {
+    const prefs = settings()?.prefs;
+    return prefs ? prefs.long_messages * LINE : 0;
+  };
   const tall = () => limit() > 0 && height() > limit() + LINE / 2;
   return (
     <View>

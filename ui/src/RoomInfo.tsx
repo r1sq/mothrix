@@ -4,8 +4,11 @@
 // (notifications, pinned messages, inviting, renaming, leaving; members'
 // roles, removing, banning and letting back; the room's settings). Rust
 // says what the user may do (`can_*`, `roomAdmin`); this only offers it.
+// After a change (a role, a removal, a ban, a setting, the name, the
+// topic, an invitation) Rust sends the room's details again by itself
+// (`refresh_details` in matrix.rs), so nothing here asks for them.
 
-import { effect, Scroll, Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import { AlertDialog, Avatar } from "nsh/base";
 import {
   act,
@@ -47,11 +50,6 @@ async function sure(title: string, description: string, label: string): Promise<
   return answer.action === "ok";
 }
 
-/** Ask the room's details again, once the server had time to change them. */
-function again(room: string) {
-  setTimeout(() => act("room_details", { room }), 1500);
-}
-
 /** Another role for a member, from what Rust offers. */
 async function chooseRole(room: string, member: RoomMember, role: MemberRole) {
   const answer = await AlertDialog.show({
@@ -66,7 +64,6 @@ async function chooseRole(room: string, member: RoomMember, role: MemberRole) {
   if (!choice || choice.label === role.role) return;
   if (choice.warning && !(await sure(`Make ${member.name} ${choice.label}?`, `${choice.warning}.`, "Do it"))) return;
   act("set_role", { room, user_id: member.user_id, level: choice.level });
-  again(room);
 }
 
 function Member(props: { member: RoomMember; room: string; canKick: boolean; canBan: boolean; role?: MemberRole; last: boolean }) {
@@ -86,13 +83,9 @@ function Member(props: { member: RoomMember; room: string; canKick: boolean; can
     if (answer.action === "dm") act("start_dm", { account, user_id });
     if (answer.action === "verify") act("verify_user", { user_id });
     if (answer.action === "role" && role) await chooseRole(props.room, props.member, role);
-    if (answer.action === "kick") {
-      act("kick", { room: props.room, user_id });
-      again(props.room);
-    }
+    if (answer.action === "kick") act("kick", { room: props.room, user_id });
     if (answer.action === "ban" && (await sure(`Ban ${props.member.name}?`, "They are removed and cannot come back until let back in.", "Ban"))) {
       act("ban", { room: props.room, user_id });
-      again(props.room);
     }
   };
   return (
@@ -142,7 +135,6 @@ function Setting(props: { room: string; row: SettingsRow; last: boolean }) {
     if (!choice || choice.current) return;
     if (choice.ask && !(await sure(`${row.label}: ${choice.label}?`, choice.warning ?? "", "Do it"))) return;
     act("set_room_setting", { room: props.room, key: row.key, value: choice.value });
-    again(props.room);
   };
   const why = () =>
     AlertDialog.show({ title: props.row.label, description: props.row.note, actions: [{ id: "ok", label: "OK", role: "cancel" }] });
@@ -159,10 +151,6 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
     return details?.room_id === props.room ? details : null;
   };
   const entry = () => roomOf(props.room);
-  // A rename, a topic or an invitation shows once Rust tells again.
-  effect(() => {
-    entry()?.name;
-  });
   const leave = async () => {
     const answer = await AlertDialog.show({
       title: `Leave ${entry()?.name ?? "this room"}?`,
@@ -176,7 +164,6 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
       props.onLeft();
     }
   };
-  const again = () => act("room_details", { room: props.room });
   roomAdmin.set(null);
   const changePicture = () => pickAvatar({ room: props.room });
   return (
@@ -237,10 +224,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                 label="Rename"
                 onPress={async () => {
                   const name = await ask("Room name", "Name", entry()?.name ?? "");
-                  if (name) {
-                    act("rename_room", { room: props.room, name });
-                    setTimeout(again, 1500);
-                  }
+                  if (name) act("rename_room", { room: props.room, name });
                 }}
               />
             ) : null
@@ -254,10 +238,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                 label="Topic"
                 onPress={async () => {
                   const topic = await ask("Topic", "What the room is about", shown()?.topic ?? "");
-                  if (topic !== null) {
-                    act("set_topic", { room: props.room, topic });
-                    setTimeout(again, 1500);
-                  }
+                  if (topic !== null) act("set_topic", { room: props.room, topic });
                 }}
               />
             ) : null
@@ -274,10 +255,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                   label="Invite someone"
                   onPress={async () => {
                     const user = await ask("Invite", "@someone:server");
-                    if (user) {
-                      act("invite", { room: props.room, user_id: user });
-                      setTimeout(again, 1500);
-                    }
+                    if (user) act("invite", { room: props.room, user_id: user });
                   }}
                 >
                   <Text class="text-primary text-[20px]">+</Text>
@@ -305,10 +283,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                 <Row
                   label={member.name || member.user_id}
                   value="let back"
-                  onPress={() => {
-                    act("unban", { room: props.room, user_id: member.user_id });
-                    again();
-                  }}
+                  onPress={() => act("unban", { room: props.room, user_id: member.user_id })}
                   last={index === banned.length - 1}
                 />
               ))}

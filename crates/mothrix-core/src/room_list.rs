@@ -71,6 +71,18 @@ impl ClientState {
         }
     }
 
+    /// Have the unread view list the own section `name` too (where there
+    /// is one), or no longer: one section, whatever the others are, so
+    /// that two changes in quick succession both count.
+    pub fn keep_section_unread(&mut self, name: &str, keep: bool) {
+        let kept = self.prefs.unread_sections.iter().any(|kept| kept == name);
+        let own = self.sections.iter().any(|section| section.name == name);
+        if kept != keep && (own || !keep) {
+            self.prefs.keep_section_unread(name, keep);
+            self.config_dirty = true;
+        }
+    }
+
     /// Show one account alone (its index), or all of them.
     pub fn show_account(&mut self, account: Option<usize>) {
         self.account_filter = account.filter(|account| *account < self.accounts.len());
@@ -269,6 +281,26 @@ mod tests {
         state.set_unread_only(false);
         assert!(state.fold(&key));
         assert!(state.folded.contains(&key) && state.config_dirty);
+    }
+
+    #[test]
+    fn a_section_is_kept_in_the_unread_view_one_at_a_time() {
+        let mut state = state();
+        state.prefs.unread_sections = vec!["Gone".into()];
+        state.keep_section_unread("Team", true);
+        assert_eq!(state.prefs.unread_sections, ["Gone", "Team"]);
+        assert!(state.config_dirty);
+        // Said twice (a screen that had not heard of the first yet): once.
+        state.config_dirty = false;
+        state.keep_section_unread("Team", true);
+        assert_eq!(state.prefs.unread_sections, ["Gone", "Team"]);
+        assert!(!state.config_dirty);
+        // No section of that name: not kept, but taken out.
+        state.keep_section_unread("Nowhere", true);
+        assert_eq!(state.prefs.unread_sections, ["Gone", "Team"]);
+        state.keep_section_unread("Gone", false);
+        state.keep_section_unread("Team", false);
+        assert!(state.prefs.unread_sections.is_empty());
     }
 
     #[test]

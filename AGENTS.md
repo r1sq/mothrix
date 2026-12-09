@@ -72,7 +72,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `theme_files.rs` | the themes other programs keep, followed while running: Omarchy's, and each file in the themes folder (`~/.config/mothrix/themes/NAME.toml`, a `[[themes]]` entry without its name; Noctalia's template for it is in `packaging/noctalia/mothrix/`); `stamp` says when to read them again |
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
-| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view, one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`); `ClientState::sidebar` builds the `Sidebar` |
+| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`); `ClientState::sidebar` builds the `Sidebar` |
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
 | `emoji.rs` | finding emoji by name, all of them by group, and `Usage`: the ones the user takes most (`emoji.json`) |
@@ -323,9 +323,10 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   again once it decrypts later.
 - **The room list changes through `ClientState`** (`room_list.rs`): a
   front end maps a key or an action onto `fold`, `set_unread_only`,
-  `show_account`, `put_into_section`, `move_in_section`, `set_favourite`
-  and words what came of it. A line says what can be done to it
-  (`Line::foldable`, `Line::own`), so the screens do not work that out.
+  `keep_section_unread`, `show_account`, `put_into_section`,
+  `move_in_section`, `set_favourite` and words what came of it. A line
+  says what can be done to it (`Line::foldable`, `Line::own`), so the
+  screens do not work that out.
 - **Fold state** of sidebar sections is kept per account when there are
   several. Only `Folds` (core `sidebar.rs`) knows how it is keyed: a click
   hands back the `action` of a `SidebarLine`, and renaming or removing an

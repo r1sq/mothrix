@@ -173,8 +173,9 @@ export interface Settings {
     avatars?: "pictures" | "initials" | "off";
     spellcheck?: boolean;
     languagetool_url?: string;
-    /** Messages longer than this many lines are folded; 0: none. */
-    long_messages?: number;
+    /** Messages longer than this many lines are folded; 0: none. Always
+     * there: Rust sends every preference, with its default. */
+    long_messages: number;
   };
   sections: string[];
   account_filter: number | null;
@@ -404,9 +405,29 @@ export function openMedia(eventId: string): void {
 }
 /** A new recovery key, shown until the user says it is kept. */
 export const recoveryKey = signal<string | null>(null);
-/** Where the homeserver sends an account's push notifications, as last
- * told (`pushers`). */
-export const pushers = signal<{ account: number; pushers: PushTarget[] } | null>(null);
+/** Who waits for an account's push targets (`askPushers`). */
+let pushersAsked: { account: number; told: (targets: PushTarget[]) => void }[] = [];
+
+/** Where the homeserver sends an account's push notifications: asked of
+ * Rust, and given when its answer (`pushers`) comes; null when none came
+ * within `ms`. */
+export function askPushers(account: number, ms = 15000): Promise<PushTarget[] | null> {
+  return new Promise((resolve) => {
+    const waiting = {
+      account,
+      told: (targets: PushTarget[]) => {
+        clearTimeout(timer);
+        resolve(targets);
+      },
+    };
+    const timer = setTimeout(() => {
+      pushersAsked = pushersAsked.filter((other) => other !== waiting);
+      resolve(null);
+    }, ms);
+    pushersAsked.push(waiting);
+    act("pushers", { account });
+  });
+}
 /** A message to scroll to (a search hit, a reply's original). */
 export const reveal = signal<string | null>(null);
 /** A message that came back unsent, and where it was written. */
@@ -589,9 +610,12 @@ function handle(event: Event) {
     case "recovery_key":
       recoveryKey.set(event.key);
       break;
-    case "pushers":
-      pushers.set({ account: event.account, pushers: event.pushers });
+    case "pushers": {
+      const answered = pushersAsked.filter((waiting) => waiting.account === event.account);
+      pushersAsked = pushersAsked.filter((waiting) => waiting.account !== event.account);
+      for (const waiting of answered) waiting.told(event.pushers);
       break;
+    }
     case "reveal":
       reveal.set(event.event_id);
       break;
@@ -706,11 +730,6 @@ export function place(): Place {
   return { room: openRoom(), thread: openThread() };
 }
 
-/** Something the user did. Rust is told which room and thread were shown
- * with every action, and decides which of them it binds: what goes into
- * the conversation is not sent into another it opened meanwhile. `where`:
- * the conversation this was begun in, for what takes its time (a page
- * filled in); without, the one shown now. */
 /** The message box's unsent text by conversation: what was typed last,
  * so that a box made again (the app back from the background, the page
  * drawn anew) starts with it. Rust keeps it on disk. */
@@ -741,6 +760,11 @@ export function keepDraft(room: string, thread: string | null, text: string) {
   else tell();
 }
 
+/** Something the user did. Rust is told which room and thread were shown
+ * with every action, and decides which of them it binds: what goes into
+ * the conversation is not sent into another it opened meanwhile. `where`:
+ * the conversation this was begun in, for what takes its time (a page
+ * filled in); without, the one shown now. */
 export function act(type: string, fields: Record<string, unknown> = {}, where: Place = place()) {
   const action: Record<string, unknown> = { ...fields, type };
   if (where.room) {

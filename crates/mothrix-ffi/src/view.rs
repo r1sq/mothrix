@@ -631,6 +631,11 @@ pub enum Action {
         name: String,
         down: bool,
     },
+    /// The unread view lists the own section `name` too, or no longer.
+    KeepSectionUnread {
+        name: String,
+        keep: bool,
+    },
     Leave {
         room: String,
     },
@@ -904,6 +909,7 @@ impl Action {
             | Self::RenameSection { .. }
             | Self::RemoveSection { .. }
             | Self::MoveSection { .. }
+            | Self::KeepSectionUnread { .. }
             | Self::Leave { .. }
             | Self::MarkRead { .. }
             | Self::RoomDetails { .. }
@@ -2030,6 +2036,7 @@ impl View {
                     self.state.config_dirty = true;
                 }
             }
+            Action::KeepSectionUnread { name, keep } => self.state.keep_section_unread(&name, keep),
             Action::MarkRead { room } => return vec![Command::MarkRead { room_id: room }],
             Action::Leave { room } => {
                 if self.state.open_room.as_ref() == Some(&room) {
@@ -4824,17 +4831,20 @@ mod tests {
         assert_eq!(labels(&view), ["UNREAD", "!news"]);
 
         // The app names the one preference it changes, in Rust's
-        // spelling; the others stay as they are.
-        for (name, value) in [
-            ("unread_pinned", serde_json::json!(true)),
-            ("unread_sections", serde_json::json!(["Family"])),
-        ] {
+        // spelling; the others stay as they are. A section goes into the
+        // unread view by itself, whatever the app last heard of the others.
+        act(
+            &mut view,
+            serde_json::json!({"type": "set_pref", "name": "unread_pinned", "value": true}),
+        );
+        for _ in 0..2 {
             act(
                 &mut view,
-                serde_json::json!({"type": "set_pref", "name": name, "value": value}),
+                serde_json::json!({"type": "keep_section_unread", "name": "Family", "keep": true}),
             );
         }
         assert!(view.settings().prefs.unread_pinned);
+        assert_eq!(view.settings().prefs.unread_sections, ["Family"]);
         assert_eq!(
             labels(&view),
             ["PINNED", "!pinned", "Family", "!family", "UNREAD", "!news"]
