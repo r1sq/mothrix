@@ -326,6 +326,12 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   host; `desktop/engine.ts`: the engine). A new event needs its case
   there and in `ui/protocol.test.tsx`, which feeds every sample through
   `reduce` and fails on a kind it does not know or a field renamed.
+  What a message box asks (`format`, `check`, `mention`) carries a
+  number the screens chose (`asked`), which the answer brings back: the
+  box (`ui/src/composer.ts`, a model without views, drawn by
+  `MessageBox.tsx`) takes only the answers to its own last question,
+  never a thread's box's over its room's; an emoji from the emoji page
+  goes the same way (`giveEmoji`).
 - **Two sync loops.** The SDK's `SyncService` runs the room list and
   encryption on separate connections. Answers the crypto layer queues
   after a message that arrived in a room (verification with another

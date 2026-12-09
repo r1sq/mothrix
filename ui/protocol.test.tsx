@@ -54,12 +54,12 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   media: ["event_id", "path"],
   media_kept: ["event_id", "path", "name"],
   not_sent: ["room", "thread", "text"],
-  checked: ["text", "marks"],
+  checked: ["asked", "text", "marks"],
   edit_history: ["event_id", "versions"],
-  formatted: ["text", "start", "end"],
+  formatted: ["asked", "text", "start", "end"],
   favourites: ["emoji"],
   problems: ["problems"],
-  mentions: ["text", "cursor", "start", "members"],
+  mentions: ["asked", "text", "cursor", "start", "members"],
   forward_targets: ["query", "rooms"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
   raise: [],
@@ -310,6 +310,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   checked: {
     changed: ["checked"],
     check: (after) => {
+      expect(after.checked?.asked).toBe(2);
       expect(after.checked?.text).toBe("He go hom");
       expect(after.checked?.marks).toEqual([
         { start: 3, end: 5, word: "go", message: "Use “goes”.", suggestions: ["goes"], spelling: false },
@@ -328,7 +329,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
         ],
       }),
   },
-  formatted: { changed: ["formatted"], check: (after) => expect(after.formatted).toEqual({ text: "say **hello**", start: 6, end: 11 }) },
+  formatted: { changed: ["formatted"], check: (after) => expect(after.formatted).toEqual({ asked: 1, text: "say **hello**", start: 6, end: 11 }) },
   favourites: {
     changed: ["favourites"],
     check: (after) => {
@@ -343,7 +344,13 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   mentions: {
     changed: ["mentions"],
     check: (after) =>
-      expect(after.mentions).toEqual({ text: "hi @am", cursor: 6, start: 3, members: [{ user_id: "@amy:example.org", name: "Amy" }] }),
+      expect(after.mentions).toEqual({
+        asked: 3,
+        text: "hi @am",
+        cursor: 6,
+        start: 3,
+        members: [{ user_id: "@amy:example.org", name: "Amy" }],
+      }),
   },
   forward_targets: {
     changed: ["forwardTargets"],

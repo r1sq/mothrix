@@ -19,45 +19,34 @@ import {
   keyboardFrame,
   untracked,
   cleanup,
-  lifecycle,
-  type InputRef,
   type JSX,
   type ScrollEvent,
   type ScrollRef,
 } from "nsh";
-import { AlertDialog, Input } from "nsh/base";
+import { AlertDialog } from "nsh/base";
 import {
   act,
-  checked,
   favourites,
-  formats,
-  formatted,
   items,
   linkPreviews,
-  mentions,
-  onDesktop,
   opened,
   openMedia,
   openPinned,
-  pickToSend,
+  openRoom,
+  openThread,
   pictures,
   reveal,
   room as roomOf,
   settings,
   typing,
-  unsent,
-  type Unsent,
   type Block,
-  type Member,
-  type Mark,
   type Message,
   type Poll,
   type Reaction,
-  draft,
 } from "./bridge";
-import { platform } from "./platform";
+import { Composer, type Mode } from "./composer";
 import { ItemMenu } from "./Menu";
-import { type Box, EditorBox, inputBox } from "./MessageBox";
+import { MessageBox } from "./MessageBox";
 import { Page } from "./Page";
 import { clock, day } from "./format";
 import { colorOf, header } from "./theme";
@@ -71,32 +60,21 @@ function keyOf(m: Message): string {
 /** A page the conversation opens above itself. */
 export type Subpage =
   | { name: "forward"; event_id: string }
-  // A reaction to `event_id`; without it, an emoji for the message box.
-  | { name: "emoji"; event_id?: string }
+  // A reaction to `event_id`; without it, an emoji for the message box
+  // that asked (`asked`, its question's number: `giveEmoji`).
+  | { name: "emoji"; event_id?: string; asked?: number }
   | { name: "poll" }
   | { name: "edits"; event_id: string }
   | { name: "text"; body: string };
 
-/** An emoji picked for the message box: the box that asked takes it. */
-export const toInsert = signal<string | null>(null);
-
-/** The message boxes there are, the last made last (a thread's over its
- * room's): the desktop's shortcuts for the format menu and the emoji
- * picker are for it. */
-const boxes: { format: () => void; emoji: () => void }[] = [];
-
-/** The conversations there are, the last made last: how each goes to
- * its newest message. */
-const ends: (() => void)[] = [];
+/** How each conversation there is goes to its newest message, by its
+ * room and thread. */
+const ends = new Map<string, () => void>();
+const endKey = (room: string | null, thread: string | null) => `${room ?? ""}\n${thread ?? ""}`;
 
 /** The conversation shown to its newest message (the desktop's shortcut). */
 export function toNewestMessage(): void {
-  ends[ends.length - 1]?.();
-}
-
-/** The format menu or the emoji picker for the message box shown. */
-export function askBox(what: "format" | "emoji"): void {
-  boxes[boxes.length - 1]?.[what]();
+  ends.get(endKey(openRoom(), openThread()))?.();
 }
 
 /** How wide the conversation is (its pane on the desktop, the window on
@@ -141,9 +119,6 @@ function LinkCard(props: { url: string; own: boolean }) {
     );
   };
 }
-
-/** What the message box is doing besides writing a new message. */
-type Mode = { reply: Message } | { edit: Message } | null;
 
 /** Rust's blocks of a message (styled runs, code blocks) as native text. */
 function Blocks(props: { blocks: Block[]; own: boolean }) {
@@ -545,529 +520,23 @@ function Row(props: {
   }
 }
 
-/** Recording a voice message: how long so far (the Swift host records). */
-function VoiceBar(props: { onDone: () => void }) {
-  const started = Date.now();
-  const seconds = signal(0);
-  const timer = setInterval(() => seconds.set(Math.floor((Date.now() - started) / 1000)), 250);
-  const end = (send: boolean) => {
-    clearInterval(timer);
-    platform().voiceEnd?.(send);
-    props.onDone();
-  };
-  return (
-    <View class="flex-row items-center gap-3 px-4 py-3">
-      <View class="w-3 h-3 rounded-full bg-destructive" />
-      <Text class="flex-1 text-[16px] text-foreground">
-        {() => `${Math.floor(seconds() / 60)}:${String(seconds() % 60).padStart(2, "0")}`}
-      </Text>
-      <View role="button" onPress={() => end(false)} class="px-3 py-2">
-        <Text class="text-[16px] text-muted-foreground">Cancel</Text>
-      </View>
-      <View role="button" onPress={() => end(true)} class="px-4 py-2 rounded-full bg-primary">
-        <Text class="text-[16px] font-semibold text-primary-foreground">Send</Text>
-      </View>
-    </View>
-  );
-}
-
-function Composer(props: {
-  room: string;
-  thread: string | null;
-  mode: () => Mode;
-  done: () => void;
-  sent: () => void;
-  onPage: (page: Subpage) => void;
-}) {
-  // The box keeps its own text (a round trip per key would lose keys);
-  // this follows it, and the ref empties or fills it.
-  const text = signal("");
-  // What iOS still holds as marked text (the last words typed, before it
-  // commits them): shown in the box, not yet in its value.
-  const composing = signal("");
-  let box: Box | undefined;
-  // Read untracked: an effect that fills the box must not run again at
-  // every key typed into it.
-  const replaceText = (value: string) => {
-    box?.select(0, untracked(text).length + untracked(composing).length);
-    box?.insert(value);
-  };
-  // A text the box is given whole (a format's result); the box keeps its
-  // own text otherwise. It takes a value only when it differs from the
-  // one given before, so the same text again goes through what it holds
-  // now (typed since).
-  const given = signal<string | undefined>(undefined);
-  const give = (value: string) => {
-    // The desktop's editor takes it at once.
-    if (onDesktop()) {
-      box?.setText(value);
-      text.set(value);
-      return;
-    }
-    if (untracked(given) === value) {
-      given.set(untracked(text) + untracked(composing));
-      setTimeout(() => given.set(value), 0);
-    } else {
-      given.set(value);
-    }
-    text.set(value);
-  };
-  const height = signal(36);
-  // What is selected in the box (UTF-16 units), for a format.
-  let selection = { start: 0, end: 0 };
-  // This box asked for a format, or for an emoji from the picker: the
-  // answer is its own (the chat's box stays under a thread's).
-  let askedFormat = false;
-  let askedEmoji = false;
-  effect(() => {
-    const done = formatted();
-    if (!done || !askedFormat) return;
-    askedFormat = false;
-    untracked(() => {
-      // Focused first: the format sheet took the focus, and an input
-      // without it selects nothing (the text would go in after it).
-      box?.focus();
-      give(done.text);
-      setTimeout(() => box?.select(done.start, done.end), 80);
-    });
-  });
-  effect(() => {
-    const emoji = toInsert();
-    if (!emoji || !askedEmoji) return;
-    askedEmoji = false;
-    untracked(() => {
-      toInsert.set(null);
-      box?.focus();
-      box?.select(selection.start, selection.end);
-      box?.insert(emoji);
-      act("used_emoji", { emoji });
-    });
-  });
-  // What is marked in the text (misspelled words, LanguageTool's
-  // findings): asked once typing pauses (the 700 ms of Rust's
-  // `checking::PAUSE`). Rust decides what checks it (the desktop's
-  // dictionaries, a LanguageTool server; the iPhone spells by itself) and
-  // answers with what is marked (no marks where nothing checks).
-  let checkTimer: ReturnType<typeof setTimeout> | undefined;
-  const askCheck = () => {
-    if (checkTimer) clearTimeout(checkTimer);
-    checkTimer = setTimeout(() => {
-      const now = untracked(text) + untracked(composing);
-      act("check", { text: now });
-    }, 700);
-  };
-  // Only what is marked in the text as it is now.
-  const marks = computed(() => {
-    const told = checked();
-    return told && told.text === text() + composing() ? told.marks : [];
-  });
-  // For the bar: the one at the caret first (a click into an underlined
-  // word brings its corrections to the front).
-  const caret = signal(0);
-  const offered = computed(() => {
-    const at = caret();
-    const all = marks();
-    const here = all.findIndex((mark) => mark.start <= at && at <= mark.end);
-    return here <= 0 ? all : [all[here], ...all.slice(0, here), ...all.slice(here + 1)];
-  });
-  const correct = (mark: Mark, word: string) => {
-    const now = untracked(text) + untracked(composing);
-    const fixed = now.slice(0, mark.start) + word + now.slice(mark.end);
-    box?.focus();
-    give(fixed);
-    const caret = mark.start + word.length;
-    setTimeout(() => box?.select(caret, caret), 80);
-    askCheck();
-  };
-  const format = async () => {
-    const answer = await AlertDialog.show({
-      title: "Format",
-      description: "What is selected, or the word or line at the cursor.",
-      presentation: "actionSheet",
-      actions: [
-        ...formats().map((entry) => ({ id: entry.format, label: `${entry.label}   ${entry.example}` })),
-        { id: "cancel", label: "Cancel", role: "cancel" as const },
-      ],
-    });
-    if (!answer.action || answer.action === "cancel") return;
-    askedFormat = true;
-    act("format", { text: untracked(text) + untracked(composing), start: selection.start, end: selection.end, format: answer.action });
-  };
-  // The shortcuts' way to this box while it is there.
-  const asks = {
-    format: () => void format(),
-    emoji: () => {
-      askedEmoji = true;
-      props.onPage({ name: "emoji" });
-    },
-  };
-  boxes.push(asks);
-  cleanup(() => {
-    const at = boxes.indexOf(asks);
-    if (at >= 0) boxes.splice(at, 1);
-  });
-  // Who was completed with @: sent as mentioned while their name stays.
-  let mentioned: Member[] = [];
-  const recording = signal(false);
-  // Who the @-word at the caret is for is Rust's to say (as in the
-  // terminal: at the caret, others than oneself, who start with it
-  // first): asked at each change of the text or the caret, shown only for
-  // the text and caret it was answered for.
-  effect(() => {
-    const now = text();
-    const at = Math.min(caret(), now.length);
-    untracked(() => act("mention", { text: now, cursor: at }));
-  });
-  const suggestions = computed(() => {
-    const told = mentions();
-    const now = text();
-    return told && told.text === now && told.cursor === Math.min(caret(), now.length) ? told.members : [];
-  });
-  const mention = (member: Member) => {
-    const told = untracked(mentions);
-    if (!told) return;
-    // Only the "@…" Rust found at the caret is replaced (as a spelling
-    // correction is): the caret goes after the name.
-    const inserted = `@${member.name} `;
-    const now = told.text;
-    // The list's press took the focus: back to the box first.
-    box?.focus();
-    give(now.slice(0, told.start) + inserted + now.slice(told.cursor));
-    const after = told.start + inserted.length;
-    setTimeout(() => box?.select(after, after), 80);
-    if (!mentioned.some((m) => m.user_id === member.user_id)) mentioned.push(member);
-  };
-  // Others are told when writing starts and stops, not at every key.
-  let writing = false;
-  const tellWriting = (now: boolean) => {
-    if (now !== writing) {
-      writing = now;
-      act("typing", { active: now });
-    }
-  };
-  // A message Rust gave back unsent comes back into the box it was
-  // written in (this room's, this thread's), after what was typed since:
-  // those words are not lost for it. An edit that was refused comes back
-  // the same way, as a text to send.
-  const takeBack = () => {
-    const mine = (back: Unsent) => back.room === props.room && back.thread === props.thread;
-    const all = untracked(unsent);
-    if (!all.some(mine)) return;
-    // The box is not there yet (the page is just being made): a moment later.
-    if (!box) return void setTimeout(takeBack, 100);
-    const typed = untracked(text) + untracked(composing);
-    const texts = all.filter(mine).map((back) => back.text);
-    const end = typed.length;
-    box.select(end, end);
-    box.insert((typed ? "\n" : "") + texts.join("\n"));
-    unsent.set(all.filter((back) => !mine(back)));
-  };
-  effect(() => {
-    unsent();
-    takeBack();
-  });
-  // What is written here and not sent (not a message being edited) is
-  // this conversation's draft, which Rust keeps: the box starts with what
-  // Rust told of it, and tells Rust its text once typing pauses, and at
-  // once when the box goes away or the app leaves the front (iOS may end
-  // it in the background without a word).
-  const editing = () => {
-    const mode = untracked(props.mode);
-    return !!mode && "edit" in mode;
-  };
-  // The draft as this box has it, and as Rust was told it last.
-  let kept = "";
-  let told = "";
-  let pause: ReturnType<typeof setTimeout> | undefined;
-  const tell = () => {
-    if (pause) clearTimeout(pause);
-    pause = undefined;
-    if (kept === told) return;
-    told = kept;
-    act("draft", { text: kept }, { room: props.room, thread: props.thread });
-  };
-  const remember = (value: string) => {
-    if (editing()) return;
-    kept = value + untracked(composing);
-    if (pause) clearTimeout(pause);
-    if (kept) pause = setTimeout(tell, 500);
-    else tell();
-  };
-  cleanup(tell);
-  effect(() => {
-    if (lifecycle() !== "active") untracked(tell);
-  });
-  // The desktop's editor is there a moment after the box.
-  const fill = (value: string, tries = 20) => {
-    if (onDesktop() && !box) {
-      if (tries > 0) setTimeout(() => fill(value, tries - 1), 50);
-      return;
-    }
-    give(value);
-  };
-  // A draft back in the box: the box has the focus (on the iPhone, the
-  // keyboard comes up), to go on writing it.
-  const focusSoon = (tries = 20) => {
-    if (!box) {
-      if (tries > 0) setTimeout(() => focusSoon(tries - 1), 50);
-      return;
-    }
-    setTimeout(() => box?.focus(), 150);
-  };
-  // Rust tells the draft with the conversation (`opened`): when this box
-  // is made, or later where it was made first (a thread opened at once
-  // over its room). An empty box takes it; one written in keeps its own.
-  effect(() => {
-    const said = draft();
-    untracked(() => {
-      if (said.room !== props.room || said.thread !== props.thread || !said.text) return;
-      if (editing() || text() + composing() !== "") return;
-      take(said.text);
-    });
-  });
-  function take(value: string) {
-    kept = told = value;
-    fill(value);
-    focusSoon();
-  }
-  // Editing starts with the message's words in the box (once, as the
-  // mode changes); after it, the draft is back.
-  let wasEditing = false;
-  effect(() => {
-    const mode = props.mode();
-    untracked(() => {
-    if (mode && "edit" in mode) {
-      wasEditing = true;
-      replaceText(mode.edit.body);
-      box?.focus();
-    } else {
-      if (wasEditing) {
-        wasEditing = false;
-        fill(kept);
-      }
-      if (mode && "reply" in mode) box?.focus();
-    }
-    });
-  });
-  // Marked text is committed first (moving the caret does), so that the
-  // words still held go out too.
-  const send = () => {
-    const held = composing();
-    if (held) {
-      const end = text().length + held.length;
-      box?.select(end, end);
-      setTimeout(sendNow, 80);
-    } else {
-      sendNow();
-    }
-  };
-  const sendNow = () => {
-    const body = (text() + composing()).trim();
-    if (!body) return;
-    const mode = props.mode();
-    const mentions = mentioned;
-    mentioned = [];
-    if (mode && "reply" in mode) act("reply", { event_id: mode.reply.event_id, text: body, mentions });
-    else if (mode && "edit" in mode) act("edit", { event_id: mode.edit.event_id, text: body, mentions });
-    else act("send", { text: body, mentions });
-    // Sent: no draft (an edit leaves the draft as it was).
-    if (!(mode && "edit" in mode)) {
-      kept = "";
-      tell();
-    }
-    replaceText("");
-    text.set("");
-    composing.set("");
-    props.done();
-    props.sent();
-    tellWriting(false);
-  };
-  const attach = async () => {
-    const answer = await AlertDialog.show({
-      presentation: "actionSheet",
-      // A camera and voice messages where the platform has them (not
-      // the desktop, yet).
-      actions: [
-        { id: "photo", label: "Photo or video" },
-        ...(platform().camera ? [{ id: "camera", label: "Take a photo" }] : []),
-        ...(platform().voiceStart ? [{ id: "voice", label: "Voice message" }] : []),
-        { id: "file", label: "File" },
-        { id: "poll", label: "Poll" },
-        { id: "emoji", label: "Emoji" },
-        { id: "cancel", label: "Cancel", role: "cancel" as const },
-      ],
-    });
-    if (answer.action === "photo") pickToSend("photo");
-    if (answer.action === "camera") platform().camera?.();
-    if (answer.action === "file") pickToSend("file");
-    if (answer.action === "poll") props.onPage({ name: "poll" });
-    if (answer.action === "emoji") {
-      askedEmoji = true;
-      props.onPage({ name: "emoji" });
-    }
-    if (answer.action === "voice") {
-      // The host answers once the microphone records (or says why not).
-      const started = (await platform().voiceStart?.()) ?? false;
-      if (started) recording.set(true);
-    }
-  };
-  return (
-    <View class="border-t border-border bg-background pb-[env(safe-area-inset-bottom)]">
-      {() =>
-        suggestions().length ? (
-          <View class="px-3 pt-2 gap-1">
-            {suggestions().map((member) => (
-              <View role="button" onPress={() => mention(member)} class="flex-row items-center gap-2 px-2 py-1.5 rounded-lg active:bg-accent">
-                <Text class="text-[15px] font-semibold text-foreground">{member.name}</Text>
-                <Text class="flex-1 text-[13px] text-muted-foreground line-clamp-1">{member.user_id}</Text>
-              </View>
-            ))}
-          </View>
-        ) : null
-      }
-      {() => {
-        const mode = props.mode();
-        if (!mode) return null;
-        const editing = "edit" in mode;
-        const message = editing ? mode.edit : mode.reply;
-        return (
-          <View class="flex-row items-center gap-2 px-4 pt-2">
-            <View class="flex-1 border-l-2 border-primary pl-2">
-              <Text class="text-[12px] font-semibold text-primary">
-                {editing ? "Edit message" : `Reply to ${message.sender_name}`}
-              </Text>
-              <Text class="line-clamp-1 text-[13px] text-muted-foreground">{message.body}</Text>
-            </View>
-            <View
-              role="button"
-              onPress={() => {
-                if (editing) replaceText("");
-                props.done();
-              }}
-              class="p-2"
-            >
-              <Text class="text-muted-foreground">✕</Text>
-            </View>
-          </View>
-        );
-      }}
-      {() =>
-        marks().length ? (
-          <Scroll horizontal class="max-h-[44px]" contentClass="flex-row items-center gap-2 px-3 pt-2">
-            {offered()
-              .slice(0, 6)
-              .map((mark) => (
-                <View class="flex-row items-center gap-1 rounded-full border border-border bg-card pl-3 pr-1 py-0.5">
-                  <Text
-                    class={`text-[14px] line-through ${mark.spelling ? "text-destructive" : "text-muted-foreground"}`}
-                    tooltip={mark.message ?? undefined}
-                  >
-                    {mark.word}
-                  </Text>
-                  {mark.suggestions.slice(0, 3).map((word) => (
-                    <View role="button" onPress={() => correct(mark, word)} class="rounded-full px-2 py-1 active:bg-accent hover:bg-accent">
-                      <Text class="text-[14px] font-semibold text-primary">{word}</Text>
-                    </View>
-                  ))}
-                  {mark.spelling ? (
-                    <View
-                      role="button"
-                      accessibilityLabel={`Ignore ${mark.word}`}
-                      onPress={() => act("ignore_word", { word: mark.word })}
-                      class="rounded-full px-2 py-1 active:bg-accent hover:bg-accent"
-                    >
-                      <Text class="text-[13px] text-muted-foreground">Ignore</Text>
-                    </View>
-                  ) : mark.message ? (
-                    <Text class="max-w-[260px] px-1 text-[12px] text-muted-foreground line-clamp-1">{mark.message}</Text>
-                  ) : null}
-                </View>
-              ))}
-          </Scroll>
-        ) : null
-      }
-      {() => (recording() ? <VoiceBar onDone={() => recording.set(false)} /> : null)}
-      <View class="flex-row items-end gap-2 px-3 py-2">
-        <View role="button" onPress={attach} class="w-9 h-9 rounded-full items-center justify-center bg-muted">
-          <Text class="text-[22px] leading-[24px] text-foreground">+</Text>
-        </View>
-        <View role="button" accessibilityLabel="Format" onPress={() => void format()} class="w-9 h-9 rounded-full items-center justify-center bg-muted">
-          <Text class="text-[15px] font-semibold text-foreground">Aa</Text>
-        </View>
-        {onDesktop() ? (
-          <EditorBox
-            marks={marks}
-            placeholder="Message"
-            onBox={(made) => (box = made)}
-            onChange={(value) => {
-              text.set(value);
-              tellWriting(value.length > 0);
-              askCheck();
-              remember(value);
-            }}
-            onSelection={(at) => {
-              selection = at;
-              caret.set(at.end);
-            }}
-            onSubmit={() => send()}
-            class="flex-1 rounded-[18px] border border-border bg-card px-2.5 py-1.5"
-          />
-        ) : (
-          <Input
-            ref={(ref: InputRef) => (box = inputBox(ref))}
-            testID="composer"
-            value={given()}
-            multiline
-            placeholder="Message"
-            // On the desktop Enter sends (Shift+Enter: a new line); on the
-            // iPhone return is a new line, the button sends.
-            submitBehavior={onDesktop() ? "submit" : "newline"}
-            onSubmit={() => send()}
-            onChange={({ value }: { value: string }) => {
-              text.set(value);
-              tellWriting(value.length > 0);
-              askCheck();
-              remember(value);
-            }}
-            autoCorrect={settings()?.prefs.spellcheck !== false}
-            onSelectionChange={(at: { start: number; end: number }) => {
-              selection = at;
-              caret.set(at.end);
-            }}
-            onCompositionChange={({ composing: now, text: held }: { composing: boolean; text: string }) =>
-              composing.set(now ? held : "")
-            }
-            onContentSizeChange={({ size }: { size: { height: number } }) =>
-              height.set(Math.min(120, Math.max(36, size.height + 16)))
-            }
-            class="flex-1 rounded-[18px] border border-border bg-card px-3.5 py-2 text-[16px] text-foreground"
-            style={{ height: height() }}
-          />
-        )}
-        <View
-          role="button"
-          onPress={send}
-          class={`w-9 h-9 rounded-full items-center justify-center ${text().trim() ? "bg-primary" : "bg-muted"}`}
-        >
-          <Text class={`text-[18px] font-bold ${text().trim() ? "text-primary-foreground" : "text-muted-foreground"}`}>
-            {props.mode() && "edit" in props.mode()! ? "✓" : "↑"}
-          </Text>
-        </View>
-      </View>
-    </View>
-  );
-}
-
 export function Conversation(props: {
   room: string;
   thread?: string | null;
   onInfo?: () => void;
   onPage: (page: Subpage) => void;
 }) {
-  const mode = signal<Mode>(null);
   // Rust says whether the thread shown is the pinned messages (this
-  // page is made once it is open).
+  // page is made once it is open): nothing is written there.
   const pinnedView = !!props.thread && openPinned();
+  const box = pinnedView
+    ? null
+    : new Composer({
+        room: props.room,
+        thread: props.thread ?? null,
+        act,
+        openEmoji: (asked) => props.onPage({ name: "emoji", asked }),
+      });
   const title = () =>
     props.thread ? (pinnedView ? "Pinned" : "Thread") : roomOf(props.room)?.name ?? "";
   const subtitle = () => {
@@ -1099,10 +568,10 @@ export function Conversation(props: {
     atEnd.set(true);
     toEnd(true);
   };
-  ends.push(toNewest);
+  const end = endKey(props.room, props.thread ?? null);
+  ends.set(end, toNewest);
   cleanup(() => {
-    const at = ends.indexOf(toNewest);
-    if (at >= 0) ends.splice(at, 1);
+    if (ends.get(end) === toNewest) ends.delete(end);
   });
   effect(() => {
     shown();
@@ -1209,7 +678,7 @@ export function Conversation(props: {
                       first={firsts().has(keyOf(m))}
                       picture={m.picture}
                       marked={reveal() === m.event_id}
-                      onMode={(next) => mode.set(next)}
+                      onMode={(next) => box?.setMode(next)}
                       onPage={props.onPage}
                     />
                   </View>
@@ -1232,16 +701,7 @@ export function Conversation(props: {
           }
         </View>
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
-        {pinnedView ? null : (
-          <Composer
-            room={props.room}
-            thread={props.thread ?? null}
-            mode={mode}
-            onPage={props.onPage}
-            done={() => mode.set(null)}
-            sent={toNewest}
-          />
-        )}
+        {box ? <MessageBox model={box} onPage={props.onPage} sent={toNewest} /> : null}
       </View>
     </Page>
   );

@@ -51,12 +51,18 @@ test("a format goes to Rust with the box's text and comes back into it", async (
   const asked = sent(app).find((action) => action.type === "format");
   expect(asked.text).toBe("hello");
   expect(asked.format).toBe("bold");
-  await app.host.send("event", JSON.stringify({ type: "formatted", text: "**hello**", start: 2, end: 7 }));
+  const answer = { type: "formatted", asked: asked.asked, text: "**hello**", start: 2, end: 7 };
+  // An answer to another question (another box's) is not taken.
+  await app.host.send("event", JSON.stringify({ ...answer, asked: asked.asked + 1000, text: "not this" }));
+  await app.host.send("event", JSON.stringify(answer));
   await app.waitUntil(() => app.value("id:composer") === "**hello**");
-  // The same answer again, after more was typed, is taken too.
+  // The same text again, after more was typed, is taken too.
   await app.type("id:composer", " x");
   await app.press("label:Format");
-  await app.host.send("event", JSON.stringify({ type: "formatted", text: "**hello**", start: 2, end: 7 }));
+  await app.waitUntil(() => sent(app).filter((action) => action.type === "format").length === 2);
+  const again = sent(app).filter((action) => action.type === "format").pop();
+  expect(again.asked === asked.asked).toBe(false);
+  await app.host.send("event", JSON.stringify({ ...answer, asked: again.asked }));
   await app.waitUntil(() => app.value("id:composer") === "**hello**");
 });
 
@@ -87,6 +93,7 @@ test("a marked word in the box is corrected with a tap", async () => {
     "event",
     JSON.stringify({
       type: "checked",
+      asked: asked.asked,
       text: "say helo",
       marks: [{ start: 4, end: 8, word: "helo", message: null, suggestions: ["hello", "help"], spelling: true }],
     }),
@@ -176,10 +183,17 @@ test("an @-word is Rust's to answer, at the caret, and a pick replaces only it",
   const asked = sent(app).filter((action) => action.type === "mention").pop();
   expect(asked.cursor).toBe(6);
   const amy = { user_id: "@amy:example.org", name: "Amy" };
-  // An answer for another text is not shown.
-  await app.host.send("event", JSON.stringify({ type: "mentions", text: "hi @a", cursor: 5, start: 3, members: [amy] }));
+  // An answer to an older question (another text) is not shown.
+  const older = sent(app).find((action) => action.type === "mention" && action.text === "hi @a");
+  await app.host.send(
+    "event",
+    JSON.stringify({ type: "mentions", asked: older.asked, text: "hi @a", cursor: 5, start: 3, members: [amy] }),
+  );
   expect(app.shows("text:@amy:example.org")).toBe(false);
-  await app.host.send("event", JSON.stringify({ type: "mentions", text: "hi @am", cursor: 6, start: 3, members: [amy] }));
+  await app.host.send(
+    "event",
+    JSON.stringify({ type: "mentions", asked: asked.asked, text: "hi @am", cursor: 6, start: 3, members: [amy] }),
+  );
   await app.waitFor("text:@amy:example.org");
   await app.press("text:@amy:example.org");
   await app.waitUntil(() => app.value("id:composer") === "hi @Amy ");
@@ -188,4 +202,28 @@ test("an @-word is Rust's to answer, at the caret, and a pick replaces only it",
   await app.waitUntil(() => sent(app).some((action) => action.type === "send"));
   const message = sent(app).find((action) => action.type === "send");
   expect(message.mentions).toEqual([amy]);
+});
+
+test("an emoji picked for a thread's box goes there, after the room's box gave up asking", async () => {
+  const app = await started();
+  const room = snapshot.snapshot.open_room as string;
+  // The room's box asks for an emoji, and the user goes back without one.
+  app.onDialog((dialog) => (dialog.buttons.includes("Emoji") ? "Emoji" : null));
+  await app.press("text:+");
+  await app.waitFor("text:TAKEN MOST");
+  await app.back();
+  await app.waitFor("text:Yes!");
+  // A thread opens over the room; its box asks for one, and gets it.
+  await app.host.send("event", JSON.stringify({ type: "opened", room, thread: "$root", pinned: false, draft: "" }));
+  await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: "$root", items: [] }));
+  await app.waitUntil(() => !app.shows("text:Yes!"));
+  await app.press("text:+");
+  await app.waitFor("text:TAKEN MOST");
+  await app.press("label:🦋");
+  await app.waitUntil(() => (app.value("id:composer") ?? "").includes("🦋"));
+  // Back in the room, its box has nothing of it.
+  await app.host.send("event", JSON.stringify({ type: "opened", room, thread: null, pinned: false, draft: "" }));
+  await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: null, items: snapshot.snapshot.items }));
+  await app.waitFor("text:Yes!");
+  expect(app.value("id:composer") ?? "").toBe("");
 });

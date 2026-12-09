@@ -131,7 +131,7 @@ and reacting from it, the "+" sheet, room info, settings, search, going
 back. Then: folding long messages, the format sheet, earlier versions,
 select text, spelling with a Hunspell dictionary (underlined in the box,
 the bar above it, a correction), the message box as a rich editor
-(`ui/src/MessageBox.tsx`: Enter sends, Shift+Enter, a mention, Bold,
+(`ui/src/MessageBox.tsx`, over `ui/src/composer.ts`: Enter sends, Shift+Enter, a mention, Bold,
 an emoji, editing), a theme file followed while running, a text question
 (the dialog drawn by the screens, `ui/src/Ask.tsx`: GTK's alert has no
 text field), the new settings rows. Then: the shortcuts (Ctrl+K and a

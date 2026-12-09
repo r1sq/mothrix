@@ -172,8 +172,11 @@ pub enum Event {
         text: String,
     },
     /// What is marked in the message box's `text`: misspelled words and
-    /// what LanguageTool found, in order.
+    /// what LanguageTool found, in order. `asked`: the `check` it answers
+    /// (the last one), so that only the box that asked takes it; told
+    /// again with it as LanguageTool answers later.
     Checked {
+        asked: u64,
         text: String,
         marks: Vec<Mark>,
     },
@@ -183,9 +186,10 @@ pub enum Event {
         event_id: String,
         versions: Vec<Version>,
     },
-    /// The message box's text after a format (`format`), and what is
-    /// selected in it then (UTF-16 units).
+    /// The message box's text after a format (`format`, whose `asked`
+    /// it carries back), and what is selected in it then (UTF-16 units).
     Formatted {
+        asked: u64,
         text: String,
         start: usize,
         end: usize,
@@ -201,8 +205,10 @@ pub enum Event {
     /// Who the @-word right before the message box's cursor may be for
     /// (answering `mention`, for its `text` and `cursor`), best first;
     /// none where no @-word is written there. A pick replaces what lies
-    /// from `start` (its `@`) to `cursor` (UTF-16 units).
+    /// from `start` (its `@`) to `cursor` (UTF-16 units). `asked`: the
+    /// `mention` it answers.
     Mentions {
+        asked: u64,
         text: String,
         cursor: usize,
         start: usize,
@@ -821,8 +827,12 @@ pub enum Action {
         text: String,
     },
     /// The message box's text, typing having paused (so the word at the
-    /// cursor is finished too): answered with `checked`.
+    /// cursor is finished too): answered with `checked`. `asked`: a
+    /// number the screens chose for this question (each box its own),
+    /// told back with the answer; the same for `mention` and `format`.
     Check {
+        #[serde(default)]
+        asked: u64,
         text: String,
     },
     /// Never mark this word again.
@@ -832,6 +842,8 @@ pub enum Action {
     /// The message box's text and its cursor (UTF-16 units), as either
     /// changed: answered with `mentions`.
     Mention {
+        #[serde(default)]
+        asked: u64,
         text: String,
         cursor: usize,
     },
@@ -844,6 +856,8 @@ pub enum Action {
     /// `start..end` (UTF-16 units; the same for the cursor alone);
     /// answered with `formatted`.
     Format {
+        #[serde(default)]
+        asked: u64,
         text: String,
         start: usize,
         end: usize,
@@ -1077,6 +1091,9 @@ pub struct View {
     /// Checking the message box (the dictionaries on the desktop,
     /// LanguageTool where a server is set).
     checking: checking::Checking,
+    /// The `check` that asked about the text being checked, told with
+    /// every `checked` about it.
+    checked_for: u64,
     /// The dictionaries were said to be missing.
     told_missing: bool,
     /// The push token this app registered (its pusher's key).
@@ -1138,6 +1155,7 @@ impl View {
             drafts: Drafts::default(),
             room_settings: HashMap::new(),
             checking: checking::Checking::default(),
+            checked_for: 0,
             told_missing: false,
             push_token: None,
             shortcuts: shortcuts(config),
@@ -1306,7 +1324,11 @@ impl View {
                 spelling: mark.spelling,
             })
             .collect();
-        self.events.push(Event::Checked { text, marks });
+        self.events.push(Event::Checked {
+            asked: self.checked_for,
+            text,
+            marks,
+        });
     }
 
     /// The name of the theme chosen, for the config file: empty when
@@ -1536,7 +1558,11 @@ impl View {
                     return self.open(room);
                 }
             }
-            Action::Mention { text, cursor } => {
+            Action::Mention {
+                asked,
+                text,
+                cursor,
+            } => {
                 let before: String = text.chars().take(chars_at(&text, cursor)).collect();
                 let (start, members) = match message::mention_query(&before) {
                     Some((at, query)) => {
@@ -1547,6 +1573,7 @@ impl View {
                     None => (cursor, Vec::new()),
                 };
                 self.events.push(Event::Mentions {
+                    asked,
                     text,
                     cursor,
                     start,
@@ -1636,7 +1663,8 @@ impl View {
                 let thread = self.state.open_thread.clone();
                 self.keep_draft(room.as_deref(), thread.as_deref(), &text);
             }
-            Action::Check { text } => {
+            Action::Check { asked, text } => {
+                self.checked_for = asked;
                 self.checking.typed(&text, None);
                 self.tell_checked(true);
             }
@@ -1652,6 +1680,7 @@ impl View {
                 }
             }
             Action::Format {
+                asked,
                 text,
                 start,
                 end,
@@ -1660,6 +1689,7 @@ impl View {
                 let (start, end) = (chars_at(&text, start), chars_at(&text, end));
                 let (text, start, end) = format::apply_to(&text, start, end, format);
                 self.events.push(Event::Formatted {
+                    asked,
                     start: units_at(&text, start),
                     end: units_at(&text, end),
                     text,
@@ -3059,6 +3089,7 @@ mod tests {
         view.state.prefs.spellcheck = true;
         knowing(&mut view, &["hello", "there", "help"]);
         view.act(Action::Check {
+            asked: 1,
             text: "🦋 helo there ".into(),
         });
         assert_eq!(
@@ -3072,6 +3103,7 @@ mod tests {
         // Where it is, in the app's units: the butterfly is two. Asked
         // again, told again.
         view.act(Action::Check {
+            asked: 1,
             text: "🦋 helo there ".into(),
         });
         let checked = view
@@ -3103,7 +3135,16 @@ mod tests {
         });
         view.take_effects();
         let text = "He go home. ";
-        view.act(Action::Check { text: text.into() });
+        view.act(Action::Check {
+            asked: 4,
+            text: text.into(),
+        });
+        // Answered at once (nothing marked yet), with the number asked.
+        assert!(
+            view.take_events()
+                .iter()
+                .any(|event| matches!(event, Event::Checked { asked: 4, .. }))
+        );
         let effects = view.take_effects();
         let [Effect::CheckGrammar(request)] = &effects[..] else {
             panic!("{effects:?}");
@@ -3121,6 +3162,12 @@ mod tests {
             spelling: false,
         };
         view.grammar_result(text.into(), Ok(vec![found]));
+        // LanguageTool's answer, told later, is for the same question.
+        let events = view.take_events();
+        assert!(events.iter().any(
+            |event| matches!(event, Event::Checked { asked: 4, marks, .. } if marks.len() == 1)
+        ));
+        view.events = events;
         assert_eq!(
             marks(&mut view),
             [(
@@ -3161,6 +3208,7 @@ mod tests {
         let mut view = view();
         // "🦋" is two UTF-16 units and one char.
         let commands = view.act(Action::Format {
+            asked: 7,
             text: "🦋 hello there".into(),
             start: 3,
             end: 8,
@@ -3171,10 +3219,16 @@ mod tests {
             .take_events()
             .into_iter()
             .find_map(|event| match event {
-                Event::Formatted { text, start, end } => Some((text, start, end)),
+                Event::Formatted {
+                    asked,
+                    text,
+                    start,
+                    end,
+                } => Some((asked, text, start, end)),
                 _ => None,
             });
-        assert_eq!(formatted, Some(("🦋 **hello** there".into(), 5, 10)));
+        // Told back with the number it was asked with.
+        assert_eq!(formatted, Some((7, "🦋 **hello** there".into(), 5, 10)));
     }
 
     #[test]
@@ -3806,11 +3860,13 @@ mod tests {
                 ],
             },
             Event::Formatted {
+                asked: 1,
                 text: "say **hello**".into(),
                 start: 6,
                 end: 11,
             },
             Event::Checked {
+                asked: 2,
                 text: "He go hom".into(),
                 marks: vec![
                     Mark {
@@ -3842,6 +3898,7 @@ mod tests {
                 }],
             },
             Event::Mentions {
+                asked: 3,
                 text: "hi @am".into(),
                 cursor: 6,
                 start: 3,
@@ -5307,11 +5364,20 @@ mod tests {
         view.take_events();
         let mut mention = |text: &str, cursor: usize| {
             view.act(Action::Mention {
+                asked: cursor as u64,
                 text: text.into(),
                 cursor,
             });
             match &view.take_events()[..] {
-                [Event::Mentions { start, members, .. }] => (
+                // Told back with the number it was asked with.
+                [
+                    Event::Mentions {
+                        asked,
+                        start,
+                        members,
+                        ..
+                    },
+                ] if *asked == cursor as u64 => (
                     *start,
                     members
                         .iter()

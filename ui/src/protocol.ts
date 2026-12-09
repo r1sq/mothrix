@@ -319,11 +319,20 @@ export interface Mark {
 }
 
 /** The message box's text after a format, and what is selected then
- * (UTF-16 units). */
+ * (UTF-16 units). `asked`: the number the box asked with (`format`). */
 export interface Formatted {
+  asked: number;
   text: string;
   start: number;
   end: number;
+}
+
+/** What is marked in the message box's `text`, answering the `check`
+ * asked with `asked` (told again as LanguageTool answers later). */
+export interface Checked {
+  asked: number;
+  text: string;
+  marks: Mark[];
 }
 
 export interface EmojiGroup {
@@ -413,12 +422,12 @@ export type Event =
   | { type: "media"; event_id: string; path: string }
   | { type: "media_kept"; event_id: string; path: string; name: string }
   | { type: "not_sent"; room: string; thread: string | null; text: string }
-  | { type: "checked"; text: string; marks: Mark[] }
+  | ({ type: "checked" } & Checked)
   | { type: "edit_history"; event_id: string; versions: Version[] }
-  | { type: "formatted"; text: string; start: number; end: number }
+  | ({ type: "formatted" } & Formatted)
   | { type: "favourites"; emoji: string[] }
   | { type: "problems"; problems: Problem[] }
-  | { type: "mentions"; text: string; cursor: number; start: number; members: Member[] }
+  | ({ type: "mentions" } & Mentions)
   | { type: "forward_targets"; query: string; rooms: string[] }
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
@@ -434,9 +443,10 @@ export interface Unsent {
 }
 
 /** Who the @-word at the message box's cursor may be for, as Rust
- * answered `mention` for that text and cursor: a pick replaces `start`
- * (its `@`) to `cursor` (UTF-16 units). */
+ * answered `mention` (asked with `asked`) for that text and cursor: a
+ * pick replaces `start` (its `@`) to `cursor` (UTF-16 units). */
 export interface Mentions {
+  asked: number;
   text: string;
   cursor: number;
   start: number;
@@ -487,6 +497,7 @@ export interface State {
    * its conversation took its text. */
   unsent: Unsent[];
   problems: Problem[];
+  /** The answer to the last `mention`: the message box that asked takes it. */
   mentions: Mentions | null;
   /** The rooms to forward to (their keys, in Rust's order), as answered for `query`. */
   forwardTargets: { query: string; rooms: string[] } | null;
@@ -497,8 +508,9 @@ export interface State {
   formats: FormatEntry[];
   /** The versions of the message whose edits were asked for last. */
   editHistory: { event_id: string; versions: Version[] } | null;
-  /** What is marked in the text last checked. */
-  checked: { text: string; marks: Mark[] } | null;
+  /** What is marked in the text last checked: the message box that
+   * asked takes it. */
+  checked: Checked | null;
   /** The answer to the last `format`: the message box that asked takes it. */
   formatted: Formatted | null;
   verify: Verify | null;
@@ -650,9 +662,9 @@ export function reduce(state: State, event: Event): Step {
     case "edit_history":
       return next({ editHistory: { event_id: event.event_id, versions: event.versions } });
     case "checked":
-      return next({ checked: { text: event.text, marks: event.marks } });
+      return next({ checked: { asked: event.asked, text: event.text, marks: event.marks } });
     case "formatted":
-      return next({ formatted: { text: event.text, start: event.start, end: event.end } });
+      return next({ formatted: { asked: event.asked, text: event.text, start: event.start, end: event.end } });
     case "notice":
       return next({ notice: event.text });
     case "release": {
@@ -687,7 +699,13 @@ export function reduce(state: State, event: Event): Step {
       return next({});
     case "mentions":
       return next({
-        mentions: { text: event.text, cursor: event.cursor, start: event.start, members: event.members },
+        mentions: {
+          asked: event.asked,
+          text: event.text,
+          cursor: event.cursor,
+          start: event.start,
+          members: event.members,
+        },
       });
     case "forward_targets":
       return next({ forwardTargets: { query: event.query, rooms: event.rooms } });

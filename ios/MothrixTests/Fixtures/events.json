@@ -1055,12 +1055,14 @@
     ]
   },
   {
+    "asked": 1,
     "end": 11,
     "start": 6,
     "text": "say **hello**",
     "type": "formatted"
   },
   {
+    "asked": 2,
     "marks": [
       {
         "end": 5,
@@ -1101,6 +1103,7 @@
     "type": "pushers"
   },
   {
+    "asked": 3,
     "cursor": 6,
     "members": [
       {
