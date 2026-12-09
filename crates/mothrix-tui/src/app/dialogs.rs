@@ -368,9 +368,9 @@ impl App {
             // general list.
             SectionEdit::Delete(_) => self.state.remove_section(&name),
             SectionEdit::Unread(_) => {
+                // One section, by core's rule, as the app's screens do.
                 let keep = !self.state.prefs.unread_sections.contains(&name);
-                self.state.prefs.keep_section_unread(&name, keep);
-                self.state.config_dirty = true;
+                self.state.keep_section_unread(&name, keep);
                 self.keep_cursor_listed();
             }
         }
