@@ -18,10 +18,7 @@ API = "https://api.osv.dev/v1"
 # Advisories that were looked at and do not fail the check: the crate, the
 # advisory (any of its names) and why. Take an entry out when its crate
 # is updated; the check says when one is no longer found.
-ACCEPTED = {
-    ("libsqlite3-sys", "RUSTSEC-2026-0459"): "needs a planted -wal file in the account's own folder, which only"
-    " the user can enter; the fixed version needs rusqlite 0.41, matrix-sdk-sqlite 0.19 wants 0.40",
-}
+ACCEPTED: dict[tuple[str, str], str] = {}
 
 
 def ask(path, body=None):

@@ -144,7 +144,13 @@ pub fn people_shown(item: &TimelineItem) -> Vec<String> {
         .map(ToString::to_string)
         .collect();
     if let Some(poll) = event.content().as_poll() {
-        people.extend(poll.results().votes.into_values().flatten());
+        people.extend(
+            poll.results()
+                .votes
+                .into_values()
+                .flatten()
+                .map(String::from),
+        );
     }
     if let TimelineItemContent::MsgLike(content) = event.content() {
         if let Some(details) = &content.in_reply_to
@@ -290,8 +296,10 @@ pub fn convert(
     match event.content() {
         TimelineItemContent::MsgLike(content) => {
             out.warning = warning(event).to_owned();
-            out.reactions = content
-                .reactions
+            // (The SDK keeps reactions to any event now; only messages
+            // show them.)
+            out.reactions = event
+                .reactions()
                 .iter()
                 .map(|(key, senders)| Reaction {
                     key: key.clone(),
@@ -616,7 +624,10 @@ fn summarize_poll(
     let sdk_votes: HashMap<String, Vec<String>> = results
         .votes
         .iter()
-        .map(|(id, voters)| (id.clone(), voters.to_vec()))
+        .map(|(id, voters)| {
+            let voters = voters.iter().map(ToString::to_string).collect();
+            (id.clone(), voters)
+        })
         .collect();
     let votes = match own {
         Some(own) => merge_votes(&sdk_votes, own),

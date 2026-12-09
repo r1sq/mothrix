@@ -1,6 +1,6 @@
 # Working on mothrix
 
-mothrix is a terminal Matrix client (Rust, ratatui, matrix-sdk 0.19).
+mothrix is a terminal Matrix client (Rust, ratatui, matrix-sdk 0.20).
 What it does for a user is in
 [README.md](README.md); this file is what you need to change it.
 
@@ -491,9 +491,6 @@ could only be tested here.
   with gnome-keyring only), a notification's Reply in a running iPhone
   app, the iPhone's file protection.
 - **Arch package** (`packaging/arch/PKGBUILD`): written, never built.
-- **`just audit`** passes over one advisory, named with its reason in
-  `ACCEPTED` (`dev/audit.py`): RUSTSEC-2026-0459 in `libsqlite3-sys`,
-  until matrix-sdk-sqlite takes rusqlite 0.41. Take the entry out then.
 - Never seen against a real server: link previews, audio through `mpv`,
   the IServ poll-vote fix, the thread part of the unread fix, signing in
   through the browser from the accounts dialog, forwarding a file into a

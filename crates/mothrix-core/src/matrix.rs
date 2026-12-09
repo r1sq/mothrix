@@ -2446,8 +2446,9 @@ async fn publish_rooms<R>(
     let mut out = Vec::with_capacity(rooms.len());
     let mut spaces = Vec::new();
     let client = rooms.iter().next().map(|room| room.client());
+    // None also where the SDK keeps no event cache (it always does here).
     let latest_events = match &client {
-        Some(client) => Some(client.latest_events().await),
+        Some(client) => client.latest_events().await,
         None => None,
     };
     for room in rooms.iter() {
@@ -3527,20 +3528,16 @@ async fn account_command(
                             .user_id()
                             .ok_or_else(|| anyhow!("not signed in"))?
                             .to_owned();
-                        let mut auth = uiaa::Password::new(
+                        let auth = info.as_password_auth_data(
                             uiaa::UserIdentifier::Matrix(uiaa::MatrixUserIdentifier::new(
                                 user.to_string(),
                             )),
                             password,
                         );
-                        auth.session = info.session.clone();
-                        handle
-                            .reset(Some(uiaa::AuthData::Password(auth)))
-                            .await
-                            .context(
-                                "the server did not accept the password; key backup is off \
+                        handle.reset(auth).await.context(
+                            "the server did not accept the password; key backup is off \
                                  until /reset-identity is run again and goes through",
-                            )?;
+                        )?;
                     }
                     CrossSigningResetAuthType::OAuth(info) => {
                         let url = info.approval_url.to_string();
@@ -3551,14 +3548,17 @@ async fn account_command(
                         let _ = tx.send(Update::Notice(format!(
                             "Approve the reset in your browser: {url}"
                         )));
-                        // Not for ever: everything else that changes
-                        // the account waits behind this.
-                        tokio::time::timeout(Duration::from_secs(10 * 60), handle.reset(None))
-                            .await
-                            .context(
-                                "the reset was not approved in ten minutes; nothing was changed",
-                            )?
-                            .context("the reset was not approved")?;
+                        // The SDK asks until it is approved, for two
+                        // minutes; this is only in case it should not
+                        // end: everything else that changes the account
+                        // waits behind it.
+                        tokio::time::timeout(
+                            Duration::from_secs(10 * 60),
+                            handle.reset(info.as_auth_data()),
+                        )
+                        .await
+                        .context("the reset was not approved in time; nothing was changed")?
+                        .context("the reset was not approved; nothing was changed")?;
                     }
                 }
             }
@@ -4584,7 +4584,7 @@ async fn open_timeline(
 ) -> Result<OpenRoom> {
     let focus = match &view {
         View::Thread(root) => TimelineFocus::Thread {
-            root_event_id: root.clone(),
+            thread_id: root.clone(),
         },
         View::Pinned => TimelineFocus::PinnedEvents,
         View::Live => TimelineFocus::Live {
