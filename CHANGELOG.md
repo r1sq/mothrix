@@ -3,6 +3,19 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.14.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Polls with the keyboard.** In the terminal, `b` on a selected poll shows its answers in the strip and `1`-`9` votes (in a poll of several answers each number ticks or unticks one, `Esc` when done); `E` ends your own poll, after asking. Both keys can be changed (`vote`, `end_poll`).
+
+### Fixed
+
+- **Ghost reactions in the terminal**: a count of 21 where there were 2, or a 1 with no emoji, until the message was selected. Emoji such as ❤️, and the 👍️ other apps send, are two columns wide in kitty and Ghostty; the text after them could be written one column off, or over the emoji. The terminal now writes them so that each terminal puts them in place.
+- **Unsent text in the iPhone app** (and the desktop GUI) is kept as each chat's draft, also when iOS ends the app in the background; it was gone after the app came back.
+
 ## 0.13.1
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
