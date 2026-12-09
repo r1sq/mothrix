@@ -3,6 +3,32 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.15.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **To the newest message from anywhere.** In the terminal `Ctrl+End` jumps to the newest message, also from the message box (before, only `G` or `End` with a message selected did). The iPhone app and the desktop GUI show a ↓ button over the conversation while it is scrolled up; on the desktop `Ctrl+End` works too. A draft put back into the message box gives it the focus.
+- **A draft per thread in the terminal.** Entering a thread keeps what was written as the room's draft and brings back the thread's own; leaving the thread brings the room's back.
+- **The room settings say what each choice means** in the iPhone app and the desktop GUI, as the terminal does. They ask once more only before encryption is turned on, which cannot be undone.
+
+### Fixed
+
+- **`/recover` with the recovery key**, typed into the message box of the iPhone app or the desktop GUI, was sent into the open room as a plain message and kept as a draft on disk. Commands never reach a room now, and a line with the key is never kept. `//text` now sends `/text` there too, as in the terminal.
+- **Words from outside are cleaned** before the iPhone app and the desktop GUI show them: a link preview's title and description, reactions, poll questions and answers, a space's name, what a server says and more could carry control characters and bidi overrides.
+- **People in the room info** (iPhone app, desktop GUI): Remove and Ban were offered for everyone, you and higher roles included, and the server then refused. Now only what Matrix allows is offered, as in the terminal. Removing asks first, and invited people can be given a role.
+- **A message that came unencrypted into an encrypted room** showed no warning on the screens once it was a picture or a poll. Polls also had no menu, reactions, read receipts or thread line.
+- **`Alt+↑` and `↓` in the desktop GUI** stopped at the ends of the list and did not skip invitations: pressing twice onto one joined it.
+- **Open link** did nothing on the screens for a message whose only link is a mail address. **Select text** was offered for files and not for polls.
+- **Drafts of a left room**, and of an account that was signed out, stayed behind. In the terminal they stayed on disk.
+- **The theme on an Omarchy or Noctalia desktop.** With no theme chosen, the desktop GUI showed mothrix's colours and saved `theme = "mothrix"`. After that the terminal stopped following Omarchy too. The terminal saved the name of the theme shown in the same way.
+- **The desktop GUI's daily look for updates** slipped by however long the computer had slept.
+- **LanguageTool**: the desktop GUI kept an old server's findings after the address changed. The terminal used changed dictionaries or proxy only from its next start.
+- **Search** listed an earlier search's late answer, for other words or for another place, under the new one (in the terminal too).
+- **Settings on the screens**: long messages fold after 8, 15 or 30 lines, as in the terminal. Read receipts are one choice, with three options. A subsection listed with its parent shows the unread mark. "Move up" on a first subsection works.
+- **An emoji picked for a thread's message box** sometimes went into the room's hidden box instead.
+
 ## 0.14.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
