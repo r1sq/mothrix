@@ -12,10 +12,10 @@ use crossterm::event::{
 use ratatui::layout::{Position, Rect};
 
 use crate::{
-    client_state::{Opening, Taken},
+    client_state::{ForFrontEnd, Opening},
     composed::Composed,
     input::Input,
-    matrix::{Command, SyncStatus, Update},
+    matrix::{Command, SyncStatus},
     model::{Item, ItemKind, Member, PollFormat, RoomEntry, VerifyState},
     theme::{self, Theme},
     verify::VerifyInput,
@@ -703,13 +703,13 @@ impl App {
     /// The thread `root` could not be opened, and the room is shown in
     /// its place: the room's draft is back, with what was typed for the
     /// thread after it (the thread may never open, and would hide it).
-    fn thread_failed(&mut self, root: Option<String>) {
+    fn thread_failed(&mut self, root: String) {
         if matches!(self.compose, Compose::Edit { .. }) {
             self.cancel_compose();
         }
         let typed = self.composer.text().to_owned();
         let mentions = std::mem::take(&mut self.composer_mentions);
-        if let (Some(room), Some(root)) = (self.state.open_room.clone(), root) {
+        if let Some(room) = self.state.open_room.clone() {
             self.state.drafts.clear(&room, Some(&root));
             self.draft_extras.remove(&(room, Some(root)));
         }
@@ -1404,7 +1404,9 @@ impl App {
             .extend(sequences.into_iter().map(Effect::Terminal));
     }
 
-    pub fn on_update(&mut self, update: Update) {
+    /// What is left of an account's update for the terminal
+    /// ([`crate::accounts::Frontend::on_update`]).
+    pub fn on_update(&mut self, update: ForFrontEnd) {
         self.take_update(update);
         self.follow_panel();
         // An update can put other text into the message box (a room
@@ -1413,11 +1415,10 @@ impl App {
         self.refresh_spelling();
     }
 
-    fn take_update(&mut self, update: Update) {
+    fn take_update(&mut self, update: ForFrontEnd) {
         self.updates_taken += 1;
-        let thread = self.state.open_thread.clone();
-        let update = match self.state.take(update) {
-            Taken::Rooms { news, show } => {
+        match update {
+            ForFrontEnd::Rooms { news, show } => {
                 for news in news {
                     self.effects.push(Effect::Notify {
                         room: news.room,
@@ -1443,72 +1444,55 @@ impl App {
                 }) {
                     self.show_by_itself(room);
                 }
-                return;
             }
-            Taken::Show(room) => return self.show_asked_for(room),
-            Taken::Items => {
+            ForFrontEnd::Show(room) => self.show_asked_for(room),
+            ForFrontEnd::Items => {
                 // The selected message may have been deleted meanwhile.
                 if self.selected.is_some() && self.selected_item().is_none() {
                     self.clear_selection();
                 }
                 self.try_reveal();
                 self.ask_link_previews();
-                return;
             }
-            Taken::LeftThread => return self.thread_failed(thread),
-            Taken::Typing | Taken::Members | Taken::LinkPreview(_) | Taken::Nothing => return,
-            Taken::Other(update) => update,
-        };
-        match update {
-            // Taken by the client state, above.
-            Update::Rooms(_)
-            | Update::GoTo(_)
-            | Update::Timeline { .. }
-            | Update::Thread { .. }
-            | Update::ThreadFailed { .. }
-            | Update::Typing { .. }
-            | Update::Members { .. }
-            | Update::LinkPreview { .. } => {}
-            Update::SearchResults {
+            ForFrontEnd::LeftThread { root } => self.thread_failed(root),
+            ForFrontEnd::Typing | ForFrontEnd::Members | ForFrontEnd::LinkPreview(_) => {}
+            ForFrontEnd::SearchResults {
                 query,
                 room_id,
                 hits,
             } => self.on_search_results(query, room_id.is_none(), hits),
-            Update::Reveal(event_id) => {
+            ForFrontEnd::Reveal(event_id) => {
                 self.pending_reveal = Some(event_id);
                 self.try_reveal();
             }
             // Only for apps that show attachments themselves (iOS); the
             // terminal opens them with the desktop's viewer.
-            Update::MediaFile { .. } => {}
+            ForFrontEnd::MediaFile { .. } => {}
             // The terminal's room list shows no pictures (and never asks).
-            Update::RoomAvatar { .. } | Update::OwnAvatar { .. } => {}
-            Update::NotSent { room_id, text, .. } => self.not_sent(room_id, text),
-            Update::MediaKept { path, .. } => {
+            ForFrontEnd::RoomAvatar { .. } | ForFrontEnd::OwnAvatar { .. } => {}
+            ForFrontEnd::NotSent { room_id, text, .. } => self.not_sent(room_id, text),
+            ForFrontEnd::MediaKept { path, .. } => {
                 self.notice = Some(format!(
                     "Saved as {path} and not opened: mothrix only opens pictures, sound, video \
                      and documents by itself."
                 ));
             }
-            // Taken by `Accounts::deliver`: into the sections, on to the
-            // account of the room a message is forwarded to.
-            Update::Sections(_) | Update::ToForward { .. } => {}
-            Update::RoomDetails(details) => self.on_room_details(details),
-            Update::EditHistory {
+            ForFrontEnd::RoomDetails(details) => self.on_room_details(details),
+            ForFrontEnd::EditHistory {
                 event_id, versions, ..
             } => self.on_edit_history(&event_id, versions),
             // Asked by the app's screens only; `mothrix pushers` here.
-            Update::Pushers { .. } => {}
-            Update::RecoveryKey(key) => {
+            ForFrontEnd::Pushers { .. } => {}
+            ForFrontEnd::RecoveryKey(key) => {
                 self.notice = None;
                 self.settle();
                 self.overlays.open(RecoveryKey(key));
             }
-            Update::Preview { event_id, preview } => {
+            ForFrontEnd::Preview { event_id, preview } => {
                 let sequence = self.pictures.add(event_id, preview);
                 self.effects.extend(sequence.map(Effect::Terminal));
             }
-            Update::Verify(Some(state)) => {
+            ForFrontEnd::Verify(Some(state)) => {
                 // A step that asks for an answer, new on the screen.
                 let asks = matches!(state, VerifyState::Incoming { .. } | VerifyState::Emojis(_));
                 let shown = self
@@ -1520,19 +1504,12 @@ impl App {
                 }
                 self.overlays.open(state);
             }
-            Update::Verify(None) => self.overlays.close::<VerifyState>(),
-            // Without several accounts (see `accounts::Accounts::deliver`)
-            // these are about the only one.
-            Update::Verified(verified) => self.state.accounts[0].verified = Some(verified),
-            Update::Sync(status) => self.state.accounts[0].sync = status,
-            // The terminal never pauses (`Command::Pause` is the iPhone's).
-            Update::Paused => {}
-            Update::Notice(text) => self.notice = Some(text),
-            Update::OwnName(name) => self.state.accounts[0].own_name = Some(name),
-            Update::PastedText(text) => {
+            ForFrontEnd::Verify(None) => self.overlays.close::<VerifyState>(),
+            ForFrontEnd::Notice(text) => self.notice = Some(text),
+            ForFrontEnd::PastedText(text) => {
                 self.on_event(Event::Paste(text));
             }
-            Update::PastedImage(path) => {
+            ForFrontEnd::PastedImage(path) => {
                 if self.state.open_room.is_none() {
                     self.notice = Some("Open a room first.".to_owned());
                 } else if self.composer.is_empty() {
@@ -2673,6 +2650,8 @@ mod followed_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::Frontend as _;
+    use crate::matrix::Update;
     use crate::model::Poll;
     use crate::model::PollAnswer;
     use mothrix_core::prefs::SortMode;
@@ -2688,7 +2667,7 @@ mod tests {
 
     fn app() -> App {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![
+        app.tell(Update::Rooms(vec![
             room("!a", "Lunch Club", false),
             room("!b", "Amy Winter", true),
             room("!c", "Dev Chat", false),
@@ -2713,7 +2692,7 @@ mod tests {
     fn chat() -> App {
         let mut app = app();
         app.on_event(key(KeyCode::Enter));
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!a".into(),
             items: vec![
                 message("$1", "first", false),
@@ -2763,7 +2742,7 @@ mod tests {
                 ..room(id, name, is_dm)
             });
         }
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         app
     }
 
@@ -2870,7 +2849,7 @@ mod tests {
             room.expect("a room of each account").name.clone()
         };
         let (here, there) = (name_of(0), name_of(1));
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         let find = |app: &mut App, name: &str| {
             app.on_event(Event::Key(KeyEvent::new(
                 KeyCode::Char('k'),
@@ -2905,7 +2884,7 @@ mod tests {
         let mut rooms = app.state.rooms.clone();
         rooms[1].mentions = 1; // Amy Winter (default account)
         rooms[1].unread = 1;
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         app.focus = Focus::Sidebar;
         app.on_event(key(KeyCode::Char('U')));
         // Mentions first; then the unread rooms of the other account.
@@ -2920,7 +2899,7 @@ mod tests {
                 room.unread = 0;
             }
         }
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         assert_eq!(row_names(&app), ["UNREAD", "Amy Winter", "Standup", "Boss"]);
         app.on_hit(HitAction::OpenRoom("work/!z".into()), &mut commands);
         assert_eq!(row_names(&app), ["UNREAD", "Amy Winter", "Boss"]);
@@ -2976,7 +2955,7 @@ mod tests {
             is_space: true,
             ..room("!s", "School", false)
         });
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         assert_eq!(
             row_names(&app),
             [
@@ -3052,9 +3031,9 @@ mod tests {
     fn the_room_open_last_time_is_opened_again_once_it_is_listed() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
         app.restore_session(Some("!c".into()), drafts_of(&[("!c", "draft")]));
-        app.on_update(Update::Rooms(vec![room("!a", "Lunch Club", false)]));
+        app.tell(Update::Rooms(vec![room("!a", "Lunch Club", false)]));
         assert!(app.take_commands().is_empty());
-        app.on_update(Update::Rooms(vec![
+        app.tell(Update::Rooms(vec![
             room("!a", "Lunch Club", false),
             room("!c", "Dev Chat", false),
         ]));
@@ -3074,7 +3053,7 @@ mod tests {
         items.push(message("$new1", "first new", false));
         items.push(message("$new2", "second new", false));
         let room_id = app.state.open_room.clone().unwrap();
-        app.on_update(Update::Timeline { room_id, items });
+        app.tell(Update::Timeline { room_id, items });
         app.focus = Focus::Timeline;
         app.on_event(key(KeyCode::Char('u')));
         assert_eq!(app.selected.as_deref(), Some("$new1"));
@@ -3113,7 +3092,7 @@ mod tests {
             is_invite: true,
             ..RoomEntry::default()
         });
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         let mut commands = Vec::new();
         app.open("!party".into(), &mut commands);
         assert!(commands.is_empty(), "{commands:?}");
@@ -3150,7 +3129,7 @@ mod tests {
         ];
         // The start brings several room lists within the minute.
         for _ in 0..3 {
-            app.on_update(Update::Rooms(rooms.clone()));
+            app.tell(Update::Rooms(rooms.clone()));
         }
         assert_eq!(app.state.open_room, None);
         let effects = app.take_effects();
@@ -3187,7 +3166,7 @@ mod tests {
             is_invite: true,
             ..RoomEntry::default()
         });
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         app.focus = Focus::Sidebar;
         app.cursor = Cursor::Room("!party".into());
         app
@@ -3231,7 +3210,7 @@ mod tests {
     fn a_room_that_comes_later_does_not_open_under_someone_writing() {
         let mut app = chat();
         type_text(&mut app, "still writing here");
-        app.on_update(Update::GoTo("!b".into()));
+        app.tell(Update::GoTo("!b".into()));
         assert_eq!(app.state.open_room.as_deref(), Some("!a"));
         assert!(
             app.notice
@@ -3240,7 +3219,7 @@ mod tests {
         );
         // With nothing being written it opens.
         app.composer.clear();
-        app.on_update(Update::GoTo("!b".into()));
+        app.tell(Update::GoTo("!b".into()));
         assert_eq!(app.state.open_room.as_deref(), Some("!b"));
     }
 
@@ -3248,11 +3227,11 @@ mod tests {
     fn a_room_listed_after_its_command_does_not_open_under_someone_writing_either() {
         // "/join": the account says to go there before the room is listed.
         let mut app = chat();
-        app.on_update(Update::GoTo("!new".into()));
+        app.tell(Update::GoTo("!new".into()));
         type_text(&mut app, "still writing here");
         let mut rooms = app.state.rooms.clone();
         rooms.push(room("!new", "Book Club", false));
-        app.on_update(Update::Rooms(rooms.clone()));
+        app.tell(Update::Rooms(rooms.clone()));
         assert_eq!(app.state.open_room.as_deref(), Some("!a"));
         assert_eq!(app.composer.text(), "still writing here");
         assert_eq!(app.cursor.room(), Some("!new"));
@@ -3265,11 +3244,11 @@ mod tests {
         app.restore_session(Some("!new".into()), Default::default());
         app.focus = Focus::Composer;
         type_text(&mut app, "/the");
-        app.on_update(Update::Rooms(rooms.clone()));
+        app.tell(Update::Rooms(rooms.clone()));
         assert_eq!(app.state.open_room, None);
         assert_eq!(app.composer.text(), "/the");
         app.composer.clear();
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         assert_eq!(app.state.open_room.as_deref(), Some("!new"));
     }
 
@@ -3409,7 +3388,7 @@ mod tests {
         // A message arrives somewhere: the list is in another order.
         let mut rooms = app.state.rooms.clone();
         rooms.rotate_left(1);
-        app.on_update(Update::Rooms(rooms.clone()));
+        app.tell(Update::Rooms(rooms.clone()));
         assert_eq!(app.forward_cursor(), Some(0));
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
@@ -3421,7 +3400,7 @@ mod tests {
         app.on_event(key(KeyCode::Char('f')));
         let on = app.forward_targets()[0].id.clone();
         rooms.retain(|room| room.id != on);
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         assert_eq!(app.forward_cursor(), None);
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
         assert!(app.overlays.is_open::<Forward>());
@@ -3470,14 +3449,14 @@ mod tests {
             "look: https://example.org/a and https://b.example",
             false,
         )];
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: room_id.clone(),
             items: items.clone(),
         });
         assert!(app.take_commands().is_empty());
 
         app.state.prefs.link_previews = true;
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: room_id.clone(),
             items: items.clone(),
         });
@@ -3490,7 +3469,7 @@ mod tests {
             ),
             "{asked:?}"
         );
-        app.on_update(Update::Timeline { room_id, items });
+        app.tell(Update::Timeline { room_id, items });
         assert!(app.take_commands().is_empty());
     }
 
@@ -3522,7 +3501,7 @@ mod tests {
         type_text(&mut app, "/backup");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(&commands[..], [Command::Backup { renew: false }]));
-        app.on_update(Update::RecoveryKey("EsTc 1234 abcd".into()));
+        app.tell(Update::RecoveryKey("EsTc 1234 abcd".into()));
         app.on_event(key(KeyCode::Char('c')));
         assert_eq!(app.take_clipboard().as_deref(), Some("EsTc 1234 abcd"));
         assert!(app.overlays.is_open::<RecoveryKey>());
@@ -3709,7 +3688,7 @@ mod tests {
             body: "run this:\n```sh\nls -la\n```\nthanks".into(),
             ..Item::default()
         };
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!a".into(),
             items: vec![code],
         });
@@ -3771,14 +3750,14 @@ mod tests {
         )));
         assert!(matches!(&commands[..], [Command::ClipboardPaste]));
 
-        app.on_update(Update::PastedText("hello\nthere".into()));
+        app.tell(Update::PastedText("hello\nthere".into()));
         assert_eq!(app.composer.text(), "hello\nthere");
         // With text in the box the picture is not put on top of it.
-        app.on_update(Update::PastedImage("/tmp/p.png".into()));
+        app.tell(Update::PastedImage("/tmp/p.png".into()));
         assert_eq!(app.composer.text(), "hello\nthere");
 
         app.composer.clear();
-        app.on_update(Update::PastedImage("/tmp/p.png".into()));
+        app.tell(Update::PastedImage("/tmp/p.png".into()));
         assert_eq!(app.composer.text(), "/file /tmp/p.png");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(&commands[..], [Command::SendFile { path, .. }] if path == "/tmp/p.png"));
@@ -4207,27 +4186,27 @@ mod tests {
         let mut rooms = app.state.rooms.clone();
         rooms[2].unread = 2;
         // Still warming up: counters filling in are not news.
-        app.on_update(Update::Rooms(rooms.clone()));
+        app.tell(Update::Rooms(rooms.clone()));
         assert!(app.take_notifications().is_empty());
 
         app.state.started = std::time::Instant::now() - std::time::Duration::from_secs(60);
         rooms[2].unread = 3;
         rooms[1].unread = 1;
-        app.on_update(Update::Rooms(rooms.clone()));
+        app.tell(Update::Rooms(rooms.clone()));
         assert_eq!(app.take_notifications(), ["Amy Winter", "Dev Chat"]);
         // Same counts again: nothing new.
-        app.on_update(Update::Rooms(rooms.clone()));
+        app.tell(Update::Rooms(rooms.clone()));
         assert!(app.take_notifications().is_empty());
 
         // The room on screen in a focused terminal does not notify.
         app.state.open_room = Some("!c".into());
         rooms[2].unread = 4;
-        app.on_update(Update::Rooms(rooms.clone()));
+        app.tell(Update::Rooms(rooms.clone()));
         assert!(app.take_notifications().is_empty());
         // ...but it does once the terminal lost focus.
         app.on_event(Event::FocusLost);
         rooms[2].unread = 5;
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         assert_eq!(app.take_notifications(), ["Dev Chat"]);
     }
 
@@ -4247,7 +4226,7 @@ mod tests {
     }
 
     fn with_members(mut app: App) -> App {
-        app.on_update(Update::Members {
+        app.tell(Update::Members {
             room_id: "!a".into(),
             members: vec![
                 Member {
@@ -4519,12 +4498,12 @@ mod tests {
         let mut app = chat();
         app.key_guard = std::time::Duration::from_secs(3600);
         type_text(&mut app, "see you at");
-        app.on_update(Update::Verify(Some(VerifyState::Incoming {
+        app.tell(Update::Verify(Some(VerifyState::Incoming {
             device: "Phone".into(),
         })));
         // The Enter meant to send the message accepts nothing.
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
-        app.on_update(Update::RecoveryKey("EsTc 1234".into()));
+        app.tell(Update::RecoveryKey("EsTc 1234".into()));
         app.on_event(key(KeyCode::Enter));
         assert!(app.overlays.is_open::<RecoveryKey>());
         // Later it does.
@@ -4543,7 +4522,7 @@ mod tests {
         let mut app = chat();
         let hour = std::time::Duration::from_secs(3600);
         app.key_guard = 2 * hour;
-        app.on_update(Update::Verify(Some(VerifyState::Incoming {
+        app.tell(Update::Verify(Some(VerifyState::Incoming {
             device: "Phone".into(),
         })));
         // Nearly over, and the user is still writing their sentence:
@@ -4752,7 +4731,7 @@ mod tests {
         type_text(&mut app, "to the room");
         app.enter_thread("$1".into(), &mut Vec::new());
         type_text(&mut app, "for the thread");
-        app.on_update(Update::ThreadFailed {
+        app.tell(Update::ThreadFailed {
             room_id: "!a".into(),
             root: "$1".into(),
         });
@@ -4801,7 +4780,7 @@ mod tests {
         // The thread did not open: the room is shown again, and the
         // account refuses what was written for the thread. The text is
         // back in the box.
-        app.on_update(Update::ThreadFailed {
+        app.tell(Update::ThreadFailed {
             room_id: "!a".into(),
             root: "$1".into(),
         });
@@ -4810,7 +4789,7 @@ mod tests {
             thread: Some("$1".into()),
             text: "hello".into(),
         };
-        app.on_update(refused());
+        app.tell(refused());
         assert_eq!(app.composer.text(), "hello");
         assert!(
             app.notice
@@ -4819,13 +4798,13 @@ mod tests {
         );
         // With other text there by now, it is shown at least.
         app.composer.set("something else");
-        app.on_update(refused());
+        app.tell(refused());
         assert_eq!(app.composer.text(), "something else");
         assert!(app.notice.as_deref().is_some_and(|n| n.contains("hello")));
         // Another room is shown meanwhile: it is that room's draft.
         app.composer.clear();
         app.open("!b".into(), &mut Vec::new());
-        app.on_update(refused());
+        app.tell(refused());
         assert_eq!(app.composer.text(), "");
         assert_eq!(app.state.drafts.get("!a", None), Some("hello"));
     }
@@ -4900,7 +4879,7 @@ mod tests {
     #[test]
     fn verification_dialog_takes_the_keys() {
         let mut app = chat();
-        app.on_update(Update::Verify(Some(VerifyState::Incoming {
+        app.tell(Update::Verify(Some(VerifyState::Incoming {
             device: "Phone".into(),
         })));
         // Typing goes nowhere while the dialog is open.
@@ -4912,7 +4891,7 @@ mod tests {
             [Command::Verify(VerifyInput::Accept)]
         ));
 
-        app.on_update(Update::Verify(Some(VerifyState::Emojis(vec![(
+        app.tell(Update::Verify(Some(VerifyState::Emojis(vec![(
             "🐶".into(),
             "Dog".into(),
         )]))));
@@ -4921,7 +4900,7 @@ mod tests {
             &commands[..],
             [Command::Verify(VerifyInput::Confirm)]
         ));
-        app.on_update(Update::Verify(Some(VerifyState::Emojis(vec![(
+        app.tell(Update::Verify(Some(VerifyState::Emojis(vec![(
             "🐶".into(),
             "Dog".into(),
         )]))));
@@ -4932,7 +4911,7 @@ mod tests {
         ));
 
         // A finished dialog closes on Enter.
-        app.on_update(Update::Verify(Some(VerifyState::Done)));
+        app.tell(Update::Verify(Some(VerifyState::Done)));
         app.on_event(key(KeyCode::Enter));
         assert!(!app.overlays.is_open::<VerifyState>());
     }

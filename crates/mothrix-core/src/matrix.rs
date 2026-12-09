@@ -1047,6 +1047,11 @@ pub enum SyncStatus {
     Error(String),
 }
 
+/// What an account's backend tells. [`crate::accounts::Accounts::deliver`]
+/// routes each one: the accounts' own stays there, and the rest reaches
+/// the front end through the client state
+/// ([`crate::client_state::ClientState::take`]) as a
+/// [`crate::client_state::ForFrontEnd`].
 #[derive(Debug)]
 pub enum Update {
     /// Our own display name.

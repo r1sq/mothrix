@@ -216,6 +216,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::Frontend as _;
     use crossterm::event::{Event, KeyModifiers};
 
     use super::*;
@@ -261,14 +262,14 @@ mod tests {
 
     fn open(own: i64) -> App {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![RoomEntry {
+        app.tell(Update::Rooms(vec![RoomEntry {
             id: "!a".into(),
             name: "Lunch".into(),
             ..RoomEntry::default()
         }]));
         let mut commands = Vec::new();
         app.open_room_info("!a".into(), &mut commands);
-        app.on_update(Update::RoomDetails(RoomDetails {
+        app.tell(Update::RoomDetails(RoomDetails {
             room_id: "!a".into(),
             members: vec![
                 member("@me:x", "Me", own, false),
@@ -431,20 +432,20 @@ mod tests {
             settings: settings(ADMIN),
             ..RoomDetails::default()
         };
-        app.on_update(Update::RoomDetails(details.clone()));
+        app.tell(Update::RoomDetails(details.clone()));
         assert_eq!(
             app.overlays.get::<RoomSettingsDialog>().unwrap().chosen,
             Some(3)
         );
         details.settings.history = History::Anyone;
-        app.on_update(Update::RoomDetails(details.clone()));
+        app.tell(Update::RoomDetails(details.clone()));
         assert_eq!(
             app.overlays.get::<RoomSettingsDialog>().unwrap().chosen,
             None
         );
         // Who may join, set by another app.
         details.settings.joining = Joining::Restricted;
-        app.on_update(Update::RoomDetails(details));
+        app.tell(Update::RoomDetails(details));
         app.on_event(key(KeyCode::Up));
         assert_eq!(
             hint(&app),

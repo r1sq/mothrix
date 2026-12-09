@@ -874,6 +874,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::Frontend as _;
+    use crate::matrix::Update;
     use crate::spell::Words;
     use std::sync::Arc;
 
@@ -902,7 +904,7 @@ mod tests {
     /// Room `!a` open with two messages.
     fn chat() -> App {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![
+        app.tell(Update::Rooms(vec![
             room("!a", "Lunch Club"),
             room("!b", "Dev Chat"),
         ]));
@@ -913,7 +915,7 @@ mod tests {
             body: body.into(),
             ..Item::default()
         };
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!a".into(),
             items: vec![message("$1", "first"), message("$2", "second")],
         });
@@ -993,7 +995,7 @@ mod tests {
         let mut app = chat();
         let mut commands = Vec::new();
         app.enter_thread("$1".into(), &mut commands);
-        app.on_update(Update::Thread {
+        app.tell(Update::Thread {
             room_id: "!a".into(),
             root: "$1".into(),
             items: Vec::new(),
@@ -1007,7 +1009,7 @@ mod tests {
         ));
         assert_eq!(app.state.open_thread, None);
         // The room's conversation comes back, and the message is selected.
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!a".into(),
             items: vec![Item {
                 key: "$2".into(),
@@ -1025,12 +1027,12 @@ mod tests {
         let mut app = chat();
         let mut commands = Vec::new();
         app.enter_thread("$1".into(), &mut commands);
-        app.on_update(Update::ThreadFailed {
+        app.tell(Update::ThreadFailed {
             room_id: "!a".into(),
             root: "$1".into(),
         });
         assert_eq!(app.state.open_thread, None);
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!a".into(),
             items: vec![Item::default()],
         });
@@ -1065,7 +1067,7 @@ mod tests {
             &commands[..],
             [Command::Search { query, room_id: Some(room) }] if query == "pizza" && room == "!a"
         ));
-        app.on_update(Update::SearchResults {
+        app.tell(Update::SearchResults {
             query: "pizza".into(),
             room_id: Some("!a".into()),
             hits: vec![hit("!a", "$9", "pizza one"), hit("!a", "$1", "pizza two")],
@@ -1090,7 +1092,7 @@ mod tests {
             &commands[..],
             [Command::Search { room_id: None, .. }]
         ));
-        app.on_update(Update::SearchResults {
+        app.tell(Update::SearchResults {
             query: "deploy".into(),
             room_id: None,
             hits: vec![hit("!b", "$77", "deploy now")],
@@ -1104,9 +1106,9 @@ mod tests {
         assert!(app.selected.is_none());
 
         // The message arrives later; then it gets selected.
-        app.on_update(Update::Reveal("$77".into()));
+        app.tell(Update::Reveal("$77".into()));
         assert!(app.selected.is_none());
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!b".into(),
             items: vec![Item {
                 key: "k".into(),
@@ -1124,7 +1126,7 @@ mod tests {
         app.on_event(ctrl('f'));
         type_text(&mut app, "new");
         app.on_event(key(KeyCode::Enter));
-        app.on_update(Update::SearchResults {
+        app.tell(Update::SearchResults {
             query: "old".into(),
             room_id: Some("!a".into()),
             hits: vec![hit("!a", "$1", "old")],
@@ -1151,7 +1153,7 @@ mod tests {
                 .is_some_and(|search| search.searched == Some(("lunch".into(), true)))
         );
         // The room's answer comes late.
-        app.on_update(Update::SearchResults {
+        app.tell(Update::SearchResults {
             query: "lunch".into(),
             room_id: Some("!a".into()),
             hits: vec![hit("!a", "$1", "lunch")],
@@ -1221,7 +1223,7 @@ mod tests {
         app.on_event(key(KeyCode::Left));
         assert!(!app.spelling_rows().is_empty());
         app.state.open_thread = Some("$1".into());
-        app.on_update(Update::ThreadFailed {
+        app.tell(Update::ThreadFailed {
             room_id: "!a".into(),
             root: "$1".into(),
         });

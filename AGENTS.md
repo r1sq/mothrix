@@ -46,7 +46,10 @@ engine (`mothrix-engine`): mothrix-ffi's view over stdin and stdout, for
 the nsh screens in `desktop/` (see [docs/desktop.md](docs/desktop.md)).
 
 The backend sends plain data ([`Update`]) and receives [`Command`]s over
-channels. All state and input handling of the TUI is free of matrix-sdk,
+channels. A front end never sees an `Update`: `Accounts::deliver` keeps
+what is the accounts' own, `ClientState::take` what is the client
+state's, and the rest reaches the front end as a `ForFrontEnd`
+(`Frontend::on_update`). All state and input handling of the TUI is free of matrix-sdk,
 so that it can be tested without a server. Its root re-exports the core's
 modules (`use mothrix_core::{matrix, model, …}` in `main.rs`), so inside
 the TUI they are `crate::matrix` and so on, like its own.
@@ -55,8 +58,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 
 | File | What is in it |
 |------|---------------|
-| `accounts.rs` | several accounts at once: merges their updates, routes commands; restoring, signing in (`SignIn::from_form`, `start_sign_in`) and signing out; `Frontend` is what it needs of a UI (its `ClientState`, `on_update`, two small hooks) |
-| `client_state.rs` | `ClientState`: what both front ends know about the accounts and rooms (each holds one as `state`), and what is decided on it alike: when to notify, which account a command goes to, swapping and signing out accounts, opening rooms and threads (`Opening`), closing, leaving a room (`leave`, `Left`: its drafts go), a search hit opened and looked for only where its room opened (`open_hit`), what of an account goes when it is signed out (`forget_profile`: sections, fold state, drafts), the drafts (`drafts`, `drafts_dirty`), what an update changes of the conversation shown (`take`, `Taken`), goto, what the config file keeps (`shown`, `config_dirty`), who an @-word in the open room is for (`mention_matches`), where a message can be forwarded (`forward_targets`) |
+| `accounts.rs` | several accounts at once: merges their updates, routes commands; restoring, signing in (`SignIn::from_form`, `start_sign_in`) and signing out; `deliver` routes each `Update`: the accounts' own (sections, a message to forward, sync status, own name, verified, paused) stays here, the rest goes through `Frontend::tell` (`ClientState::take`) to `Frontend::on_update`; `Frontend` is what it needs of a UI (its `ClientState`, `on_update` with a `ForFrontEnd`, two small hooks) |
+| `client_state.rs` | `ClientState`: what both front ends know about the accounts and rooms (each holds one as `state`), and what is decided on it alike: when to notify, which account a command goes to, swapping and signing out accounts, opening rooms and threads (`Opening`), closing, leaving a room (`leave`, `Left`: its drafts go), a search hit opened and looked for only where its room opened (`open_hit`), what of an account goes when it is signed out (`forget_profile`: sections, fold state, drafts), the drafts (`drafts`, `drafts_dirty`), what an update changes of the rooms and the conversation shown, and what is left of it for a front end (`take`, `ForFrontEnd`: every variant a front end matches; the accounts' own updates have none), goto, what the config file keeps (`shown`, `config_dirty`), who an @-word in the open room is for (`mention_matches`), where a message can be forwarded (`forward_targets`) |
 | `matrix.rs` | the backend of one account: login, sync, timelines, every `Command` |
 | `convert.rs` | timeline items of the SDK to `model::Item` |
 | `room_watch.rs` | decisions about the open room: read receipts, polls to read, pictures to fetch |
@@ -164,7 +167,9 @@ the TUI they are `crate::matrix` and so on, like its own.
 hand, with "testflight", it uploads to TestFlight.
 
 How a feature usually goes in: a `Command` and/or `Update` variant in
-`matrix.rs` (core) and its handling there; state and keys in `app.rs` (or a file
+`matrix.rs` (core) and its handling there; for an `Update`, where it goes
+in `ClientState::take` (and its `ForFrontEnd` variant, which both front
+ends then match; their tests hand updates in with `tell`); state and keys in `app.rs` (or a file
 under `app/`); drawing in `ui.rs` with a `HitAction` for the mouse; a test
 next to the logic and one in `ui.rs` that renders the screen and clicks.
 

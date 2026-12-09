@@ -9,7 +9,6 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::{App, Effect, Focus, SettingsDialog};
 use crate::accounts::FormProblem;
 use crate::input::Input;
-use crate::matrix::Update;
 
 /// The fields of the form for adding an account.
 pub const ADD_FIELDS: [&str; 4] = ["Server", "User", "Password", "Name"];
@@ -80,7 +79,7 @@ impl crate::accounts::Frontend for App {
         &mut self.state
     }
 
-    fn on_update(&mut self, update: Update) {
+    fn on_update(&mut self, update: crate::client_state::ForFrontEnd) {
         App::on_update(self, update);
     }
 
@@ -340,6 +339,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::Frontend as _;
     use crossterm::event::Event;
 
     use super::*;
@@ -362,7 +362,7 @@ mod tests {
         work.label = "work".into();
         work.user_id = "@me:work".into();
         app.state.accounts.push(work);
-        app.on_update(Update::Rooms(vec![
+        app.tell(Update::Rooms(vec![
             RoomEntry {
                 id: "!a".into(),
                 name: "Lunch".into(),

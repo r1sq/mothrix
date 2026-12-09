@@ -403,6 +403,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::Frontend as _;
+    use crate::matrix::Update;
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
     use super::*;
@@ -443,7 +445,7 @@ mod tests {
         ];
         rooms[1].unread = 2;
         rooms[2].mentions = 1;
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         app
     }
 
@@ -495,7 +497,7 @@ mod tests {
     fn a_section_folds_for_its_own_account_and_shows_what_is_inside() {
         let mut app = app();
         // Both accounts have a "CHATS"; fold it only for "work".
-        app.on_update(Update::Rooms(vec![
+        app.tell(Update::Rooms(vec![
             room("!x", "Lunch Club", 0),
             room("work/!c", "Coffee", 1),
         ]));
@@ -595,7 +597,7 @@ mod tests {
         let mut news = room("!n", "News", 0);
         news.unread = 1;
         rooms.extend([family, news]);
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         app.toggle_unread_only();
 
         // Nothing kept: what is unread, as before.
@@ -681,7 +683,7 @@ mod tests {
     fn the_cursor_moves_on_when_its_room_goes_away() {
         let mut app = app();
         app.cursor = Cursor::Room("work/!b".into());
-        app.on_update(Update::Rooms(vec![
+        app.tell(Update::Rooms(vec![
             room("!x", "Lunch Club", 0),
             room("work/!a", "Standup", 1),
         ]));

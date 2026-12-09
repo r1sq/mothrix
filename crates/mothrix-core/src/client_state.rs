@@ -115,9 +115,14 @@ impl Opening {
     }
 }
 
-/// What an update did to the client state ([`ClientState::take`]).
+/// What reaches a front end of an account's update, once
+/// [`crate::accounts::Accounts`] and the client state took theirs
+/// ([`ClientState::take`], [`crate::accounts::Frontend::on_update`]).
+/// What only `Accounts` need (the sections an account stores, a message
+/// to forward, sync status, own name, whether the device is verified,
+/// the sync paused) has no variant: it never gets here.
 #[derive(Debug)]
-pub enum Taken {
+pub enum ForFrontEnd {
     /// The rooms are listed anew. `news`: the rooms to notify about;
     /// `show`: a room that waited to be shown ([`ClientState::goto`]) and
     /// is listed now.
@@ -135,14 +140,75 @@ pub enum Taken {
     Members,
     /// A link preview came in, for this address.
     LinkPreview(String),
-    /// The thread shown could not be opened: the room's conversation is
-    /// shown again (the account went back to it by itself).
-    LeftThread,
-    /// It was about a room or thread that is not shown (any more), or a
-    /// room to go to that is not listed yet: nothing to show.
-    Nothing,
-    /// Not about the rooms and the conversation: for the front end.
-    Other(Update),
+    /// The thread `root` shown could not be opened: the room's
+    /// conversation is shown again (the account went back to it by
+    /// itself).
+    LeftThread { root: String },
+    /// A picture from the clipboard, saved to this file, ready to send.
+    PastedImage(String),
+    /// Text from the clipboard.
+    PastedText(String),
+    /// A new recovery key, to show once so that it can be written down.
+    RecoveryKey(String),
+    /// Where the homeserver sends the push notifications of the account
+    /// at `account`.
+    Pushers {
+        account: usize,
+        pushers: Vec<crate::push::Registered>,
+    },
+    /// The answer to [`Command::RoomDetails`].
+    RoomDetails(crate::model::RoomDetails),
+    /// The answer to [`Command::EditHistory`]: the first version, then
+    /// each edit; empty where they could not be loaded.
+    EditHistory {
+        room_id: String,
+        event_id: String,
+        versions: Vec<crate::model::Version>,
+    },
+    /// The answer to [`Command::RoomAvatar`], a small square PNG.
+    RoomAvatar {
+        room_id: String,
+        url: String,
+        png: Vec<u8>,
+    },
+    /// An account's own picture as a small square PNG; empty when it has
+    /// none.
+    OwnAvatar { user_id: String, png: Vec<u8> },
+    /// A downloaded picture, ready to show under its message.
+    Preview {
+        event_id: String,
+        preview: crate::model::Preview,
+    },
+    /// Results of the search that asked for `query` in the room
+    /// `room_id`, or with `None` everywhere, over all accounts.
+    SearchResults {
+        query: String,
+        room_id: Option<String>,
+        hits: Vec<crate::model::SearchHit>,
+    },
+    /// The message asked for with [`Command::Reveal`] is now loaded.
+    Reveal(String),
+    /// An attachment asked for with [`Command::OpenMedia`] is on disk, for
+    /// the app to show.
+    MediaFile { event_id: String, path: String },
+    /// A message was refused, since the conversation it was written in
+    /// is not the one followed (any more): its text, to give back.
+    NotSent {
+        room_id: String,
+        thread: Option<String>,
+        text: String,
+    },
+    /// An attachment asked for with [`Command::OpenMedia`] is on disk and
+    /// was not opened ([`Update::MediaKept`]).
+    MediaKept {
+        event_id: String,
+        path: String,
+        name: String,
+    },
+    /// Progress of the one device verification; `None` closes the dialog.
+    Verify(Option<crate::model::VerifyState>),
+    /// One-line message for the status bar.
+    Notice(String),
 }
 
 #[derive(Debug)]
@@ -595,14 +661,15 @@ impl ClientState {
     }
 
     /// Take in what an account says about the rooms and the conversation
-    /// shown; news of rooms and threads that are not shown is dropped.
-    /// Everything else comes back as [`Taken::Other`].
-    pub fn take(&mut self, update: Update) -> Taken {
+    /// shown; news of rooms and threads that are not shown (any more),
+    /// or of a room to go to that is not listed yet, is nothing for the
+    /// front end. The rest of the update is the front end's, as it is.
+    pub fn take(&mut self, update: Update) -> Option<ForFrontEnd> {
         let shown = |state: &Self, room: &str| state.open_room.as_deref() == Some(room);
-        match update {
+        Some(match update {
             Update::Rooms(rooms) => {
                 let news = self.set_rooms(rooms);
-                Taken::Rooms {
+                ForFrontEnd::Rooms {
                     news,
                     show: self.take_goto(),
                 }
@@ -610,14 +677,14 @@ impl ClientState {
             Update::GoTo(room) => {
                 self.wanted.insert(room.clone(), Instant::now());
                 self.goto = Some(room);
-                self.take_goto().map_or(Taken::Nothing, Taken::Show)
+                return self.take_goto().map(ForFrontEnd::Show);
             }
             Update::Timeline { room_id, items } => {
                 if !shown(self, &room_id) || self.open_thread.is_some() {
-                    return Taken::Nothing;
+                    return None;
                 }
                 self.items = items;
-                Taken::Items
+                ForFrontEnd::Items
             }
             Update::Thread {
                 room_id,
@@ -625,31 +692,31 @@ impl ClientState {
                 items,
             } => {
                 if !shown(self, &room_id) || self.open_thread.as_deref() != Some(root.as_str()) {
-                    return Taken::Nothing;
+                    return None;
                 }
                 self.items = items;
-                Taken::Items
+                ForFrontEnd::Items
             }
             Update::ThreadFailed { room_id, root } => {
                 if !shown(self, &room_id) || self.open_thread.as_deref() != Some(root.as_str()) {
-                    return Taken::Nothing;
+                    return None;
                 }
                 self.leave_thread();
-                Taken::LeftThread
+                ForFrontEnd::LeftThread { root }
             }
             Update::Typing { room_id, names } => {
                 if !shown(self, &room_id) {
-                    return Taken::Nothing;
+                    return None;
                 }
                 self.typing = names;
-                Taken::Typing
+                ForFrontEnd::Typing
             }
             Update::Members { room_id, members } => {
                 if !shown(self, &room_id) {
-                    return Taken::Nothing;
+                    return None;
                 }
                 self.members = members;
-                Taken::Members
+                ForFrontEnd::Members
             }
             Update::LinkPreview {
                 url,
@@ -657,10 +724,67 @@ impl ClientState {
                 description,
             } => {
                 self.link_previews.insert(url.clone(), (title, description));
-                Taken::LinkPreview(url)
+                ForFrontEnd::LinkPreview(url)
             }
-            other => Taken::Other(other),
-        }
+            Update::PastedImage(path) => ForFrontEnd::PastedImage(path),
+            Update::PastedText(text) => ForFrontEnd::PastedText(text),
+            Update::RecoveryKey(key) => ForFrontEnd::RecoveryKey(key),
+            Update::Pushers { account, pushers } => ForFrontEnd::Pushers { account, pushers },
+            Update::RoomDetails(details) => ForFrontEnd::RoomDetails(details),
+            Update::EditHistory {
+                room_id,
+                event_id,
+                versions,
+            } => ForFrontEnd::EditHistory {
+                room_id,
+                event_id,
+                versions,
+            },
+            Update::RoomAvatar { room_id, url, png } => {
+                ForFrontEnd::RoomAvatar { room_id, url, png }
+            }
+            Update::OwnAvatar { user_id, png } => ForFrontEnd::OwnAvatar { user_id, png },
+            Update::Preview { event_id, preview } => ForFrontEnd::Preview { event_id, preview },
+            Update::SearchResults {
+                query,
+                room_id,
+                hits,
+            } => ForFrontEnd::SearchResults {
+                query,
+                room_id,
+                hits,
+            },
+            Update::Reveal(event_id) => ForFrontEnd::Reveal(event_id),
+            Update::MediaFile { event_id, path } => ForFrontEnd::MediaFile { event_id, path },
+            Update::NotSent {
+                room_id,
+                thread,
+                text,
+            } => ForFrontEnd::NotSent {
+                room_id,
+                thread,
+                text,
+            },
+            Update::MediaKept {
+                event_id,
+                path,
+                name,
+            } => ForFrontEnd::MediaKept {
+                event_id,
+                path,
+                name,
+            },
+            Update::Verify(state) => ForFrontEnd::Verify(state),
+            Update::Notice(text) => ForFrontEnd::Notice(text),
+            // The accounts' own: `Accounts::deliver` keeps them and hands
+            // none of them on.
+            Update::Sections(_)
+            | Update::ToForward { .. }
+            | Update::Sync(_)
+            | Update::Paused
+            | Update::OwnName(_)
+            | Update::Verified(_) => return None,
+        })
     }
 
     /// Back from a thread to its room's conversation. Returns whether a
@@ -1183,7 +1307,7 @@ mod tests {
         let mut state = invited();
         assert!(matches!(
             state.take(Update::GoTo("!party".into())),
-            Taken::Show(room) if room == "!party"
+            Some(ForFrontEnd::Show(room)) if room == "!party"
         ));
         assert!(matches!(state.open("!party"), Opening::Opened { .. }));
     }
@@ -1425,29 +1549,23 @@ mod tests {
     fn only_news_of_the_conversation_shown_is_taken() {
         let mut state = two_accounts();
         state.open("!a");
+        assert!(state.take(timeline("!b", "$other")).is_none());
         assert!(matches!(
-            state.take(timeline("!b", "$other")),
-            Taken::Nothing
+            state.take(timeline("!a", "$one")),
+            Some(ForFrontEnd::Items)
         ));
-        assert!(matches!(state.take(timeline("!a", "$one")), Taken::Items));
         assert_eq!(shown(&state), ["$one"]);
         // A thread that is not shown says nothing.
-        assert!(matches!(
-            state.take(thread("!a", "$root", "$reply")),
-            Taken::Nothing
-        ));
+        assert!(state.take(thread("!a", "$root", "$reply")).is_none());
 
         assert!(state.enter_thread("$root"));
         assert!(shown(&state).is_empty());
         // The room's own conversation waits while its thread is shown.
-        assert!(matches!(state.take(timeline("!a", "$two")), Taken::Nothing));
-        assert!(matches!(
-            state.take(thread("!a", "$else", "$reply")),
-            Taken::Nothing
-        ));
+        assert!(state.take(timeline("!a", "$two")).is_none());
+        assert!(state.take(thread("!a", "$else", "$reply")).is_none());
         assert!(matches!(
             state.take(thread("!a", "$root", "$reply")),
-            Taken::Items
+            Some(ForFrontEnd::Items)
         ));
         assert_eq!(shown(&state), ["$reply"]);
 
@@ -1455,15 +1573,21 @@ mod tests {
             room_id: room.into(),
             names: vec!["Amy".into()],
         };
-        assert!(matches!(state.take(typing("!b")), Taken::Nothing));
-        assert!(matches!(state.take(typing("!a")), Taken::Typing));
+        assert!(state.take(typing("!b")).is_none());
+        assert!(matches!(
+            state.take(typing("!a")),
+            Some(ForFrontEnd::Typing)
+        ));
         assert_eq!(state.typing, ["Amy"]);
         let members = |room: &str| Update::Members {
             room_id: room.into(),
             members: vec![Member::default()],
         };
-        assert!(matches!(state.take(members("!b")), Taken::Nothing));
-        assert!(matches!(state.take(members("!a")), Taken::Members));
+        assert!(state.take(members("!b")).is_none());
+        assert!(matches!(
+            state.take(members("!a")),
+            Some(ForFrontEnd::Members)
+        ));
         assert_eq!(state.members.len(), 1);
     }
 
@@ -1503,37 +1627,45 @@ mod tests {
             root: root.into(),
         };
         // About a thread left meanwhile: nothing.
-        assert!(matches!(state.take(failed("!a", "$else")), Taken::Nothing));
-        assert!(matches!(state.take(failed("!b", "$root")), Taken::Nothing));
+        assert!(state.take(failed("!a", "$else")).is_none());
+        assert!(state.take(failed("!b", "$root")).is_none());
         assert!(matches!(
             state.take(failed("!a", "$root")),
-            Taken::LeftThread
+            Some(ForFrontEnd::LeftThread { root }) if root == "$root"
         ));
         assert_eq!(state.open_thread, None);
         // The room's conversation, which the account went back to, shows.
-        assert!(matches!(state.take(timeline("!a", "$one")), Taken::Items));
+        assert!(matches!(
+            state.take(timeline("!a", "$one")),
+            Some(ForFrontEnd::Items)
+        ));
     }
 
     #[test]
     fn a_room_to_go_to_is_shown_once_it_is_listed() {
         let mut state = two_accounts();
-        assert!(matches!(
-            state.take(Update::GoTo("!new".into())),
-            Taken::Nothing
-        ));
+        assert!(state.take(Update::GoTo("!new".into())).is_none());
         let listed = Update::Rooms(vec![room("!a", 0), room("!new", 0)]);
-        let Taken::Rooms { show, .. } = state.take(listed) else {
+        let Some(ForFrontEnd::Rooms { show, .. }) = state.take(listed) else {
             panic!("rooms");
         };
         assert_eq!(show.as_deref(), Some("!new"));
         assert!(matches!(
             state.take(Update::GoTo("!a".into())),
-            Taken::Show(room) if room == "!a"
+            Some(ForFrontEnd::Show(room)) if room == "!a"
         ));
-        // What is not about rooms goes on to the front end.
+        // What is not about rooms goes on to the front end; what is the
+        // accounts' own never does.
         assert!(matches!(
             state.take(Update::Notice("hello".into())),
-            Taken::Other(Update::Notice(_))
+            Some(ForFrontEnd::Notice(_))
         ));
+        assert!(
+            state
+                .take(Update::Sync(crate::matrix::SyncStatus::Online))
+                .is_none()
+        );
+        assert!(state.take(Update::OwnName("Me".into())).is_none());
+        assert!(state.take(Update::Verified(true)).is_none());
     }
 }

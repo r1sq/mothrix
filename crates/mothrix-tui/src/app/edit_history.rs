@@ -62,6 +62,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::Frontend as _;
     use crossterm::event::{Event, KeyModifiers};
 
     use super::*;
@@ -87,7 +88,7 @@ mod tests {
             edited,
             ..Item::default()
         };
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!a".into(),
             items: vec![item("$1", false), item("$2", true)],
         });
@@ -102,7 +103,7 @@ mod tests {
                 if room_id == "!a" && event_id == "$2"),
             "{commands:?}"
         );
-        app.on_update(Update::EditHistory {
+        app.tell(Update::EditHistory {
             room_id: "!a".into(),
             event_id: "$2".into(),
             versions: vec![Version {

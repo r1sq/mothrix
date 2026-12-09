@@ -354,6 +354,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::Frontend as _;
+    use crate::matrix::Update;
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
     use super::*;
@@ -361,7 +363,7 @@ mod tests {
 
     fn app() -> App {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![RoomEntry {
+        app.tell(Update::Rooms(vec![RoomEntry {
             id: "!a".into(),
             name: "Lunch Club".into(),
             ..RoomEntry::default()
@@ -563,7 +565,7 @@ mod tests {
             room_id: "!a".into(),
             ..RoomMenu::default()
         });
-        app.on_update(Update::Rooms(Vec::new()));
+        app.tell(Update::Rooms(Vec::new()));
         assert!(app.overlays.is_empty());
     }
 
@@ -571,10 +573,10 @@ mod tests {
     fn a_verification_sits_on_top_of_an_open_dialog_until_it_ends() {
         let mut app = app();
         app.on_event(Event::Key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE)));
-        app.on_update(Update::Verify(Some(VerifyState::Incoming {
+        app.tell(Update::Verify(Some(VerifyState::Incoming {
             device: "phone".into(),
         })));
-        app.on_update(Update::Verify(Some(VerifyState::Waiting)));
+        app.tell(Update::Verify(Some(VerifyState::Waiting)));
         let kinds: Vec<_> = app.overlays.iter().collect();
         assert!(matches!(
             kinds.as_slice(),
@@ -584,7 +586,7 @@ mod tests {
         app.overlays.click_outside();
         assert!(app.overlays.is_open::<VerifyState>());
 
-        app.on_update(Update::Verify(None));
+        app.tell(Update::Verify(None));
         assert!(matches!(app.overlays.top(), Some(Overlay::Settings(_))));
         app.overlays.click_outside();
         assert!(app.overlays.is_empty());

@@ -405,6 +405,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::Frontend as _;
+    use crate::matrix::Update;
 
     fn key(code: KeyCode) -> Event {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
@@ -418,7 +420,7 @@ mod tests {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![crate::model::RoomEntry {
+        app.tell(Update::Rooms(vec![crate::model::RoomEntry {
             id: "!a".into(),
             name: "Lunch".into(),
             ..Default::default()

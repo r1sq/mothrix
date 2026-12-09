@@ -13,7 +13,7 @@ use matrix_sdk::Client;
 use tokio::sync::mpsc;
 
 use crate::{
-    client_state::ClientState,
+    client_state::{ClientState, ForFrontEnd},
     matrix::{self, Command, SyncStatus, Update},
     model::{RoomEntry, SearchHit},
 };
@@ -40,8 +40,18 @@ pub struct Account {
 pub trait Frontend {
     fn state(&self) -> &ClientState;
     fn state_mut(&mut self) -> &mut ClientState;
-    /// Take an update, with rooms known by their keys.
-    fn on_update(&mut self, update: Update);
+    /// Take what is left of an update for the front end, once `Accounts`
+    /// and the client state took theirs; rooms are known by their keys.
+    fn on_update(&mut self, update: ForFrontEnd);
+    /// An update of an account, with rooms known by their keys and
+    /// `Accounts`' part done: into the client state
+    /// ([`ClientState::take`]), and what is left of it to
+    /// [`Self::on_update`].
+    fn tell(&mut self, update: Update) {
+        if let Some(update) = self.state_mut().take(update) {
+            self.on_update(update);
+        }
+    }
     /// The account the user is at when the state does not say (the
     /// terminal: the room under the cursor).
     fn account_hint(&self) -> Option<usize> {
@@ -630,7 +640,7 @@ impl Accounts {
         };
         // A verification with it ends with it.
         if self.verify == account {
-            app.on_update(Update::Verify(None));
+            app.on_update(ForFrontEnd::Verify(None));
             self.verifying = false;
         }
         self.verify = match self.verify {
@@ -701,7 +711,7 @@ impl Accounts {
                         Some(known) if self.slots.len() > 1 => format!(" of {}", known.label),
                         _ => String::new(),
                     };
-                    app.on_update(Update::Notice(format!(
+                    app.on_update(ForFrontEnd::Notice(format!(
                         "The sections kept in the account{whose} cannot be read by this mothrix \
                          (a newer one wrote them?): what is changed here stays on this device."
                     )));
@@ -713,9 +723,11 @@ impl Accounts {
                 }
                 self.slots[account].rooms = rooms;
                 let all = self.slots.iter().flat_map(|slot| slot.rooms.clone());
-                app.on_update(Update::Rooms(all.collect()));
+                app.tell(Update::Rooms(all.collect()));
             }
-            Update::Pushers { pushers, .. } => app.on_update(Update::Pushers { account, pushers }),
+            Update::Pushers { pushers, .. } => {
+                app.on_update(ForFrontEnd::Pushers { account, pushers })
+            }
             Update::SearchResults {
                 query,
                 room_id,
@@ -740,7 +752,7 @@ impl Accounts {
                     .flat_map(|slot| slot.found.clone())
                     .collect();
                 all.sort_by_key(|hit| std::cmp::Reverse(hit.ts_ms));
-                app.on_update(Update::SearchResults {
+                app.on_update(ForFrontEnd::SearchResults {
                     query,
                     room_id,
                     hits: all,
@@ -753,7 +765,7 @@ impl Accounts {
                 encrypted_file,
             } => {
                 let Some((target, room_id)) = split(&self.prefixes(), &to) else {
-                    app.on_update(Update::Notice(NO_ACCOUNT.to_owned()));
+                    app.on_update(ForFrontEnd::Notice(NO_ACCOUNT.to_owned()));
                     return;
                 };
                 let clients = (
@@ -824,7 +836,7 @@ impl Accounts {
                         .commands
                         .send(Command::Verify(crate::verify::VerifyInput::Cancel));
                     let label = app.state().accounts[account].label.clone();
-                    app.on_update(Update::Notice(format!(
+                    app.on_update(ForFrontEnd::Notice(format!(
                         "A verification for {label} was turned down: another one is under way."
                     )));
                 }
@@ -835,11 +847,11 @@ impl Accounts {
                         state,
                         crate::model::VerifyState::Done | crate::model::VerifyState::Failed(_)
                     );
-                    app.on_update(Update::Verify(Some(state)));
+                    app.on_update(ForFrontEnd::Verify(Some(state)));
                 }
                 None if self.verify == account => {
                     self.verifying = false;
-                    app.on_update(Update::Verify(None));
+                    app.on_update(ForFrontEnd::Verify(None));
                 }
                 None => {}
             },
@@ -847,9 +859,9 @@ impl Accounts {
                 if app.state().accounts.len() > 1 && app.active_account() != account =>
             {
                 let label = app.state().accounts[account].label.clone();
-                app.on_update(Update::Notice(format!("[{label}] {text}")));
+                app.on_update(ForFrontEnd::Notice(format!("[{label}] {text}")));
             }
-            other => app.on_update(other),
+            other => app.tell(other),
         }
     }
 

@@ -489,6 +489,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::Frontend as _;
     use crossterm::event::{Event, KeyModifiers};
 
     use super::*;
@@ -542,7 +543,7 @@ mod tests {
 
     fn open(moderator: bool) -> App {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![RoomEntry {
+        app.tell(Update::Rooms(vec![RoomEntry {
             id: "!a".into(),
             name: "Lunch Club".into(),
             ..RoomEntry::default()
@@ -550,7 +551,7 @@ mod tests {
         let mut commands = Vec::new();
         app.open_room_info("!a".into(), &mut commands);
         assert!(matches!(&commands[..], [Command::RoomDetails { room_id }] if room_id == "!a"));
-        app.on_update(Update::RoomDetails(details(moderator)));
+        app.tell(Update::RoomDetails(details(moderator)));
         app
     }
 
@@ -564,7 +565,7 @@ mod tests {
             })
         };
         let me = || member("@me:x", "Me", "admin");
-        app.on_update(with(vec![
+        app.tell(with(vec![
             me(),
             member("@amy:x", "Amy", ""),
             member("@ben:x", "Ben", ""),
@@ -574,7 +575,7 @@ mod tests {
         app.room_info_action(InfoAction::Select(2), &mut commands);
         app.room_info_action(InfoAction::Kick, &mut commands);
         // Amy went meanwhile: Ben is one row up, and still the one meant.
-        app.on_update(with(vec![
+        app.tell(with(vec![
             me(),
             member("@ben:x", "Ben", ""),
             member("@cleo:x", "Cleo", ""),
@@ -588,7 +589,7 @@ mod tests {
         let mut commands = Vec::new();
         app.room_info_action(InfoAction::Select(2), &mut commands);
         app.room_info_action(InfoAction::Ban, &mut commands);
-        app.on_update(with(vec![me(), member("@ben:x", "Ben", "")]));
+        app.tell(with(vec![me(), member("@ben:x", "Ben", "")]));
         app.room_info_action(InfoAction::Confirm, &mut commands);
         assert!(commands.is_empty(), "{commands:?}");
     }
@@ -648,7 +649,7 @@ mod tests {
             banned: true,
             ..member("@eve:x", "Eve", "")
         };
-        app.on_update(with(
+        app.tell(with(
             vec![
                 member("@me:x", "Me", "admin"),
                 member("@ann:x", "Ann", "admin"),
@@ -681,7 +682,7 @@ mod tests {
             Some("Choose someone else in the list first.")
         );
         // The ban level alone does not let anyone back.
-        app.on_update(with(
+        app.tell(with(
             app.room_info().unwrap().details.clone().unwrap().members,
             false,
         ));
@@ -691,7 +692,7 @@ mod tests {
             Some("You may not lift bans in this room.")
         );
         // With the kick level too, it does, at once.
-        app.on_update(with(
+        app.tell(with(
             app.room_info().unwrap().details.clone().unwrap().members,
             true,
         ));

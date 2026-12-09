@@ -280,6 +280,8 @@ pub fn reveal(picker: &mut EmojiPicker, grid: &PickerGrid) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::Frontend as _;
+    use crate::matrix::Update;
     use crate::model::Item;
 
     fn key(code: KeyCode) -> Event {
@@ -295,7 +297,7 @@ mod tests {
     /// Room `!a` open with two messages.
     fn chat() -> App {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![RoomEntry {
+        app.tell(Update::Rooms(vec![RoomEntry {
             id: "!a".into(),
             name: "Lunch Club".into(),
             ..RoomEntry::default()
@@ -307,7 +309,7 @@ mod tests {
             body: body.into(),
             ..Item::default()
         };
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!a".into(),
             items: vec![message("$1", "first"), message("$2", "second")],
         });

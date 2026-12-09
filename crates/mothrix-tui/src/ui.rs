@@ -4052,6 +4052,7 @@ pub fn render_to_text(app: &mut App, width: u16, height: u16) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::Frontend as _;
     use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
     use super::*;
@@ -4064,7 +4065,7 @@ mod tests {
 
     fn sample() -> App {
         let mut app = App::new(THEMES[0], "@me:example.org".into());
-        app.on_update(Update::Rooms(vec![
+        app.tell(Update::Rooms(vec![
             RoomEntry {
                 id: "!lunch".into(),
                 name: "Lunch Club".into(),
@@ -4093,7 +4094,7 @@ mod tests {
     #[test]
     fn control_characters_in_other_people_s_text_never_reach_the_terminal() {
         let mut app = sample();
-        app.on_update(Update::Rooms(vec![RoomEntry {
+        app.tell(Update::Rooms(vec![RoomEntry {
             id: "!evil".into(),
             name: "Evil\u{1b}]52;c;aGk=\u{7}room\u{202e}".into(),
             topic: "a\tb\rc\u{9b}31m".into(),
@@ -4213,7 +4214,7 @@ mod tests {
     fn all_seven_emoji_are_there_to_compare_on_a_low_terminal_too() {
         let names = ["Dog", "Cat", "Lion", "Horse", "Unicorn", "Pig", "Elephant"];
         let mut app = sample();
-        app.on_update(Update::Verify(Some(VerifyState::Emojis(
+        app.tell(Update::Verify(Some(VerifyState::Emojis(
             names
                 .iter()
                 .map(|name| ("*".to_owned(), (*name).to_owned()))
@@ -4238,7 +4239,7 @@ mod tests {
         for width in [100, 60, 40, 34, 30] {
             for height in 3..=20 {
                 let mut app = sample();
-                app.on_update(Update::Verify(Some(VerifyState::Emojis(
+                app.tell(Update::Verify(Some(VerifyState::Emojis(
                     names
                         .iter()
                         .map(|name| ("*".to_owned(), (*name).to_owned()))
@@ -4271,7 +4272,7 @@ mod tests {
         // 8 and 9 rows were the ones with the buttons over the emoji.
         assert!(offered > 20, "{offered}");
         let mut app = sample();
-        app.on_update(Update::Verify(Some(VerifyState::Emojis(
+        app.tell(Update::Verify(Some(VerifyState::Emojis(
             names
                 .iter()
                 .map(|name| ("*".to_owned(), (*name).to_owned()))
@@ -4315,14 +4316,14 @@ mod tests {
         // The line does not outlive a dialog that closed another way
         // either (here: the other side gave the verification up).
         let mut app = sample();
-        app.on_update(Update::Verify(Some(VerifyState::Incoming {
+        app.tell(Update::Verify(Some(VerifyState::Incoming {
             device: "Phone".into(),
         })));
         render_to_text(&mut app, 100, 4);
         assert!(app.overlay_unseen);
         app.on_event(key(KeyCode::Enter));
         assert!(app.notice.is_some());
-        app.on_update(Update::Verify(None));
+        app.tell(Update::Verify(None));
         let screen = render_to_text(&mut app, 100, 4);
         assert!(!screen.contains("too small"), "{screen}");
         assert_eq!(app.notice, None);
@@ -4345,7 +4346,7 @@ mod tests {
 
         // The recovery key and the identity reset.
         let mut app = sample();
-        app.on_update(Update::RecoveryKey("EsTc 1234".into()));
+        app.tell(Update::RecoveryKey("EsTc 1234".into()));
         render_to_text(&mut app, 100, 6);
         app.on_event(key(KeyCode::Enter));
         assert!(app.overlays.is_open::<RecoveryKey>());
@@ -4373,7 +4374,7 @@ mod tests {
                 .map(|(index, text)| message(&format!("m{index}"), "Amy", text, 1_000))
                 .collect(),
         };
-        app.on_update(timeline(&["first words"]));
+        app.tell(timeline(&["first words"]));
         assert!(render_to_text(&mut app, 100, 24).contains("first words"));
         let laid_out = |app: &App| std::rc::Rc::as_ptr(&app.laid_out.as_ref().unwrap().1);
         let before = laid_out(&app);
@@ -4391,7 +4392,7 @@ mod tests {
         );
         assert_eq!(laid_out(&app), before);
         // A change of the messages, the width or the selection is.
-        app.on_update(timeline(&["other words"]));
+        app.tell(timeline(&["other words"]));
         let screen = render_to_text(&mut app, 100, 24);
         assert!(
             screen.contains("other words") && !screen.contains("first words"),
@@ -4458,7 +4459,7 @@ mod tests {
             "https://food.example/menu".into(),
             ("This week's menu".into(), "Soup, noodles, cake".into()),
         );
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![message("m1", "Amy", "see https://food.example/menu", 1_000)],
         });
@@ -4499,7 +4500,7 @@ mod tests {
         use crossterm::event::{KeyCode, KeyEvent};
         let mut app = sample();
         app.state.open_room = Some("!lunch".into());
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![message("m1", "Amy", "pick the green curry today", 1_000)],
         });
@@ -4587,7 +4588,7 @@ mod tests {
     fn links_in_messages_open_on_a_click() {
         let mut app = sample();
         app.state.open_room = Some("!lunch".into());
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![message(
                 "m1",
@@ -4619,7 +4620,7 @@ mod tests {
         app.state.open_room = Some("!lunch".into());
         let mut root = message("root", "Amy", "Where do we eat?", 1_000);
         root.thread = Some((2, Some(("Ben".into(), "The noodle place".into()))));
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![root],
         });
@@ -4635,11 +4636,11 @@ mod tests {
             "{commands:?}"
         );
         // The room's conversation no longer belongs on screen; the thread does.
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![message("other", "Amy", "not in the thread", 2_000)],
         });
-        app.on_update(Update::Thread {
+        app.tell(Update::Thread {
             room_id: "!lunch".into(),
             root: "$root".into(),
             items: vec![
@@ -4678,7 +4679,7 @@ mod tests {
             unread: 4,
             ..RoomEntry::default()
         });
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
 
         let screen = render_to_text(&mut app, 100, 24);
         assert!(screen.contains(" all  default  work "), "{screen}");
@@ -4813,7 +4814,7 @@ mod tests {
             account: 1,
             ..RoomEntry::default()
         });
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         let screen = render_to_text(&mut app, 100, 24);
         // The second "ROOMS" header on screen is the one under "work".
         let header = app
@@ -4886,7 +4887,7 @@ mod tests {
             mine: false,
             ..Default::default()
         }];
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![
                 message("1", "Amy", "Hi all, quick poll about lunch", 1_000),
@@ -5006,7 +5007,7 @@ mod tests {
         // A click on the room's name opens its info beside the conversation.
         click(&mut app, &format!(" {name} "), &screen);
         assert!(app.state.prefs.info_panel && app.focus == Focus::Panel);
-        app.on_update(Update::RoomDetails(RoomDetails {
+        app.tell(Update::RoomDetails(RoomDetails {
             room_id: room_id.clone(),
             name: "Lunch".into(),
             topic: "Where we eat".into(),
@@ -5075,7 +5076,7 @@ mod tests {
             banned,
             ..RoomMember::default()
         };
-        app.on_update(Update::RoomDetails(RoomDetails {
+        app.tell(Update::RoomDetails(RoomDetails {
             room_id: room_id.clone(),
             name: "Lunch".into(),
             members: vec![
@@ -5243,7 +5244,7 @@ mod tests {
         // A new message reorders the room list before the click lands.
         let mut rooms = app.state.rooms.clone();
         rooms.rotate_left(1);
-        app.on_update(Update::Rooms(rooms));
+        app.tell(Update::Rooms(rooms));
         let commands = app.on_event(Event::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: rect.x + 2,
@@ -5513,7 +5514,7 @@ mod tests {
         item.read_by = vec!["Ben".into(), "Cleo".into(), "Dan".into(), "Eve".into()];
         let mut items = app.state.items.clone();
         items.push(item);
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items,
         });
@@ -5658,7 +5659,7 @@ mod tests {
                 )
             })
             .collect();
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items,
         });
@@ -5677,7 +5678,7 @@ mod tests {
         let mut picture = message("pic", "Amy", "[image] cat.png", 1_000);
         picture.kind = ItemKind::Media;
         picture.image = true;
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![picture],
         });
@@ -5690,7 +5691,7 @@ mod tests {
         // 4 x 4 pixels: red on top, transparent below.
         let mut pixels = vec![[255, 0, 0, 255]; 8];
         pixels.extend(vec![[0, 0, 0, 0]; 8]);
-        app.on_update(Update::Preview {
+        app.tell(Update::Preview {
             event_id: "$pic".into(),
             preview: Preview {
                 width: 4,
@@ -5714,7 +5715,7 @@ mod tests {
         let mut app = sample();
         open_lunch(&mut app);
         app.focus = Focus::Composer;
-        app.on_update(Update::Members {
+        app.tell(Update::Members {
             room_id: "!lunch".into(),
             members: vec![
                 crate::model::Member {
@@ -5748,7 +5749,7 @@ mod tests {
         let screen = render_to_text(&mut app, 110, 34);
         assert!(screen.contains("unverified device"), "{screen}");
 
-        app.on_update(Update::Verify(Some(VerifyState::Emojis(vec![
+        app.tell(Update::Verify(Some(VerifyState::Emojis(vec![
             ("🐶".into(), "Dog".into()),
             ("🔑".into(), "Key".into()),
         ]))));
@@ -5775,11 +5776,11 @@ mod tests {
         let mut picture = message("pic", "Amy", "[image] cat.png", 1_000);
         picture.kind = ItemKind::Media;
         picture.image = true;
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![picture],
         });
-        app.on_update(Update::Preview {
+        app.tell(Update::Preview {
             event_id: "$pic".into(),
             preview: Preview {
                 width: 2,
@@ -5881,7 +5882,7 @@ mod tests {
         let mut app = sample();
         app.state.rooms[0].name = "Lunch\tClub".into();
         open_lunch(&mut app);
-        app.on_update(Update::Timeline {
+        app.tell(Update::Timeline {
             room_id: "!lunch".into(),
             items: vec![message(
                 "1",

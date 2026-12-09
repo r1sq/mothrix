@@ -168,6 +168,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::Frontend as _;
+    use crate::matrix::Update;
 
     fn room(id: &str, name: &str, unread: u64) -> RoomEntry {
         RoomEntry {
@@ -199,7 +201,7 @@ mod tests {
     #[test]
     fn a_clicked_notification_opens_its_room() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![
+        app.tell(Update::Rooms(vec![
             room("!a", "Lunch", 0),
             room("!b", "Dev", 2),
         ]));
@@ -219,7 +221,7 @@ mod tests {
     #[test]
     fn opening_a_room_reads_its_notifications_once() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.on_update(Update::Rooms(vec![room("!a", "Lunch", 1)]));
+        app.tell(Update::Rooms(vec![room("!a", "Lunch", 1)]));
         let opened = |app: &mut App| -> Vec<String> {
             app.take_effects()
                 .into_iter()

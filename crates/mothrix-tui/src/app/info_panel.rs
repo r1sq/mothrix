@@ -239,6 +239,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::Frontend as _;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
@@ -282,7 +283,7 @@ mod tests {
     fn app_in_room(width: u16) -> App {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
         app.screen_width = width;
-        app.on_update(Update::Rooms(
+        app.tell(Update::Rooms(
             ["!a", "!b"]
                 .map(|id| RoomEntry {
                     id: id.into(),
