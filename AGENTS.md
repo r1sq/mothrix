@@ -69,7 +69,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `keys.rs` | the keys the user can change: each one's name, where it works (`Place`), built-in keys and words (`BINDINGS`); keys by their canonical names (`canonical`), which may not be given (`refused`), and the config's `[keys]` resolved (`resolve`) for the terminal and the desktop GUI alike |
 | `config.rs` | the config file; `Shown` is what of the UI it keeps; the proxy rules (`proxy_rules`: the config's proxy or the environment's, each for what it is for, `NO_PROXY`) and the HTTP clients that go by them (`http_client_at` for what is not Matrix, `matrix_http_client` for the SDK) |
 | `omarchy.rs` | the colours of Omarchy's current theme (its `colors.toml`, Omarchy 4 and 3) as the theme `omarchy` (followed through `theme_files.rs`) |
-| `theme_files.rs` | the themes other programs keep, followed while running: Omarchy's, and each file in the themes folder (`~/.config/mothrix/themes/NAME.toml`, a `[[themes]]` entry without its name; Noctalia's template for it is in `packaging/noctalia/mothrix/`); `stamp` says when to read them again |
+| `theme_files.rs` | the themes other programs keep, followed while running: Omarchy's, and each file in the themes folder (`~/.config/mothrix/themes/NAME.toml`, a `[[themes]]` entry without its name; Noctalia's template for it is in `packaging/noctalia/mothrix/`); `stamp` says when to read them again, `watch` (both front ends run it) reads them when it does |
+| `theme_choice.rs` | `ThemeChoice`, which theme is shown, held by both front ends: the name chosen (kept while its theme is not there) or none (then the first followed theme, else the default), all themes in one order (followed, built-in, own; a followed one wins over an own one of its name), going round them (`step`), what a change of the followed ones changes (`follow`), and the name the config keeps (`saved`: empty for none) |
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
 | `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`); `ClientState::sidebar` builds the `Sidebar` |
@@ -122,7 +123,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `ui/conversation.rs` | the conversation's layout: messages as rows at a width, with click targets and picture rows (`Layout::of`, tested without a screen); `can_expand` |
 | `input.rs` | the text field |
 | `keys.rs` | core's keys as the terminal's key presses: each binding's `Act` (`act_named`), `BINDINGS`; `Keymap`, the keys as the config's `[keys]` leaves them (a key named there replaces the built-in ones, and is taken from others where both work); `bind`, a change from the keys dialog |
-| `theme.rs` | the core's themes (and the config's own) in ratatui colours |
+| `theme.rs` | the core's themes in ratatui colours (`App::theme`, made from `App::themes`, core's `ThemeChoice`) |
 | `pictures.rs` | `Pictures`: the pictures on the terminal, which way they are drawn (`Graphics`), their rows in a layout (`drawn`), what to write to the terminal for them (kitty copies, the Sixel repaint) |
 | `kitty.rs`, `sixel.rs` | the two picture protocols' escape sequences |
 | `menu_entry.rs` | the bare release binary (Linux) puts its menu entry, icon and man page into `~/.local/share` at each start; the `.deb` and PKGBUILD install them themselves |

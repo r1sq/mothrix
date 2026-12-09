@@ -1715,8 +1715,8 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
     let hints = key_hints(app);
     let hints = hints.as_str();
     let theme_label = match app.keymap.short(Act::Theme) {
-        Some(key) => format!("{key} {} ", theme.name),
-        None => format!("{} ", theme.name),
+        Some(key) => format!("{key} {} ", app.themes.shown().name),
+        None => format!("{} ", app.themes.shown().name),
     };
     let search_label = " search ";
     let settings_label = " settings ";

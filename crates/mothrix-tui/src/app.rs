@@ -19,6 +19,7 @@ use crate::{
     theme::{self, Theme},
     verify::VerifyInput,
 };
+use mothrix_core::{theme::Palette, theme_choice::ThemeChoice};
 
 mod accounts;
 mod actions;
@@ -369,7 +370,10 @@ pub struct App {
     /// what it asks about (a terminal too small; set while drawing, as
     /// the click targets are): it takes no key but Esc.
     pub overlay_unseen: bool,
+    /// The colours drawn: those of `themes.shown()`.
     pub theme: Theme,
+    /// Which theme is shown, and what the config keeps of it.
+    pub themes: ThemeChoice,
     /// Long messages the user unfolded.
     pub expanded: HashSet<String>,
     /// Which emoji the user takes most, for the reaction bar and `:`.
@@ -490,6 +494,7 @@ impl App {
             viewport: Viewport::default(),
             effects: Vec::new(),
             theme,
+            themes: ThemeChoice::default(),
             expanded: HashSet::new(),
             emoji_usage: crate::emoji::Usage::default(),
             keymap: crate::keys::Keymap::default(),
@@ -1005,24 +1010,31 @@ impl App {
 
     /// The themes other programs keep changed (Omarchy set another, a
     /// file in the themes folder was written): the one shown changes its
-    /// colours at once, and the config keeps its name. One that cannot be
-    /// read keeps the colours it had, and the status bar says why.
-    pub fn followed_themes(&mut self, themes: Vec<Theme>, problems: Vec<String>) {
-        theme::set_followed(themes.clone());
-        self.follow(&themes);
+    /// colours at once (`ThemeChoice::follow`). One that cannot be read
+    /// keeps the colours it had, and the status bar says why.
+    pub fn followed_themes(&mut self, themes: Vec<Palette>, problems: Vec<String>) {
+        if self.themes.follow(themes) {
+            self.theme = theme::Theme::from(self.themes.shown());
+        }
         if let Some(problem) = problems.into_iter().next() {
             self.notice = Some(problem);
         }
     }
 
-    fn follow(&mut self, themes: &[Theme]) {
-        if let Some(theme) = themes.iter().find(|theme| theme.name == self.theme.name) {
-            self.theme = *theme;
+    /// The theme of that name chosen (`/theme`); false where there is none.
+    fn choose_theme(&mut self, name: &str) -> bool {
+        let found = self.themes.choose(name);
+        if found {
+            self.theme = theme::Theme::from(self.themes.shown());
+            self.state.config_dirty = true;
         }
+        found
     }
 
-    fn set_theme(&mut self, theme: Theme) {
-        self.theme = theme;
+    /// The next theme chosen (the one before: not `forward`).
+    pub(crate) fn step_theme(&mut self, forward: bool) {
+        self.themes.step(forward);
+        self.theme = theme::Theme::from(self.themes.shown());
         self.state.config_dirty = true;
     }
 
@@ -1668,7 +1680,7 @@ impl App {
                 self.filter.clear();
                 self.snap_cursor_to_filter();
             }
-            Act::Theme => self.set_theme(theme::next_after(self.theme.name)),
+            Act::Theme => self.step_theme(true),
             Act::Search => self.open_search(""),
             // Terminals paste only text themselves; ask the clipboard, which
             // may hold a picture.
@@ -2028,14 +2040,12 @@ impl App {
                 "join" => commands.push(Command::Join {
                     target: argument.trim().to_owned(),
                 }),
-                "theme" => match theme::by_name(argument) {
-                    Some(theme) => self.set_theme(theme),
-                    None => {
-                        let names: Vec<&str> =
-                            theme::all().iter().map(|theme| theme.name).collect();
-                        self.notice = Some(format!("Themes: {}", names.join(", ")));
+                "theme" => {
+                    if !self.choose_theme(argument) {
+                        let names = self.themes.names().join(", ");
+                        self.notice = Some(format!("Themes: {names}"));
                     }
-                },
+                }
                 "poll" => match (parse_poll(argument), self.state.conversation()) {
                     (Ok(_), None) => self.no_room(text),
                     (Ok((question, answers, multiple, hidden)), Some((room_id, thread))) => {
@@ -2370,7 +2380,7 @@ impl App {
                 }
             }
             HitAction::JumpToBottom => self.viewport.follow_newest(),
-            HitAction::NextTheme => self.set_theme(theme::next_after(self.theme.name)),
+            HitAction::NextTheme => self.step_theme(true),
             HitAction::NextSort => self.next_sort(),
             HitAction::ToggleUnread => self.toggle_unread_only(),
             HitAction::ToggleSection(title) => self.toggle_section(&title),
@@ -2581,44 +2591,34 @@ fn file_and_caption(argument: &str, is_file: impl Fn(&str) -> bool) -> (&str, &s
 mod followed_tests {
     use super::*;
 
-    #[test]
-    fn the_followed_theme_changes_and_another_stays() {
-        let palette = |accent: &str| {
-            mothrix_core::omarchy::palette_of(&format!(
-                "foreground = \"#a9b1d6\"\naccent = \"{accent}\""
-            ))
-            .unwrap()
-        };
-        let first = Theme::from(&palette("#7aa2f7"));
-        let next = Theme::from(&palette("#ff0000"));
-        let mut app = App::new(first, "@me:x".into());
-        assert_eq!(app.theme.name, "omarchy");
-        app.follow(&[next]);
-        assert_eq!(app.theme.accent, ratatui::style::Color::Rgb(0xff, 0, 0));
-        assert!(!app.state.config_dirty);
-        let mut app = App::new(theme::THEMES[4], "@me:x".into());
-        app.follow(&[next]);
-        assert_eq!(app.theme.name, theme::THEMES[4].name);
-        // Gone, or not readable: the colours stay.
-        let mut app = App::new(next, "@me:x".into());
-        app.follow(&[]);
-        assert_eq!(app.theme.accent, ratatui::style::Color::Rgb(0xff, 0, 0));
+    fn omarchy(accent: &str) -> Palette {
+        mothrix_core::omarchy::palette_of(&format!(
+            "foreground = \"#a9b1d6\"\naccent = \"{accent}\""
+        ))
+        .unwrap()
     }
 
     #[test]
-    fn a_theme_file_is_followed_by_its_name() {
-        let file = |accent: &str| {
-            Theme::from(
-                &mothrix_core::theme_files::read("noctalia", &format!("accent = \"{accent}\""))
-                    .unwrap(),
-            )
-        };
-        let mut app = App::new(file("#d0bcff"), "@me:x".into());
-        let next = file("#00ff00");
-        // The same name, kept once.
-        assert!(std::ptr::eq(app.theme.name, next.name));
-        app.follow(&[next]);
+    fn with_nothing_chosen_the_followed_theme_is_shown_and_nothing_saved() {
+        let mut app = App::new(crate::theme::THEMES[0], "@me:x".into());
+        app.followed_themes(vec![omarchy("#ff0000")], Vec::new());
+        assert_eq!(app.themes.shown().name, "omarchy");
+        assert_eq!(app.theme.accent, ratatui::style::Color::Rgb(0xff, 0, 0));
+        assert!(!app.state.config_dirty);
+        assert_eq!(app.themes.saved(), "");
+        // Omarchy sets another: the colours follow.
+        app.followed_themes(vec![omarchy("#00ff00")], Vec::new());
         assert_eq!(app.theme.accent, ratatui::style::Color::Rgb(0, 0xff, 0));
+    }
+
+    #[test]
+    fn another_theme_chosen_stays() {
+        let mut app = App::new(crate::theme::THEMES[0], "@me:x".into());
+        assert!(app.choose_theme("nord"));
+        app.followed_themes(vec![omarchy("#ff0000")], vec!["theme file 'x': …".into()]);
+        assert_eq!(app.themes.shown().name, "nord");
+        assert_eq!(app.theme, crate::theme::THEMES[4]);
+        assert_eq!(app.notice.as_deref(), Some("theme file 'x': …"));
     }
 }
 
@@ -3977,7 +3977,7 @@ mod tests {
         let mut app = chat();
         type_text(&mut app, "/theme nord");
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
-        assert_eq!(app.theme.name, "nord");
+        assert_eq!(app.themes.shown().name, "nord");
         assert!(app.state.config_dirty);
     }
 

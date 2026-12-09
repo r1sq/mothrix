@@ -104,9 +104,12 @@ senders = ["#00ffcc", "#ffee00", "#ff00aa"]   # error, success; names of people
 
 The built-in themes are `mothrix`, `tokyo-night`, `catppuccin`,
 `gruvbox`, `nord`, `everforest` and `rose-pine`. `Ctrl+T` goes through
-them all, yours included. A theme of yours needs a name of its own: one
-called like a built-in theme, or like another of yours before it, is left
-out, and the status bar says so at the start.
+them all, in the terminal and the desktop app alike: those another
+program keeps (below) first, then the built-in ones, then yours. A theme
+of yours needs a name of its own: one called like a built-in theme, or
+like another of yours before it, is left out, and the status bar says so
+at the start. One another program keeps under the name of one of yours
+takes its place.
 
 ### Omarchy
 
@@ -115,9 +118,11 @@ colours of the theme Omarchy has set, read from its `colors.toml`
 (`~/.local/state/omarchy/current/theme/`, or `~/.config/omarchy/current/theme/`
 on Omarchy 3). When Omarchy sets another theme, mothrix changes with it
 within two seconds, without a restart. It is the default where no theme
-was chosen; if your config file already names one (every config saved by
-an earlier mothrix does), choose `omarchy` once: `Ctrl+T`, the settings
-(`Alt+S`, Theme) or `/theme omarchy`.
+was chosen, and none chosen stays saved as `theme = ""`, so mothrix goes
+on following whatever is there. If your config file already names a
+theme (mothrix 0.14 and earlier saved the one shown even when none was
+chosen), choose `omarchy` once: `Ctrl+T`, the settings (`Alt+S`, Theme)
+or `/theme omarchy`.
 
 ### Themes another program writes
 

@@ -618,27 +618,13 @@ fn emit(listener: &dyn Listener, event: &impl serde::Serialize) {
 
 /// The themes other programs keep, as they are now; what could not be
 /// read goes to the log.
-fn followed_themes() -> Vec<mothrix_core::theme::Palette> {
-    let (themes, problems) = mothrix_core::theme_files::all();
+fn followed_themes(
+    (themes, problems): (Vec<mothrix_core::theme::Palette>, Vec<String>),
+) -> Vec<mothrix_core::theme::Palette> {
     for problem in problems {
         tracing::warn!(%problem, "a followed theme");
     }
     themes
-}
-
-/// Omarchy or a desktop's theming sets another theme: its colours follow
-/// (looked at every two seconds, as the terminal does: a look is a few
-/// file lookups).
-async fn watch_themes(requests: Requests) {
-    let mut seen = mothrix_core::theme_files::stamp();
-    loop {
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        let stamp = mothrix_core::theme_files::stamp();
-        if stamp != seen {
-            seen = stamp;
-            requests.ask(Request::Themes(followed_themes()));
-        }
-    }
 }
 
 fn config_file() -> Option<PathBuf> {
@@ -670,8 +656,16 @@ async fn run(
     view.set_emoji_usage(mothrix_core::emoji::Usage::load());
     view.set_drafts(load_drafts());
     if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
-        view.follow_themes(followed_themes());
-        tokio::spawn(watch_themes(requests.clone()));
+        view.follow_themes(followed_themes(mothrix_core::theme_files::all()));
+        // Omarchy or a desktop's theming sets another theme: its colours
+        // follow, as in the terminal.
+        let to_view = requests.clone();
+        tokio::spawn(mothrix_core::theme_files::watch(move |themes| {
+            to_view
+                .0
+                .send(Request::Themes(followed_themes(themes)))
+                .is_ok()
+        }));
         // Spelling as in the terminal: its dictionaries, its ignored words.
         if let Some(file) = config_file() {
             let file = mothrix_core::checking::words_file(&file);

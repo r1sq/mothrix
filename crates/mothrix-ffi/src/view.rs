@@ -34,7 +34,8 @@ use mothrix_core::{
     room_settings::{RoleChoice, RoomSettings, Row as SettingsRow},
     sections::OwnSections,
     sidebar::{Folds, Line},
-    theme::{self, Palette},
+    theme::Palette,
+    theme_choice::ThemeChoice,
     verify::VerifyInput,
 };
 use serde::{Deserialize, Serialize};
@@ -845,6 +846,9 @@ pub enum Action {
     Theme {
         name: String,
     },
+    /// The theme after the one shown, as the terminal goes round them
+    /// (`ThemeChoice::step`).
+    NextTheme,
 }
 
 /// The conversation the app showed when an action was begun: every
@@ -949,7 +953,8 @@ impl Action {
             | Self::Format { .. }
             | Self::Check { .. }
             | Self::IgnoreWord { .. }
-            | Self::Theme { .. } => false,
+            | Self::Theme { .. }
+            | Self::NextTheme => false,
         }
     }
 }
@@ -1068,14 +1073,8 @@ pub struct View {
     emoji_usage: emoji::Usage,
     /// The message box's unsent text by conversation ([`draft_key`]).
     drafts: BTreeMap<String, String>,
-    theme: Palette,
-    /// The theme chosen, by name: one that other programs keep may come
-    /// only later ([`View::follow_themes`]), and the config keeps this.
-    chosen_theme: String,
-    /// Built-in and own themes, then the followed ones.
-    themes: Vec<Palette>,
-    /// Built-in and own themes alone.
-    own_themes: Vec<Palette>,
+    /// Which theme is shown, and what the config keeps of it.
+    themes: ThemeChoice,
     /// The spelling languages, for tidying what is typed for LanguageTool.
     dictionaries: Vec<String>,
     /// Checking the message box (the dictionaries on the desktop,
@@ -1125,14 +1124,7 @@ impl View {
         state.folded = Folds::new(config.folded.iter().cloned());
         let mut view = Self {
             state,
-            theme: config.palette(),
-            chosen_theme: if config.theme.trim().is_empty() {
-                config.palette().name.into_owned()
-            } else {
-                config.theme.clone()
-            },
-            themes: config.all_themes().0,
-            own_themes: config.all_themes().0,
+            themes: ThemeChoice::of(config).0,
             dictionaries: config.dictionaries(),
             pictures: HashMap::new(),
             avatars: HashMap::new(),
@@ -1245,12 +1237,8 @@ impl View {
             account_filter: self.state.account_filter,
             unread_only: self.state.unread_only,
             shortcuts: self.shortcuts.clone(),
-            theme: self.theme.clone(),
-            themes: self
-                .themes
-                .iter()
-                .map(|theme| theme.name.to_string())
-                .collect(),
+            theme: self.themes.shown().clone(),
+            themes: self.themes.names().into_iter().map(str::to_owned).collect(),
         }
     }
 
@@ -1324,28 +1312,17 @@ impl View {
         self.events.push(Event::Checked { text, marks });
     }
 
-    /// The name of the theme chosen, for the config file (one followed
-    /// that is not there now stays chosen).
+    /// The name of the theme chosen, for the config file: empty when
+    /// none is (`ThemeChoice::saved`).
     pub fn theme_name(&self) -> &str {
-        &self.chosen_theme
+        self.themes.saved()
     }
 
     /// The themes other programs keep (Omarchy's, the themes folder's,
-    /// `theme_files::all`), as they are now: offered after the own ones,
-    /// and the chosen one's colours follow them. A name a built-in or own
-    /// theme has is passed over.
+    /// `theme_files::all`), as they are now: the theme shown follows them
+    /// (`ThemeChoice::follow`).
     pub fn follow_themes(&mut self, followed: Vec<Palette>) {
-        let mut themes = self.own_themes.clone();
-        for theme in followed {
-            if theme::find(&themes, &theme.name).is_none() {
-                themes.push(theme);
-            }
-        }
-        self.themes = themes;
-        if let Some(found) = theme::find(&self.themes, &self.chosen_theme)
-            && *found != self.theme
-        {
-            self.theme = found.clone();
+        if self.themes.follow(followed) {
             // Names take the new colours.
             self.tell_items();
         }
@@ -1686,13 +1663,16 @@ impl View {
                 });
             }
             Action::Theme { name } => {
-                if let Some(found) = theme::find(&self.themes, &name) {
-                    self.theme = found.clone();
-                    self.chosen_theme = found.name.to_string();
+                if self.themes.choose(&name) {
                     self.state.config_dirty = true;
                     // Names take the new theme's colours.
                     self.tell_items();
                 }
+            }
+            Action::NextTheme => {
+                self.themes.step(true);
+                self.state.config_dirty = true;
+                self.tell_items();
             }
             Action::Search { text, everywhere } => {
                 let query = text.trim().to_owned();
@@ -2245,7 +2225,7 @@ impl View {
             &self.state.items,
             self.state.open_thread.is_some(),
             self.state.prefs.room_events,
-            &self.theme,
+            self.themes.shown(),
         )
     }
 
@@ -2575,6 +2555,7 @@ mod tests {
     use std::time::Instant;
 
     use mothrix_core::client_state::NOTIFICATION_WARMUP;
+    use mothrix_core::theme;
     use mothrix_core::{
         matrix::SyncStatus,
         model::{Poll, PollFormat, Preview},
@@ -2941,7 +2922,7 @@ mod tests {
         };
         let mut view = view_with(&config);
         // Not there yet: the default colours, the choice kept for the config.
-        assert_eq!(view.theme, theme::default_palette());
+        assert_eq!(*view.themes.shown(), theme::default_palette());
         assert_eq!(view.theme_name(), "omarchy");
         let omarchy = |accent: u8| Palette {
             name: "omarchy".into(),
@@ -2949,11 +2930,11 @@ mod tests {
             ..theme::default_palette()
         };
         view.follow_themes(vec![omarchy(1)]);
-        assert_eq!(view.theme, omarchy(1));
+        assert_eq!(*view.themes.shown(), omarchy(1));
         assert!(view.settings().themes.contains(&"omarchy".to_owned()));
         // Omarchy changes its theme: the colours follow.
         view.follow_themes(vec![omarchy(2)]);
-        assert_eq!(view.theme.accent, theme::Rgb(2, 0, 0));
+        assert_eq!(view.themes.shown().accent, theme::Rgb(2, 0, 0));
         // A followed theme does not take a built-in one's name.
         let nord = Palette {
             name: "Nord".into(),
@@ -5095,6 +5076,38 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, Event::Favourites { .. }))
         );
+    }
+
+    #[test]
+    fn with_no_theme_chosen_another_programs_is_shown_and_none_saved() {
+        let mut view = view();
+        assert_eq!(view.theme_name(), "");
+        let omarchy = Palette {
+            name: "omarchy".into(),
+            accent: theme::Rgb(1, 2, 3),
+            ..theme::default_palette()
+        };
+        view.follow_themes(vec![omarchy.clone()]);
+        assert_eq!(view.settings().theme, omarchy);
+        assert_eq!(view.settings().themes[0], "omarchy");
+        // Something else is saved: the theme is not.
+        view.act(Action::SetPref {
+            name: "spellcheck".into(),
+            value: serde_json::json!(false),
+        });
+        assert!(view.take_effects().contains(&Effect::SaveConfig));
+        assert_eq!(view.theme_name(), "");
+    }
+
+    #[test]
+    fn the_next_theme_is_the_terminals() {
+        let mut view = view();
+        view.act(Action::NextTheme);
+        assert_eq!(view.theme_name(), theme::BUILT_IN[1].name);
+        assert!(view.take_effects().contains(&Effect::SaveConfig));
+        let action: Action =
+            serde_json::from_value(serde_json::json!({"type": "next_theme"})).unwrap();
+        assert_eq!(action, Action::NextTheme);
     }
 
     #[test]

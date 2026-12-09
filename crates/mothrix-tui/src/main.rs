@@ -747,10 +747,8 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
         )
     });
     let config = read.unwrap_or_default();
-    let (themes, mut problems) = config.custom_themes();
-    theme::set_custom(themes);
+    let (_, mut problems) = config.all_themes();
     let (followed, followed_problems) = mothrix_core::theme_files::all();
-    theme::set_followed(followed.iter().map(theme::Theme::from).collect());
     // The keys themselves come with `apply`, below.
     let (_, key_problems) = keys::Keymap::of(&config.keys);
     problems.extend(key_problems);
@@ -769,6 +767,7 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
     app.pictures.kitty_supported = kitty::supported();
     app.pictures.sixel_supported = sixel::supported();
     config.apply(&mut app, &config.dictionaries());
+    app.followed_themes(followed, Vec::new());
     app.emoji_usage = mothrix_core::emoji::Usage::load();
     app.checking
         .set_ignored(checking::read_words(&checking::words_file(
@@ -1230,22 +1229,11 @@ async fn run_tui(
     // New releases of mothrix: a look 10 s after the start and then daily,
     // while the setting allows; and what `/update` asks for.
     // Omarchy or a desktop's theming sets another theme: its colours
-    // follow (looked at every two seconds; a look is a few file lookups).
+    // follow.
     let (followed_tx, mut followed_rx) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(async move {
-        use mothrix_core::theme_files;
-        let mut seen = theme_files::stamp();
-        loop {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            let stamp = theme_files::stamp();
-            if stamp != seen {
-                seen = stamp;
-                if followed_tx.send(theme_files::all()).is_err() {
-                    break;
-                }
-            }
-        }
-    });
+    tokio::spawn(mothrix_core::theme_files::watch(move |themes| {
+        followed_tx.send(themes).is_ok()
+    }));
     let (release_tx, mut release_rx) = tokio::sync::mpsc::unbounded_channel::<ReleaseNews>();
     let release_looks = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
         app.updates.looks(&app.state.prefs),
@@ -1401,7 +1389,7 @@ async fn run_tui(
                     Vec::new()
                 }
                 Some((themes, problems)) = followed_rx.recv() => {
-                    app.followed_themes(themes.iter().map(theme::Theme::from).collect(), problems);
+                    app.followed_themes(themes, problems);
                     Vec::new()
                 }
                 Some(news) = release_rx.recv() => {

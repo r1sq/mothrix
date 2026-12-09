@@ -2,16 +2,17 @@
 
 //! The colour themes (`mothrix_core::theme`) in the terminal's colours. The
 //! background is never painted, so mothrix blends into whatever the
-//! terminal (and its transparency/blur) already shows.
-
-use std::borrow::Cow;
+//! terminal (and its transparency/blur) already shows. Which theme is
+//! shown, and what the config keeps of it, is core's
+//! (`mothrix_core::theme_choice`); the terminal draws in its colours.
 
 use mothrix_core::theme::{BUILT_IN, Palette, Rgb, SENDER_COLORS, sender_slot};
 use ratatui::style::Color;
 
-#[derive(Clone, Copy, Debug)]
+/// The colours of a theme; its name is the palette's
+/// (`ThemeChoice::shown`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
-    pub name: &'static str,
     pub fg: Color,
     pub dim: Color,
     pub accent: Color,
@@ -30,8 +31,8 @@ const fn color(rgb: Rgb) -> Color {
     Color::Rgb(rgb.0, rgb.1, rgb.2)
 }
 
-/// A palette with the given name, in the terminal's colours.
-const fn from_palette(name: &'static str, palette: &Palette) -> Theme {
+/// A palette in the terminal's colours.
+const fn from_palette(palette: &Palette) -> Theme {
     let mut senders = [Color::Reset; SENDER_COLORS];
     let mut index = 0;
     while index < SENDER_COLORS {
@@ -39,7 +40,6 @@ const fn from_palette(name: &'static str, palette: &Palette) -> Theme {
         index += 1;
     }
     Theme {
-        name,
         fg: color(palette.fg),
         dim: color(palette.dim),
         accent: color(palette.accent),
@@ -54,21 +54,12 @@ const fn from_palette(name: &'static str, palette: &Palette) -> Theme {
     }
 }
 
-/// A built-in palette: its name is there for the whole program.
-const fn built_in(palette: &Palette) -> Theme {
-    let name = match &palette.name {
-        Cow::Borrowed(name) => name,
-        Cow::Owned(_) => panic!("built-in themes have static names"),
-    };
-    from_palette(name, palette)
-}
-
 /// The built-in themes, in the order of `mothrix_core::theme::BUILT_IN`.
 pub const THEMES: &[Theme] = &{
-    let mut themes = [built_in(&BUILT_IN[0]); BUILT_IN.len()];
+    let mut themes = [from_palette(&BUILT_IN[0]); BUILT_IN.len()];
     let mut index = 1;
     while index < BUILT_IN.len() {
-        themes[index] = built_in(&BUILT_IN[index]);
+        themes[index] = from_palette(&BUILT_IN[index]);
         index += 1;
     }
     themes
@@ -76,88 +67,8 @@ pub const THEMES: &[Theme] = &{
 
 impl From<&Palette> for Theme {
     fn from(palette: &Palette) -> Self {
-        let name = match &palette.name {
-            Cow::Borrowed(name) => name,
-            // Themes live as long as the program; a followed one comes
-            // again with every change, under the name it had.
-            Cow::Owned(name) => keep_name(name),
-        };
-        from_palette(name, palette)
+        from_palette(palette)
     }
-}
-
-/// Themes from the config file, set once at start.
-static CUSTOM: std::sync::OnceLock<Vec<Theme>> = std::sync::OnceLock::new();
-
-/// Add the themes of the config file to the built-in ones.
-pub fn set_custom(themes: Vec<Theme>) {
-    let _ = CUSTOM.set(themes);
-}
-
-/// A theme's name for as long as the program runs, leaked once.
-fn keep_name(name: &str) -> &'static str {
-    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut names = NAMES
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(kept) = names.iter().find(|kept| **kept == name) {
-        return kept;
-    }
-    let kept: &'static str = Box::leak(name.to_owned().into_boxed_str());
-    names.push(kept);
-    kept
-}
-
-/// The themes other programs keep (`mothrix_core::theme_files`): Omarchy's
-/// where it is installed, the themes folder's; they change while running.
-static FOLLOWED: std::sync::RwLock<Vec<Theme>> = std::sync::RwLock::new(Vec::new());
-
-/// The followed themes as they are now.
-pub fn set_followed(themes: Vec<Theme>) {
-    if let Ok(mut followed) = FOLLOWED.write() {
-        *followed = themes;
-    }
-}
-
-pub fn followed() -> Vec<Theme> {
-    FOLLOWED
-        .read()
-        .map(|followed| followed.clone())
-        .unwrap_or_default()
-}
-
-/// All themes: the followed ones, the built-in ones, then the user's own;
-/// a name the list has already is passed over.
-pub fn all() -> Vec<Theme> {
-    let mut themes: Vec<Theme> = Vec::new();
-    for theme in followed()
-        .into_iter()
-        .chain(THEMES.iter().copied())
-        .chain(CUSTOM.get().into_iter().flatten().copied())
-    {
-        if !themes
-            .iter()
-            .any(|known| known.name.eq_ignore_ascii_case(theme.name))
-        {
-            themes.push(theme);
-        }
-    }
-    themes
-}
-
-pub fn by_name(name: &str) -> Option<Theme> {
-    all()
-        .into_iter()
-        .find(|theme| theme.name.eq_ignore_ascii_case(name.trim()))
-}
-
-pub fn next_after(name: &str) -> Theme {
-    let themes = all();
-    let index = themes
-        .iter()
-        .position(|theme| theme.name == name)
-        .unwrap_or(0);
-    themes[(index + 1) % themes.len()]
 }
 
 impl Theme {
@@ -174,18 +85,14 @@ mod tests {
     fn the_terminal_has_the_core_themes_in_its_colours() {
         assert_eq!(THEMES.len(), BUILT_IN.len());
         for (theme, palette) in THEMES.iter().zip(BUILT_IN) {
-            assert_eq!(theme.name, palette.name);
             assert_eq!(theme.accent, color(palette.accent));
             assert_eq!(theme.senders[5], color(palette.senders[5]));
         }
-        assert_eq!(THEMES[0].name, "mothrix");
         assert_eq!(THEMES[0].fg, Color::Rgb(0xef, 0xdc, 0xb8));
         let own = Palette {
             name: "mine".to_owned().into(),
             ..BUILT_IN[2].clone()
         };
-        let theme = Theme::from(&own);
-        assert_eq!(theme.name, "mine");
-        assert_eq!(theme.fg, THEMES[2].fg);
+        assert_eq!(Theme::from(&own), THEMES[2]);
     }
 }

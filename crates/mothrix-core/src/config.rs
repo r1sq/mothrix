@@ -16,7 +16,8 @@ use crate::{accounts::Account, model::Section, prefs::Prefs, sidebar::Folds};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
-    /// The colour theme, by name (see [`crate::theme`]).
+    /// The colour theme, by name; empty: none chosen (see
+    /// [`crate::theme_choice`]).
     #[serde(default)]
     pub theme: String,
     /// What the settings dialog changes, read and written as they are.

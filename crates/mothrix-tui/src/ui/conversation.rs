@@ -148,7 +148,7 @@ pub(crate) struct Made {
     selected: Option<String>,
     expanded: Vec<String>,
     settings: (bool, bool, bool, usize),
-    theme: &'static str,
+    theme: Theme,
     pictures: (crate::app::Graphics, usize, usize, usize, (u16, u16), usize),
     link_previews: usize,
 }
@@ -174,7 +174,7 @@ impl Made {
                 app.state.prefs.read_receipts_count,
                 app.state.prefs.long_messages,
             ),
-            theme: app.theme.name,
+            theme: app.theme,
             pictures: app.pictures.made_of(),
             link_previews: app.state.link_previews.len(),
         }

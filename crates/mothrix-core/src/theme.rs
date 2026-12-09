@@ -340,17 +340,10 @@ pub fn all(entries: &[CustomTheme]) -> (Vec<Palette>, Vec<String>) {
 }
 
 impl Config {
-    /// Every theme to choose from, built-in and own ([`all`]).
+    /// Every theme to choose from, built-in and own ([`all`]). Which
+    /// one is shown is [`crate::theme_choice::ThemeChoice`]'s.
     pub fn all_themes(&self) -> (Vec<Palette>, Vec<String>) {
         all(&self.themes)
-    }
-
-    /// The theme chosen (`theme = "…"`), or the default.
-    pub fn palette(&self) -> Palette {
-        let (themes, _) = self.all_themes();
-        find(&themes, &self.theme)
-            .cloned()
-            .unwrap_or_else(default_palette)
     }
 }
 
@@ -409,7 +402,6 @@ mod tests {
     fn what_cannot_be_read_is_reported_and_left_out() {
         let config: Config = toml::from_str(
             r##"
-            theme = "MINE"
             [[themes]]
             name = "bad"
             accent = "orange"
@@ -447,9 +439,6 @@ mod tests {
                 "mine"
             ]
         );
-        assert_eq!(config.palette().name, "mine");
-        assert_eq!(config.palette().background, Rgb(255, 255, 255));
-        assert_eq!(Config::default().palette(), BUILT_IN[0]);
     }
 
     #[test]

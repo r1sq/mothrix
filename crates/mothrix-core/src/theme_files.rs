@@ -30,6 +30,24 @@ pub fn stamp() -> Vec<omarchy::Stamp> {
         .collect()
 }
 
+/// Look every two seconds whether a theme was changed, added or taken
+/// away ([`stamp`]; a look is a few file lookups), and hand `changed`
+/// the themes as they are then ([`all`]). Ends when `changed` says
+/// nobody hears any more. Both front ends run it.
+pub async fn watch(mut changed: impl FnMut((Vec<Palette>, Vec<String>)) -> bool) {
+    let mut seen = stamp();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let now = stamp();
+        if now != seen {
+            seen = now;
+            if !changed(all()) {
+                break;
+            }
+        }
+    }
+}
+
 /// Omarchy's theme where it is installed, then the folder's in the order
 /// of their names, and what could not be read of the folder's (those
 /// are left out).

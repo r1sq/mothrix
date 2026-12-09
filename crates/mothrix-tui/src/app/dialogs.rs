@@ -930,9 +930,10 @@ mod tests {
 
         assert_eq!(app.setting_value(Setting::Theme), "mothrix");
         app.on_event(key(KeyCode::Enter));
-        assert_eq!(app.theme.name, "tokyo-night");
+        assert_eq!(app.themes.shown().name, "tokyo-night");
+        assert_eq!(app.theme, crate::theme::THEMES[1]);
         app.on_event(key(KeyCode::Left));
-        assert_eq!(app.theme.name, "mothrix");
+        assert_eq!(app.themes.shown().name, "mothrix");
         assert!(app.state.config_dirty);
 
         // Down to "Notifications" and switch it off.

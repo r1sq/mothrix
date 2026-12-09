@@ -130,12 +130,8 @@ function Desktop() {
       const room = untracked(openRoom);
       if (room) show({ name: "info", room });
     },
-    theme: () => {
-      const now = untracked(settings);
-      if (!now?.themes.length) return;
-      const at = now.themes.findIndex((name) => name.toLowerCase() === now.theme.name.toLowerCase());
-      act("theme", { name: now.themes[(at + 1) % now.themes.length] });
-    },
+    // Rust's order, as the terminal goes round them.
+    theme: () => act("next_theme"),
     // The room above or below the open one: Rust's rule (round at the
     // ends, past invitations, which a second open would join).
     previous_room: () => act("open_neighbour", { down: false }),

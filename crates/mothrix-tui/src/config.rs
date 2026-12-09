@@ -9,26 +9,22 @@
 
 use crate::{app::App, theme};
 pub use mothrix_core::config::{Config, Keys};
+use mothrix_core::theme_choice::ThemeChoice;
 
 /// What the terminal does with the config, beyond what `mothrix-core` does.
 pub trait ConfigExt {
     fn apply(&self, app: &mut App, dictionaries: &[String]);
     fn updated(&self, app: &App) -> Config;
-    fn custom_themes(&self) -> (Vec<theme::Theme>, Vec<String>);
 }
 
 impl ConfigExt for Config {
     /// Put the settings into `app`, whose accounts and terminal abilities
-    /// are known already (and own themes registered). `dictionaries` are
-    /// the spelling languages in use.
+    /// are known already. `dictionaries` are the spelling languages in
+    /// use. The themes other programs keep come after
+    /// (`App::followed_themes`).
     fn apply(&self, app: &mut App, dictionaries: &[String]) {
-        // None chosen yet: the first one another program keeps (Omarchy's,
-        // a desktop's in the themes folder).
-        app.theme = match self.theme.trim() {
-            "" => theme::followed().first().copied(),
-            name => theme::by_name(name),
-        }
-        .unwrap_or(theme::THEMES[0]);
+        app.themes = ThemeChoice::of(self).0;
+        app.theme = theme::Theme::from(app.themes.shown());
         self.name_accounts(&mut app.state.accounts);
         app.state.account_filter = self.account_filter(&app.state.accounts);
         app.state.unread_only = self.unread_only;
@@ -46,16 +42,10 @@ impl ConfigExt for Config {
     /// what is known of accounts that are not running (`--profile`).
     fn updated(&self, app: &App) -> Config {
         Config {
-            theme: app.theme.name.to_owned(),
+            theme: app.themes.saved().to_owned(),
             keys: app.key_config.clone(),
             ..self.with_shown(app.state.shown())
         }
-    }
-
-    /// The own themes of the config, and what could not be read of them.
-    fn custom_themes(&self) -> (Vec<theme::Theme>, Vec<String>) {
-        let (themes, problems) = mothrix_core::theme::own(&self.themes);
-        (themes.iter().map(theme::Theme::from).collect(), problems)
     }
 }
 
@@ -133,6 +123,22 @@ mod tests {
         let app = app_with(&config, &["default"]);
         assert_eq!(app.state.accounts[0].label, "Private");
         assert_eq!(text(&config.updated(&app)), text(&config));
+    }
+
+    #[test]
+    fn no_theme_chosen_is_saved_as_none_while_another_programs_is_shown() {
+        let config = Config::default();
+        let mut app = app_with(&config, &["default"]);
+        let omarchy = mothrix_core::theme::Palette {
+            name: "omarchy".into(),
+            ..mothrix_core::theme::BUILT_IN[3].clone()
+        };
+        app.followed_themes(vec![omarchy], Vec::new());
+        assert_eq!(app.theme, theme::THEMES[3]);
+        assert_eq!(config.updated(&app).theme, "");
+        // Chosen by hand: then it is saved.
+        app.step_theme(true);
+        assert_eq!(config.updated(&app).theme, "mothrix");
     }
 
     #[test]

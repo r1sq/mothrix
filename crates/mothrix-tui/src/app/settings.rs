@@ -227,7 +227,7 @@ impl App {
     pub fn setting_value(&self, setting: Setting) -> String {
         let shown = |on: bool, yes: &str, no: &str| if on { yes } else { no }.to_owned();
         match setting {
-            Setting::Theme => self.theme.name.to_owned(),
+            Setting::Theme => self.themes.shown().name.to_string(),
             Setting::RoomOrder => match self.state.prefs.sort {
                 mothrix_core::prefs::SortMode::Own => {
                     "own (< > move a room in your sections)".to_owned()
@@ -355,12 +355,7 @@ impl App {
         }
         let before = self.state.prefs.clone();
         match setting {
-            Setting::Theme => {
-                let themes = theme::all();
-                let names: Vec<&str> = themes.iter().map(|theme| theme.name).collect();
-                let next = step(&names, self.theme.name, forward);
-                self.theme = themes[names.iter().position(|name| *name == next).unwrap_or(0)];
-            }
+            Setting::Theme => self.step_theme(forward),
             Setting::RoomOrder => {
                 // Four modes: going back is going forward three times.
                 self.state.prefs.sort = if forward {
