@@ -303,8 +303,9 @@ impl RoomSettings {
     }
 }
 
-/// One row of a room's settings as the app's screens show it: what it is
-/// now and what it may become, all in words, so that they only draw.
+/// One row of a room's settings as every front end shows it: what it is
+/// now, what it may become and what that would mean, all in words, so
+/// that they only draw.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Row {
     /// What a change names: "joining", "history", "encryption", or a
@@ -316,8 +317,10 @@ pub struct Row {
     /// What it may be set to, the value it has among them; none where it
     /// may not be changed.
     pub choices: Vec<Choice>,
-    /// Said before a choice that cannot be undone.
-    pub warning: Option<String>,
+    /// Said of the row as a whole: why it may not be changed where that
+    /// is not for want of a role (set by another app, encryption that is
+    /// on), or what any change of it means.
+    pub note: Option<String>,
 }
 
 /// A value a row may take: what a change sends, and its words.
@@ -325,6 +328,40 @@ pub struct Row {
 pub struct Choice {
     pub value: String,
     pub label: String,
+    /// The value the row has now: choosing it changes nothing.
+    pub current: bool,
+    /// What setting it would mean, where its words do not say; none for
+    /// the value the row has.
+    pub warning: Option<String>,
+    /// Whether to ask once more before it is set: it cannot be undone.
+    pub ask: bool,
+}
+
+impl Choice {
+    fn new(value: String, label: &str, current: bool, warning: Option<&str>) -> Self {
+        Self {
+            value,
+            label: label.to_owned(),
+            current,
+            warning: warning.filter(|_| !current).map(str::to_owned),
+            ask: false,
+        }
+    }
+}
+
+impl Joining {
+    /// What letting people in this way means, where its words do not say.
+    fn warning(self) -> Option<&'static str> {
+        (self == Self::Public).then_some("Anyone who knows the room's address can then come in.")
+    }
+}
+
+impl History {
+    /// What letting the history be read this way means, where its words
+    /// do not say.
+    fn warning(self) -> Option<&'static str> {
+        (self == Self::Anyone).then_some("Its messages can then be read without joining.")
+    }
 }
 
 impl RoomSettings {
@@ -332,23 +369,25 @@ impl RoomSettings {
     /// each permission.
     pub fn rows(&self) -> Vec<Row> {
         let name = |value: &dyn erased::Named| value.name();
+        let known_joining = Joining::CHOICES.contains(&self.joining);
         let mut rows = vec![
             Row {
                 key: "joining".into(),
                 label: "Who may join".into(),
                 value: self.joining.label().into(),
-                choices: if self.may_change_joining() && Joining::CHOICES.contains(&self.joining) {
+                choices: if self.may_change_joining() && known_joining {
                     Joining::CHOICES
                         .iter()
-                        .map(|joining| Choice {
-                            value: name(joining),
-                            label: joining.label().into(),
+                        .map(|joining| {
+                            let current = *joining == self.joining;
+                            Choice::new(name(joining), joining.label(), current, joining.warning())
                         })
                         .collect()
                 } else {
                     Vec::new()
                 },
-                warning: None,
+                note: (self.may_change_joining() && !known_joining)
+                    .then(|| "Set by another app; mothrix leaves it as it is.".into()),
             },
             Row {
                 key: "history".into(),
@@ -357,52 +396,63 @@ impl RoomSettings {
                 choices: if self.may_change_history() {
                     History::CHOICES
                         .iter()
-                        .map(|history| Choice {
-                            value: name(history),
-                            label: history.label().into(),
+                        .map(|history| {
+                            let current = *history == self.history;
+                            Choice::new(name(history), history.label(), current, history.warning())
                         })
                         .collect()
                 } else {
                     Vec::new()
                 },
-                warning: None,
+                note: self
+                    .may_change_history()
+                    .then(|| "A change counts for messages from now on.".into()),
             },
             Row {
                 key: "encryption".into(),
                 label: "Encryption".into(),
                 value: if self.encrypted { "on" } else { "off" }.into(),
                 choices: if self.may_encrypt() {
-                    ["off", "on"]
-                        .iter()
-                        .map(|on| Choice {
-                            value: (*on).into(),
-                            label: (*on).into(),
-                        })
-                        .collect()
+                    let on = Choice::new(
+                        "on".into(),
+                        "on",
+                        false,
+                        Some(
+                            "It cannot be turned off again, and bridges and bots may no \
+                             longer read the room.",
+                        ),
+                    );
+                    vec![
+                        Choice::new("off".into(), "off", true, None),
+                        Choice { ask: true, ..on },
+                    ]
                 } else {
                     Vec::new()
                 },
-                warning: Some("Encryption cannot be turned off again.".into()),
+                note: self
+                    .encrypted
+                    .then(|| "Encryption cannot be turned off.".into()),
             },
         ];
         for permission in Permission::ALL {
             let choices = self.permission_choices(permission);
+            let now = self.level(permission);
             rows.push(Row {
                 key: name(&permission),
                 label: permission.label().into(),
-                value: self.who(permission, self.level(permission)),
+                value: self.who(permission, now),
                 choices: if choices.len() > 1 {
                     choices
                         .iter()
-                        .map(|level| Choice {
-                            value: level.to_string(),
-                            label: self.who(permission, *level),
+                        .map(|level| {
+                            let label = self.who(permission, *level);
+                            Choice::new(level.to_string(), &label, *level == now, None)
                         })
                         .collect()
                 } else {
                     Vec::new()
                 },
-                warning: None,
+                note: None,
             });
         }
         rows
@@ -592,6 +642,82 @@ mod tests {
         );
         assert!(roles[2].warning.is_some() && roles[1].warning.is_none());
         assert!(admin.roles(100, false).is_empty());
+    }
+
+    #[test]
+    fn the_rows_say_what_a_choice_means_and_which_to_ask_about() {
+        let row = |settings: &RoomSettings, key: &str| {
+            settings
+                .rows()
+                .into_iter()
+                .find(|row| row.key == key)
+                .unwrap()
+        };
+        let choice = |row: &Row, value: &str| {
+            row.choices
+                .iter()
+                .find(|choice| choice.value == value)
+                .unwrap()
+                .clone()
+        };
+        let admin = settings(ADMIN);
+        // Who may join: anyone is said to mean anyone; nothing is asked.
+        let joining = row(&admin, "joining");
+        assert!(choice(&joining, "invite").current);
+        assert_eq!(choice(&joining, "invite").warning, None);
+        assert_eq!(choice(&joining, "knock").warning, None);
+        let public = choice(&joining, "public");
+        assert!(public.warning.as_deref().unwrap().contains("address"));
+        assert!(!public.ask && !public.current);
+        assert_eq!(joining.note, None);
+        // The history: a change counts from now on; anyone is said.
+        let history = row(&admin, "history");
+        assert!(history.note.as_deref().unwrap().contains("from now on"));
+        assert!(
+            choice(&history, "anyone")
+                .warning
+                .unwrap()
+                .contains("without joining")
+        );
+        assert_eq!(choice(&history, "joined").warning, None);
+        // Encryption: only "on" warns, and is asked about; "off" is as it is.
+        let encryption = row(&admin, "encryption");
+        let off = choice(&encryption, "off");
+        assert!(off.current && !off.ask && off.warning.is_none());
+        let on = choice(&encryption, "on");
+        assert!(on.ask && on.warning.unwrap().contains("cannot be turned off"));
+        // Permissions: the level they need now is the current choice.
+        let kick = row(&admin, "kick");
+        assert!(choice(&kick, "50").current && !choice(&kick, "100").current);
+        assert!(kick.choices.iter().all(|c| !c.ask && c.warning.is_none()));
+        // What is already the room's warns of nothing.
+        let open = RoomSettings {
+            joining: Joining::Public,
+            history: History::Anyone,
+            ..settings(ADMIN)
+        };
+        assert_eq!(choice(&row(&open, "joining"), "public").warning, None);
+        assert_eq!(choice(&row(&open, "history"), "anyone").warning, None);
+        // Rows that cannot be changed say why, where it is not the role.
+        let encrypted = RoomSettings {
+            encrypted: true,
+            ..settings(ADMIN)
+        };
+        let encryption = row(&encrypted, "encryption");
+        assert!(encryption.choices.is_empty());
+        assert_eq!(
+            encryption.note.as_deref(),
+            Some("Encryption cannot be turned off.")
+        );
+        let restricted = RoomSettings {
+            joining: Joining::Restricted,
+            ..settings(ADMIN)
+        };
+        let joining = row(&restricted, "joining");
+        assert!(joining.choices.is_empty());
+        assert!(joining.note.unwrap().contains("another app"));
+        let moderator = settings(MODERATOR);
+        assert!(moderator.rows().iter().all(|row| row.note.is_none()));
     }
 
     #[test]

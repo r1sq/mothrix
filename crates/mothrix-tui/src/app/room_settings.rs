@@ -2,8 +2,10 @@
 
 //! A room's settings (`s` in the room info): who may join, who can read the
 //! history, encryption, and the level each permission needs. A row's value
-//! is chosen with ←/→ and set with Enter; what may be changed is the core's
-//! to say (`room_settings::RoomSettings`).
+//! is chosen with ←/→ and set with Enter. The rows, what each may become
+//! and what that means are the core's (`RoomSettings::rows`), and so is
+//! the command a choice sends (`RoomSettings::change`); this keeps only the
+//! cursor and the choice.
 
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -11,191 +13,105 @@ use super::App;
 use crate::{
     matrix::Command,
     model::RoomDetails,
-    room_settings::{History, Joining, Permission, RoomSettings, step},
+    room_settings::{RoomSettings, Row, step},
 };
-
-/// One row of the dialog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SettingsRow {
-    Joining,
-    History,
-    Encryption,
-    Permission(Permission),
-}
-
-/// A value being chosen for a row, not yet set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Chosen {
-    Joining(Joining),
-    History(History),
-    /// Turning encryption on, asked once more.
-    Encrypt,
-    Level(i64),
-}
 
 #[derive(Clone, Debug)]
 pub struct RoomSettingsDialog {
     pub room_id: String,
-    pub settings: RoomSettings,
+    settings: RoomSettings,
+    /// The core's rows of `settings`.
+    rows: Vec<Row>,
     pub cursor: usize,
-    /// The value chosen for the row under the cursor, until it is set.
-    pub chosen: Option<Chosen>,
+    /// Which of the choices of the row under the cursor is chosen, until
+    /// it is set; never the value the row has.
+    pub chosen: Option<usize>,
 }
 
 impl RoomSettingsDialog {
-    pub fn rows() -> Vec<SettingsRow> {
-        [
-            SettingsRow::Joining,
-            SettingsRow::History,
-            SettingsRow::Encryption,
-        ]
-        .into_iter()
-        .chain(Permission::ALL.into_iter().map(SettingsRow::Permission))
-        .collect()
-    }
-
-    pub fn row(&self) -> SettingsRow {
-        Self::rows()[self.cursor.min(Self::rows().len() - 1)]
-    }
-
-    /// Whether we may change the row.
-    pub fn may_change(&self, row: SettingsRow) -> bool {
-        let settings = &self.settings;
-        match row {
-            SettingsRow::Joining => {
-                settings.may_change_joining() && Joining::CHOICES.contains(&settings.joining)
-            }
-            SettingsRow::History => settings.may_change_history(),
-            SettingsRow::Encryption => settings.may_encrypt(),
-            SettingsRow::Permission(permission) => {
-                settings.permission_choices(permission).len() > 1
-            }
+    pub fn new(room_id: String, settings: RoomSettings) -> Self {
+        Self {
+            room_id,
+            rows: settings.rows(),
+            settings,
+            cursor: 0,
+            chosen: None,
         }
     }
 
-    /// The row's value in words, the chosen one where there is one.
-    pub fn value(&self, row: SettingsRow) -> String {
-        let chosen = self.chosen.filter(|_| row == self.row());
-        let settings = &self.settings;
-        match (row, chosen) {
-            (SettingsRow::Joining, Some(Chosen::Joining(joining))) => joining.label().to_owned(),
-            (SettingsRow::Joining, _) => settings.joining.label().to_owned(),
-            (SettingsRow::History, Some(Chosen::History(history))) => history.label().to_owned(),
-            (SettingsRow::History, _) => settings.history.label().to_owned(),
-            (SettingsRow::Encryption, Some(Chosen::Encrypt)) => "on".to_owned(),
-            (SettingsRow::Encryption, _) if settings.encrypted => "on".to_owned(),
-            (SettingsRow::Encryption, _) => "off".to_owned(),
-            (SettingsRow::Permission(permission), Some(Chosen::Level(level))) => {
-                settings.who(permission, level)
-            }
-            (SettingsRow::Permission(permission), _) => {
-                settings.who(permission, settings.level(permission))
-            }
-        }
+    /// The room's settings as they are now: what was chosen stays chosen
+    /// where it is still a change it may make.
+    fn set_settings(&mut self, settings: RoomSettings) {
+        let chosen = self
+            .chosen
+            .and_then(|index| self.row().choices.get(index))
+            .map(|choice| choice.value.clone());
+        self.rows = settings.rows();
+        self.settings = settings;
+        self.chosen = chosen.and_then(|value| {
+            self.row()
+                .choices
+                .iter()
+                .position(|choice| choice.value == value && !choice.current)
+        });
     }
 
-    /// Choose the next value of the row under the cursor (the one before).
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// The row under the cursor.
+    pub fn row(&self) -> &Row {
+        &self.rows[self.cursor.min(self.rows.len() - 1)]
+    }
+
+    /// The value of row `index` in words, the chosen one where there is one.
+    pub fn value(&self, index: usize) -> &str {
+        let row = &self.rows[index];
+        self.chosen
+            .filter(|_| index == self.cursor)
+            .and_then(|chosen| row.choices.get(chosen))
+            .map_or(&row.value, |choice| &choice.label)
+    }
+
+    /// Choose the next value of the row under the cursor (the one before);
+    /// back at the one it has, nothing is chosen.
     fn step(&mut self, forward: bool) {
-        let row = self.row();
-        if !self.may_change(row) {
+        let choices = &self.row().choices;
+        if choices.is_empty() {
             return;
         }
-        let settings = &self.settings;
-        let now = self.chosen;
-        self.chosen = match row {
-            SettingsRow::Joining => {
-                let now = match now {
-                    Some(Chosen::Joining(joining)) => joining,
-                    _ => settings.joining,
-                };
-                Some(Chosen::Joining(step(&Joining::CHOICES, now, forward)))
-            }
-            SettingsRow::History => {
-                let now = match now {
-                    Some(Chosen::History(history)) => history,
-                    _ => settings.history,
-                };
-                Some(Chosen::History(step(&History::CHOICES, now, forward)))
-            }
-            SettingsRow::Encryption => match now {
-                Some(Chosen::Encrypt) => None,
-                _ => Some(Chosen::Encrypt),
-            },
-            SettingsRow::Permission(permission) => {
-                let now = match now {
-                    Some(Chosen::Level(level)) => level,
-                    _ => settings.level(permission),
-                };
-                let choices = settings.permission_choices(permission);
-                Some(Chosen::Level(step(&choices, now, forward)))
-            }
-        };
-        // Back where it was: nothing to set.
-        let unchanged = match (row, self.chosen) {
-            (SettingsRow::Joining, Some(Chosen::Joining(joining))) => joining == settings.joining,
-            (SettingsRow::History, Some(Chosen::History(history))) => history == settings.history,
-            (SettingsRow::Permission(permission), Some(Chosen::Level(level))) => {
-                level == settings.level(permission)
-            }
-            _ => false,
-        };
-        if unchanged {
-            self.chosen = None;
-        }
+        let current = choices.iter().position(|choice| choice.current);
+        let indices: Vec<usize> = (0..choices.len()).collect();
+        let now = self.chosen.or(current).unwrap_or(0);
+        let next = step(&indices, now, forward);
+        self.chosen = (Some(next) != current).then_some(next);
     }
 
     /// The command that sets what was chosen.
     fn command(&self) -> Option<Command> {
-        let room_id = self.room_id.clone();
-        Some(match (self.row(), self.chosen?) {
-            (SettingsRow::Joining, Chosen::Joining(joining)) => {
-                Command::SetJoining { room_id, joining }
-            }
-            (SettingsRow::History, Chosen::History(history)) => {
-                Command::SetHistory { room_id, history }
-            }
-            (SettingsRow::Encryption, Chosen::Encrypt) => Command::EnableEncryption { room_id },
-            (SettingsRow::Permission(permission), Chosen::Level(level)) => Command::SetPermission {
-                room_id,
-                permission,
-                level,
-            },
-            _ => return None,
-        })
+        let row = self.row();
+        let choice = row.choices.get(self.chosen?)?;
+        self.settings.change(&self.room_id, &row.key, &choice.value)
     }
 
-    /// What the line under the rows says about the row under the cursor.
+    /// What the line under the rows says about the row under the cursor:
+    /// what can be done, and what the core says of the choice, else of
+    /// the row (one of them, so that it fits a narrow panel).
     pub fn hint(&self) -> String {
         let row = self.row();
-        if self.chosen == Some(Chosen::Encrypt) {
-            return "Enter turns encryption on; it cannot be turned off again, and \
-                    bridges and bots may no longer read the room."
-                .to_owned();
-        }
-        if self.chosen.is_some() {
-            let more = match (row, self.chosen) {
-                (SettingsRow::Joining, Some(Chosen::Joining(Joining::Public))) => {
-                    " Anyone who knows the room's address can then come in."
-                }
-                (SettingsRow::History, Some(Chosen::History(History::Anyone))) => {
-                    " Its messages can then be read without joining."
-                }
-                (SettingsRow::History, _) => " It counts for messages from now on.",
-                _ => "",
-            };
-            return format!("Enter sets it, Esc leaves it as it is.{more}");
-        }
-        if self.may_change(row) {
-            return "←/→ choose.".to_owned();
-        }
-        match row {
-            SettingsRow::Encryption if self.settings.encrypted => {
-                "Encryption cannot be turned off.".to_owned()
-            }
-            SettingsRow::Joining if self.settings.may_change_joining() => {
-                "Set by another app; mothrix leaves it as it is.".to_owned()
-            }
-            _ => "You may not change this here.".to_owned(),
+        let note = row.note.as_deref();
+        let (first, said) = match self.chosen.and_then(|index| row.choices.get(index)) {
+            Some(choice) => (
+                "Enter sets it, Esc leaves it as it is.",
+                choice.warning.as_deref().or(note),
+            ),
+            None if !row.choices.is_empty() => ("←/→ choose.", note),
+            None => return note.unwrap_or("You may not change this here.").to_owned(),
+        };
+        match said {
+            Some(said) => format!("{first} {said}"),
+            None => first.to_owned(),
         }
     }
 }
@@ -204,12 +120,7 @@ impl App {
     /// The room's settings, over the room info they were asked from: a
     /// dialog over the dialog, the panel's second page in the panel.
     pub(super) fn open_room_settings(&mut self, room_id: String, settings: RoomSettings) {
-        let dialog = RoomSettingsDialog {
-            room_id,
-            settings,
-            cursor: 0,
-            chosen: None,
-        };
+        let dialog = RoomSettingsDialog::new(room_id, settings);
         match &mut self.panel {
             Some(panel) if !self.overlays.is_open::<super::RoomInfo>() => {
                 panel.settings = Some(dialog);
@@ -248,7 +159,7 @@ impl App {
             .flatten()
         {
             if dialog.room_id == details.room_id {
-                dialog.settings = details.settings.clone();
+                dialog.set_settings(details.settings.clone());
             }
         }
     }
@@ -257,7 +168,7 @@ impl App {
         let Some(dialog) = self.room_settings_mut() else {
             return;
         };
-        let count = RoomSettingsDialog::rows().len();
+        let count = dialog.rows().len();
         match key.code {
             KeyCode::Esc if dialog.chosen.is_some() => dialog.chosen = None,
             KeyCode::Esc | KeyCode::Char('q') => self.close_room_settings(),
@@ -312,7 +223,7 @@ mod tests {
         app::RoomInfo,
         matrix::Update,
         model::{RoomEntry, RoomMember},
-        room_settings::{ADMIN, Level, MODERATOR},
+        room_settings::{ADMIN, History, Joining, Level, MODERATOR, Permission},
         theme,
     };
 
@@ -417,7 +328,7 @@ mod tests {
         app.on_event(key(KeyCode::Right));
         app.on_event(key(KeyCode::Right));
         let dialog = app.overlays.get::<RoomSettingsDialog>().unwrap();
-        assert_eq!(dialog.value(SettingsRow::Joining), "anyone");
+        assert_eq!(dialog.value(0), "anyone");
         assert!(dialog.hint().contains("address"));
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
@@ -483,6 +394,62 @@ mod tests {
         let dialog = app.overlays.get::<RoomSettingsDialog>().unwrap();
         assert_eq!(dialog.chosen, None);
         assert_eq!(dialog.hint(), "You may not change this here.");
+        assert!(app.on_event(key(KeyCode::Enter)).is_empty());
+    }
+
+    #[test]
+    fn the_hint_says_what_the_core_says_of_a_row_and_a_choice() {
+        let mut app = open(ADMIN);
+        app.on_event(key(KeyCode::Char('s')));
+        let hint = |app: &App| app.overlays.get::<RoomSettingsDialog>().unwrap().hint();
+        // The history: any change counts from now on; anyone says what
+        // it means instead.
+        app.on_event(key(KeyCode::Down));
+        assert_eq!(
+            hint(&app),
+            "←/→ choose. A change counts for messages from now on."
+        );
+        app.on_event(key(KeyCode::Right));
+        assert_eq!(
+            hint(&app),
+            "Enter sets it, Esc leaves it as it is. A change counts for messages from now on."
+        );
+        app.on_event(key(KeyCode::Esc));
+        app.on_event(key(KeyCode::Left));
+        assert_eq!(
+            app.overlays.get::<RoomSettingsDialog>().unwrap().value(1),
+            "anyone, without joining"
+        );
+        assert_eq!(
+            hint(&app),
+            "Enter sets it, Esc leaves it as it is. Its messages can then be read without joining."
+        );
+        // New details while it is chosen: still chosen, and back where the
+        // room is now, nothing to set.
+        let mut details = RoomDetails {
+            room_id: "!a".into(),
+            settings: settings(ADMIN),
+            ..RoomDetails::default()
+        };
+        app.on_update(Update::RoomDetails(details.clone()));
+        assert_eq!(
+            app.overlays.get::<RoomSettingsDialog>().unwrap().chosen,
+            Some(3)
+        );
+        details.settings.history = History::Anyone;
+        app.on_update(Update::RoomDetails(details.clone()));
+        assert_eq!(
+            app.overlays.get::<RoomSettingsDialog>().unwrap().chosen,
+            None
+        );
+        // Who may join, set by another app.
+        details.settings.joining = Joining::Restricted;
+        app.on_update(Update::RoomDetails(details));
+        app.on_event(key(KeyCode::Up));
+        assert_eq!(
+            hint(&app),
+            "Set by another app; mothrix leaves it as it is."
+        );
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
     }
 }

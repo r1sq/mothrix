@@ -76,7 +76,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
 | `emoji.rs` | finding emoji by name, all of them by group, and `Usage`: the ones the user takes most (`emoji.json`) |
-| `room_settings.rs` | a room's settings (who may join, who reads the history, encryption, the level each permission needs) and the rules of who may change which, and which roles one may give (`RoomSettings`); in `RoomDetails` |
+| `room_settings.rs` | a room's settings (who may join, who reads the history, encryption, the level each permission needs) and the rules of who may change which, and which roles one may give (`RoomSettings`); in `RoomDetails`. Its rows as every front end shows them (`rows`): each choice with what it means and whether to ask before it, a note where a row cannot be changed; a choice made a command (`change`) |
 | `push.rs` | pushers: where the homeserver sends push notifications for phones (`mothrix pushers`, the iOS app) |
 | `store_key.rs` | the passphrase of an account's store, in the system keyring (`session.json` says `"store_key": "keyring"`), or handed over by the iPhone app from its Keychain (`"app"`) |
 | `folders.rs` | where mothrix keeps its files; an app (iOS) names one folder for all (`set_root`) |
@@ -112,7 +112,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/accounts.rs` | the accounts dialog, and `App` as the accounts' `Frontend` |
 | `app/roominfo.rs` | the room info dialog: people, invite, remove, ban and let back, roles |
 | `app/info_panel.rs` | the open room's info beside the conversation (`Alt+I`): its state (`InfoPanel`, the room info and the settings as a second page, whose keys and clicks find their state there or in the dialog), following the open room; the columns of the screen (`columns`) and moving the borders (keys, a drag) |
-| `app/room_settings.rs` | the room settings dialog (`s` in the room info): a value chosen per row, set with Enter |
+| `app/room_settings.rs` | the room settings dialog (`s` in the room info): a cursor and a chosen one of the core's choices over `RoomSettings::rows`, set with Enter through `change` |
 | `app/edit_history.rs` | the versions of an edited message (`h`), asked from the server (`Command::EditHistory`) |
 | `app/updates.rs` | new releases as the app sees them: telling once, `/update`, the settings row (the main loop looks, installs and restarts) |
 | `accounts_tests.rs` | `Accounts` serving `App`, against stand-in backends |

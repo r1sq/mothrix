@@ -428,13 +428,7 @@ mod tests {
             TextSelect::new("some words").into(),
             SpellLanguages::new(&["en_US".to_owned()], &[]).into(),
             KeysDialog::default().into(),
-            RoomSettingsDialog {
-                room_id: "!a".into(),
-                settings: Default::default(),
-                cursor: 0,
-                chosen: None,
-            }
-            .into(),
+            RoomSettingsDialog::new("!a".into(), Default::default()).into(),
             EditHistory {
                 event_id: "$1".into(),
                 versions: None,

@@ -119,12 +119,19 @@ function Member(props: { member: RoomMember; room: string; canKick: boolean; can
   );
 }
 
-/** A row of the room's settings: a press offers its choices. */
+/** A row of the room's settings: a press offers its choices, with what
+ * Rust says of the row and of each choice, and asks once more only where
+ * Rust says so. A row that cannot be changed says why, where Rust does. */
 function Setting(props: { room: string; row: SettingsRow; last: boolean }) {
   const change = async () => {
     const row = props.row;
+    const said = [
+      ...(row.note ? [row.note] : []),
+      ...row.choices.flatMap((choice) => (choice.warning ? [`${choice.label}: ${choice.warning}`] : [])),
+    ];
     const answer = await AlertDialog.show({
       title: row.label,
+      description: said.length ? said.join("\n") : null,
       presentation: "actionSheet",
       actions: [
         ...row.choices.map((choice) => ({ id: choice.value, label: choice.label })),
@@ -132,14 +139,15 @@ function Setting(props: { room: string; row: SettingsRow; last: boolean }) {
       ],
     });
     const choice = row.choices.find((choice) => choice.value === answer.action);
-    if (!choice || choice.label === row.value) return;
-    if (row.warning && !(await sure(`${row.label}: ${choice.label}?`, row.warning, "Do it"))) return;
+    if (!choice || choice.current) return;
+    if (choice.ask && !(await sure(`${row.label}: ${choice.label}?`, choice.warning ?? "", "Do it"))) return;
     act("set_room_setting", { room: props.room, key: row.key, value: choice.value });
     again(props.room);
   };
-  return (
-    <Row label={props.row.label} value={props.row.value} onPress={props.row.choices.length ? change : undefined} last={props.last} />
-  );
+  const why = () =>
+    AlertDialog.show({ title: props.row.label, description: props.row.note, actions: [{ id: "ok", label: "OK", role: "cancel" }] });
+  const press = props.row.choices.length ? change : props.row.note ? why : undefined;
+  return <Row label={props.row.label} value={props.row.value} onPress={press} last={props.last} />;
 }
 
 export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: () => void; onLeft: () => void }) {

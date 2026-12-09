@@ -901,18 +901,24 @@
         {
           "choices": [
             {
+              "ask": false,
+              "current": true,
               "label": "only who is invited",
-              "value": "invite"
+              "value": "invite",
+              "warning": null
             },
             {
+              "ask": false,
+              "current": false,
               "label": "anyone",
-              "value": "public"
+              "value": "public",
+              "warning": "Anyone who knows the room's address can then come in."
             }
           ],
           "key": "joining",
           "label": "Who may join",
-          "value": "only who is invited",
-          "warning": null
+          "note": null,
+          "value": "only who is invited"
         }
       ]
     },

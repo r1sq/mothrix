@@ -3277,6 +3277,15 @@ mod tests {
         let joining = &admin.settings[0];
         assert_eq!(joining.key, "joining");
         assert!(!joining.choices.is_empty());
+        // What a choice means, and which are asked about, come with it.
+        let public = joining.choices.iter().find(|c| c.value == "public");
+        assert!(public.is_some_and(|c| c.warning.is_some() && !c.ask && !c.current));
+        let encryption = admin.settings.iter().find(|row| row.key == "encryption");
+        assert!(encryption.is_some_and(|row| {
+            row.choices
+                .iter()
+                .any(|c| c.value == "on" && c.ask && c.warning.is_some())
+        }));
         let commands = view.act(Action::SetRoomSetting {
             room: "!a".into(),
             key: "joining".into(),
@@ -3747,13 +3756,21 @@ mod tests {
                             mothrix_core::room_settings::Choice {
                                 value: "invite".into(),
                                 label: "only who is invited".into(),
+                                current: true,
+                                warning: None,
+                                ask: false,
                             },
                             mothrix_core::room_settings::Choice {
                                 value: "public".into(),
                                 label: "anyone".into(),
+                                current: false,
+                                warning: Some(
+                                    "Anyone who knows the room's address can then come in.".into(),
+                                ),
+                                ask: false,
                             },
                         ],
-                        warning: None,
+                        note: None,
                     }],
                     roles: vec![MemberRole {
                         user_id: "@amy:example.org".into(),

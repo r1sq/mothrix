@@ -57,7 +57,7 @@ pub use sidebar::{Badge, Cursor, SidebarRow};
 
 pub use edit_history::EditHistory;
 pub use info_panel::{Border, InfoPanel, columns};
-pub use room_settings::{RoomSettingsDialog, SettingsRow};
+pub use room_settings::RoomSettingsDialog;
 pub use roominfo::{InfoAction, InfoConfirm, InfoInput, InfoMode, RoomInfo};
 
 pub use accounts::{ADD_FIELDS, AccountRequest, AccountsAction, AccountsDialog, AccountsMode};

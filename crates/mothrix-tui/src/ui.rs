@@ -3232,7 +3232,7 @@ fn draw_room_settings(
     area: Rect,
     state: &crate::app::RoomSettingsDialog,
 ) {
-    let rows = crate::app::RoomSettingsDialog::rows();
+    let rows = state.rows();
     let width = 76u16.min(area.width.saturating_sub(2));
     // Room for the longest hint there is, so the dialog keeps its size.
     let height = (rows.len() as u16).saturating_add(8);
@@ -3252,10 +3252,9 @@ fn room_settings_content(
     state: &crate::app::RoomSettingsDialog,
     hint_lines: u16,
 ) {
-    use crate::app::{RoomSettingsDialog, SettingsRow};
     let theme = app.theme;
     let dim = Style::new().fg(theme.dim);
-    let rows = RoomSettingsDialog::rows();
+    let rows = state.rows();
     let hint = wrap(&state.hint(), usize::from(inner.width.saturating_sub(1)));
     // Where a label and its value do not fit side by side, the value goes
     // under the label.
@@ -3301,20 +3300,15 @@ fn room_settings_content(
         if y + per > visible {
             break;
         }
-        let label = match row {
-            SettingsRow::Joining => "Who may join",
-            SettingsRow::History => "Who can read the history",
-            SettingsRow::Encryption => "Encryption",
-            SettingsRow::Permission(permission) => permission.label(),
-        };
+        let label = row.label.as_str();
         let selected = index == state.cursor;
-        let changeable = state.may_change(*row);
+        let changeable = !row.choices.is_empty();
         let chosen = selected && state.chosen.is_some();
-        let value = state.value(*row);
+        let value = state.value(index);
         let value = if chosen {
             format!("◂ {value} ▸")
         } else {
-            value
+            value.to_owned()
         };
         let mut style = if changeable {
             Style::new().fg(theme.fg)

@@ -214,6 +214,12 @@ export interface RoomMember {
 export interface Choice {
   value: string;
   label: string;
+  /** The value the row has now: choosing it changes nothing. */
+  current: boolean;
+  /** What setting it would mean, where its words do not say. */
+  warning: string | null;
+  /** Ask once more before setting it: it cannot be undone. */
+  ask: boolean;
 }
 
 /** A row of a room's settings: what it is, and what it may become (none
@@ -223,8 +229,9 @@ export interface SettingsRow {
   label: string;
   value: string;
   choices: Choice[];
-  /** Said before a choice that cannot be undone. */
-  warning: string | null;
+  /** Said of the row as a whole: why it may not be changed (where that
+   * is not the role), or what any change of it means. */
+  note: string | null;
 }
 
 export interface RoleChoice {
