@@ -113,3 +113,24 @@ test("what is typed is kept as the chat's draft, and is back in the box at the n
   await next.waitFor("text:Yes!");
   await next.waitUntil(() => next.value("id:composer") === "half a thought");
 });
+
+test("scrolled up, a button goes back to the newest message", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  const first = told.snapshot.items[0];
+  told.snapshot.items = Array.from({ length: 40 }, (_, n) => ({
+    ...first,
+    event_id: `$many${n}`,
+    body: `message ${n}`,
+    blocks: [],
+    copy: `message ${n}`,
+    continues: false,
+  }));
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:message 39");
+  expect(app.shows("label:To the newest message")).toBe(false);
+  await app.scroll("text:message 39", -1500);
+  await app.waitFor("label:To the newest message");
+  await app.press("label:To the newest message");
+  await app.waitUntil(() => !app.shows("label:To the newest message"));
+});

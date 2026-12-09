@@ -22,6 +22,7 @@ there is to find is in [features.md](features.md); the config file in
 | `Alt+Shift+←` `→` | move the room list's border; while the room info beside the conversation has the keys, its border |
 | `Alt+↑` `Alt+↓` | previous / next room (invitations are passed over) |
 | `PgUp` `PgDn` | scroll the conversation |
+| `Ctrl+End` | to the newest message (a click on `↓ jump to newest` too) |
 | `Ctrl+T` | next theme |
 | `Ctrl+Q` or `Ctrl+C` | quit |
 

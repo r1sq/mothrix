@@ -12,7 +12,7 @@ import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
 import proc, { platform, spawn } from "process";
 import { accounts, act, lines, notice, openRoom, settings, start, started, useTransport } from "../ui/src/bridge";
-import { askBox } from "../ui/src/Conversation";
+import { askBox, toNewestMessage } from "../ui/src/Conversation";
 import { chooseAccount, RoomList } from "../ui/src/RoomList";
 import { followShortcuts } from "./Shortcuts";
 import { Welcome } from "../ui/src/Settings";
@@ -133,6 +133,7 @@ function Desktop() {
     unread: () => act("unread_only", { value: !(untracked(settings)?.unread_only ?? false) }),
     emoji: () => askBox("emoji"),
     format: () => askBox("format"),
+    bottom: () => toNewestMessage(),
     room_info: () => {
       const room = untracked(openRoom);
       if (room) show({ name: "info", room });

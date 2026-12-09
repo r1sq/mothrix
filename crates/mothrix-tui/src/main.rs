@@ -149,6 +149,7 @@ Inside mothrix (Alt+H or ? shows every key and command):
                (F1 to F6 still work for Alt+H, S, A, U, E, M;
                other keys for any of these: Alt+S, Keys)
   PgUp/PgDn    scroll the conversation Ctrl+T        next colour theme
+  Ctrl+End     to the newest message
   Enter        open room / send        Ctrl+Q, Ctrl+C  quit
   room list    p pin, l low priority, s sort, i room info, M notifications,
                m mix rooms and people, g section, z fold, a accounts,

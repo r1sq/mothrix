@@ -344,7 +344,7 @@ pub struct Shortcut {
 
 /// The terminal's keys that work everywhere which the desktop's screens
 /// have something for, with what they do there.
-const DESKTOP_SHORTCUTS: [(&str, &str); 12] = [
+const DESKTOP_SHORTCUTS: [(&str, &str); 13] = [
     ("find_room", "Find a room by name"),
     ("search", "Search messages"),
     ("settings", "Settings"),
@@ -356,6 +356,7 @@ const DESKTOP_SHORTCUTS: [(&str, &str); 12] = [
     ("theme", "The next theme"),
     ("previous_room", "The room above"),
     ("next_room", "The room below"),
+    ("bottom", "To the newest message"),
     ("quit", "Quit"),
 ];
 

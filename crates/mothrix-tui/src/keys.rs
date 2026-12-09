@@ -35,6 +35,7 @@ pub enum Act {
     SwitchPane,
     ScrollUp,
     ScrollDown,
+    Bottom,
     BorderLeft,
     BorderRight,
     // The room list.
@@ -110,6 +111,7 @@ fn act_named(name: &str) -> Act {
         "switch_pane" => A::SwitchPane,
         "scroll_up" => A::ScrollUp,
         "scroll_down" => A::ScrollDown,
+        "bottom" => A::Bottom,
         "border_left" => A::BorderLeft,
         "border_right" => A::BorderRight,
         "filter" => A::Filter,

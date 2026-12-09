@@ -85,6 +85,15 @@ export const toInsert = signal<string | null>(null);
  * picker are for it. */
 const boxes: { format: () => void; emoji: () => void }[] = [];
 
+/** The conversations there are, the last made last: how each goes to
+ * its newest message. */
+const ends: (() => void)[] = [];
+
+/** The conversation shown to its newest message (the desktop's shortcut). */
+export function toNewestMessage(): void {
+  ends[ends.length - 1]?.();
+}
+
 /** The format menu or the emoji picker for the message box shown. */
 export function askBox(what: "format" | "emoji"): void {
   boxes[boxes.length - 1]?.[what]();
@@ -789,8 +798,20 @@ function Composer(props: {
     }
     give(value);
   };
+  // A draft back in the box: the box has the focus (on the iPhone, the
+  // keyboard comes up), to go on writing it.
+  const focusSoon = (tries = 20) => {
+    if (!box) {
+      if (tries > 0) setTimeout(() => focusSoon(tries - 1), 50);
+      return;
+    }
+    setTimeout(() => box?.focus(), 150);
+  };
   const draft = draftOf(props.room, props.thread);
-  if (draft) fill(draft);
+  if (draft) {
+    fill(draft);
+    focusSoon();
+  }
   // Editing starts with the message's words in the box (once, as the
   // mode changes); after it, the draft is back.
   let wasEditing = false;
@@ -1049,16 +1070,30 @@ export function Conversation(props: {
   });
   // At the end, the view stays at the end as messages come.
   let scroller: ScrollRef | undefined;
-  let atEnd = true;
+  // Read untracked: following it must not run the effects below again
+  // at every scroll.
+  const atEnd = signal(true);
+  const isAtEnd = () => untracked(atEnd);
   const toEnd = (animated: boolean) => setTimeout(() => scroller?.scrollToEnd({ animated }), 60);
+  // To the newest message: the ↓ button, and the desktop's shortcut for
+  // the conversation shown last.
+  const toNewest = () => {
+    atEnd.set(true);
+    toEnd(true);
+  };
+  ends.push(toNewest);
+  cleanup(() => {
+    const at = ends.indexOf(toNewest);
+    if (at >= 0) ends.splice(at, 1);
+  });
   effect(() => {
     shown();
-    if (atEnd) toEnd(true);
+    if (isAtEnd()) toEnd(true);
   });
   // The keyboard coming or going changes what fits: the end stays in view.
   effect(() => {
     keyboardFrame();
-    if (atEnd) toEnd(false);
+    if (isAtEnd()) toEnd(false);
   });
   // A conversation Rust opened anew (back from a thread) starts at its
   // newest message, once its messages are there.
@@ -1069,11 +1104,11 @@ export function Conversation(props: {
       shownFor = count;
       // Not when a message is to be shown instead (a search hit).
       if (untracked(reveal)) return;
-      atEnd = true;
+      atEnd.set(true);
       setTimeout(() => scroller?.scrollToEnd({ animated: false }), 50);
       // Again once the rows settled (pictures, polls: the desktop lays
       // them out later).
-      setTimeout(() => atEnd && scroller?.scrollToEnd({ animated: false }), 500);
+      setTimeout(() => isAtEnd() && scroller?.scrollToEnd({ animated: false }), 500);
     }
   });
   // Where each message is in the scroll view (its rows' layout), to jump to.
@@ -1083,7 +1118,7 @@ export function Conversation(props: {
   effect(() => {
     const id = reveal();
     if (!id) return;
-    atEnd = false;
+    atEnd.set(false);
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const jump = () => {
@@ -1127,41 +1162,57 @@ export function Conversation(props: {
             recycling List showed reused cells with old messages (wrong order,
             missing ones) once older messages came in. A conversation holds a
             few hundred at most. Dragging down at the top loads older ones. */}
-        <Scroll
-          ref={(ref: ScrollRef) => (scroller = ref)}
-          class="flex-1"
-          contentClass="pb-2 grow justify-end"
-          keyboardDismissMode="interactive"
-          scrollEventThrottle={100}
-          onScroll={(e: ScrollEvent) => {
-            atEnd = e.offset.y + e.size.height >= e.contentSize.height - 120;
-          }}
-          onScrollDragEnd={(e: { offset: { y: number } }) => {
-            // Dragged at the very top: the messages before these.
-            if (e.offset.y < 40) act("load_older");
-          }}
-        >
-          {() =>
-            shown().length === 0 ? (
-              <View class="items-center p-10">
-                <Text class="text-muted-foreground">{pinnedView ? "Nothing pinned." : ""}</Text>
-              </View>
-            ) : (
-              shown().map((m) => (
-                <View onLayout={({ bounds }) => m.event_id && rowTop.set(m.event_id, bounds.origin.y)}>
-                  <Row
-                    message={m}
-                    first={firsts().has(keyOf(m))}
-                    picture={m.picture}
-                    marked={reveal() === m.event_id}
-                    onMode={(next) => mode.set(next)}
-                    onPage={props.onPage}
-                  />
+        <View class="flex-1">
+          <Scroll
+            ref={(ref: ScrollRef) => (scroller = ref)}
+            class="flex-1"
+            contentClass="pb-2 grow justify-end"
+            keyboardDismissMode="interactive"
+            scrollEventThrottle={100}
+            onScroll={(e: ScrollEvent) => {
+              const now = e.offset.y + e.size.height >= e.contentSize.height - 120;
+              if (now !== isAtEnd()) atEnd.set(now);
+            }}
+            onScrollDragEnd={(e: { offset: { y: number } }) => {
+              // Dragged at the very top: the messages before these.
+              if (e.offset.y < 40) act("load_older");
+            }}
+          >
+            {() =>
+              shown().length === 0 ? (
+                <View class="items-center p-10">
+                  <Text class="text-muted-foreground">{pinnedView ? "Nothing pinned." : ""}</Text>
                 </View>
-              ))
+              ) : (
+                shown().map((m) => (
+                  <View onLayout={({ bounds }) => m.event_id && rowTop.set(m.event_id, bounds.origin.y)}>
+                    <Row
+                      message={m}
+                      first={firsts().has(keyOf(m))}
+                      picture={m.picture}
+                      marked={reveal() === m.event_id}
+                      onMode={(next) => mode.set(next)}
+                      onPage={props.onPage}
+                    />
+                  </View>
+                ))
+              )
+            }
+          </Scroll>
+          {() =>
+            atEnd() ? null : (
+              <View
+                role="button"
+                accessibilityLabel="To the newest message"
+                tooltip="To the newest message"
+                onPress={toNewest}
+                class="absolute right-3 bottom-3 w-10 h-10 rounded-full items-center justify-center bg-card border border-border shadow-md"
+              >
+                <Text class="text-[18px] font-bold text-foreground">↓</Text>
+              </View>
             )
           }
-        </Scroll>
+        </View>
         {() => (subtitle() ? <Text class="px-4 pb-1 text-[12px] text-muted-foreground">{subtitle()}</Text> : null)}
         {pinnedView ? null : (
           <Composer
@@ -1170,10 +1221,7 @@ export function Conversation(props: {
             mode={mode}
             onPage={props.onPage}
             done={() => mode.set(null)}
-            sent={() => {
-              atEnd = true;
-              toEnd(true);
-            }}
+            sent={toNewest}
           />
         )}
       </View>

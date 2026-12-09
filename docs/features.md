@@ -75,8 +75,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
   word with a double-click
 - Long messages folded after 15 lines with a `show more` link (the limit
   is a setting)
-- `u` jumps to the first new message; what you typed but did not send
-  stays with its room, also over a restart
+- `u` jumps to the first new message; `Ctrl+End` (from anywhere, also
+  the message box) or a click on `↓ jump to newest` back to the newest;
+  in the iPhone app and the desktop GUI a ↓ button over the conversation
+  while it is scrolled up (and `Ctrl+End` on the desktop); what you typed
+  but did not send stays with its room, also over a restart
 
 ## Pictures, files and links
 

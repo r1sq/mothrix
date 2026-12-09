@@ -185,7 +185,7 @@ do):
 - everywhere: `help`, `quit`, `find_room`, `search`, `settings`,
   `accounts`, `unread`, `emoji`, `format`, `room_info`, `theme`,
   `paste`, `previous_room`, `next_room`, `switch_pane`, `scroll_up`,
-  `scroll_down`, `border_left`, `border_right`
+  `scroll_down`, `bottom`, `border_left`, `border_right`
 - in the room list: `filter`, `pin`, `low_priority`, `info`,
   `notifications`, `unread_view`, `sort`, `move_up`, `move_down`,
   `next_account`, `mix`, `to_section`, `sections`, `next_section`,

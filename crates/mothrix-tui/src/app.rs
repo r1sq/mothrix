@@ -1745,6 +1745,7 @@ impl App {
             Act::NextRoom => self.open_neighbour(1, commands),
             Act::ScrollUp => self.scroll_by(self.viewport.page(), commands),
             Act::ScrollDown => self.scroll_by(-self.viewport.page(), commands),
+            Act::Bottom => self.viewport.follow_newest(),
             // Round the parts: the room list, the message box, the panel
             // where it is shown; with Shift the other way.
             Act::SwitchPane => {
@@ -4185,6 +4186,24 @@ mod tests {
         assert!(matches!(&commands[..], [Command::Paginate]));
         app.on_event(mouse(MouseEventKind::ScrollDown, 40, 5));
         assert_eq!(app.viewport.scroll(), 1);
+    }
+
+    #[test]
+    fn ctrl_end_goes_to_the_newest_message_from_the_message_box() {
+        let mut app = app();
+        app.state.open_room = Some("!a".into());
+        app.focus = Focus::Composer;
+        app.composer.set("half a line");
+        app.viewport.laid_out(60, 20, "$1", None);
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::PageUp)));
+        assert!(!app.viewport.at_bottom());
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::End,
+            KeyModifiers::CONTROL,
+        )));
+        assert!(app.viewport.at_bottom());
+        // The key is not the text field's.
+        assert_eq!(app.composer.text(), "half a line");
     }
 
     #[test]

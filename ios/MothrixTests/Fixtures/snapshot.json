@@ -8422,6 +8422,13 @@
             "alt+down"
           ],
           "name": "next_room"
+        },
+        {
+          "does": "To the newest message",
+          "keys": [
+            "ctrl+end"
+          ],
+          "name": "bottom"
         }
       ],
       "theme": {

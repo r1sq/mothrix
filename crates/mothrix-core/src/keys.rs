@@ -93,6 +93,7 @@ pub const BINDINGS: &[Binding] = &[
     b("switch_pane", E, &["tab"], "between the room list, the message box and the room info beside the conversation (with Shift the other way)"),
     b("scroll_up", E, &["pageup"], "scroll the conversation up"),
     b("scroll_down", E, &["pagedown"], "scroll the conversation down"),
+    b("bottom", E, &["ctrl+end"], "to the newest message, from wherever the conversation is scrolled"),
     b("border_left", E, &["alt+shift+left"], "the room list's border to the left (the room info's, while it has the keys)"),
     b("border_right", E, &["alt+shift+right"], "the room list's border to the right (the room info's, while it has the keys)"),
     b("filter", R, &["/"], "find a room by name, among all chats (also in the unread view)"),
