@@ -16,6 +16,7 @@ use std::{
 };
 
 use base64::Engine;
+use cleaned::Words;
 use mothrix_core::{
     accounts::{self, Accounts},
     composed::Composed,
@@ -26,6 +27,7 @@ use mothrix_core::{
 use tokio::sync::mpsc;
 use view::{Action, Effect, View};
 
+mod cleaned;
 mod rich;
 mod view;
 
@@ -302,7 +304,8 @@ impl NotificationContent {
     /// Other people's words without what would make them read otherwise
     /// than they are (a file name turned around by a bidi mark).
     fn of(found: mothrix_core::push::Notification, profile: &str, room_id: &str) -> Self {
-        let shown = view::shown;
+        // Not an event: the extension takes plain strings.
+        let shown = |words: &String| Words::cleaned(words.clone());
         Self {
             title: if found.direct {
                 shown(&found.sender)
@@ -823,8 +826,14 @@ fn carry_out(
         // The app decides: in the foreground a banner, in the background
         // the push does it.
         Effect::Notify { room, title, body } => {
-            let (title, body) = (view::shown(&title), view::shown(&body));
-            emit(listener, &view::Event::Notify { room, title, body });
+            emit(
+                listener,
+                &view::Event::Notify {
+                    room,
+                    title: cleaned::shown(title),
+                    body: cleaned::shown(body),
+                },
+            );
         }
         Effect::SignIn(request) => {
             let requests = requests.clone();

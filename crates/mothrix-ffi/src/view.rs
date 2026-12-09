@@ -43,6 +43,7 @@ use mothrix_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::cleaned::{Cleaned, shown, words};
 use crate::rich;
 
 /// News for the app, as the JSON it receives (`{"type": "sidebar", …}`).
@@ -61,19 +62,19 @@ pub enum Event {
     /// the newest message, or only that there is one.
     Notify {
         room: String,
-        title: String,
-        body: String,
+        title: Cleaned<String>,
+        body: Cleaned<String>,
     },
     Accounts {
-        accounts: Vec<Account>,
+        accounts: Cleaned<Vec<Account>>,
     },
     /// Every room, for what the app looks up by key (menus, the header).
     Rooms {
-        rooms: Vec<RoomEntry>,
+        rooms: Cleaned<Vec<RoomEntry>>,
     },
     /// The room list as it is drawn.
     Sidebar {
-        lines: Vec<Line>,
+        lines: Cleaned<Vec<Line>>,
     },
     /// The room shown (by key), and the thread in it (its first
     /// message's id). `pinned`: what is shown as its thread is the
@@ -105,25 +106,27 @@ pub enum Event {
         room: String,
         url: String,
     },
+    /// What a web page says of itself: its words are whoever wrote it.
     LinkPreview {
         url: String,
-        title: String,
-        description: String,
+        title: Cleaned<String>,
+        description: Cleaned<String>,
     },
     /// Who is writing in the open room right now.
     Typing {
         room: String,
-        names: Vec<String>,
+        names: Cleaned<Vec<String>>,
     },
-    /// Something to tell the user, like an error of the server.
+    /// Something to tell the user, like an error of the server (which
+    /// may name people and files).
     Notice {
-        text: String,
+        text: Cleaned<String>,
     },
     /// Boxed: much larger than the other events (JSON as without).
     Settings(Box<Settings>),
     /// A verification going on; `None` closes its dialog.
     Verify {
-        state: Option<VerifyState>,
+        state: Cleaned<Option<VerifyState>>,
     },
     /// A new recovery key, to show once.
     RecoveryKey {
@@ -133,22 +136,22 @@ pub enum Event {
     /// (answering `pushers`, and after one was removed).
     Pushers {
         account: usize,
-        pushers: Vec<PushTarget>,
+        pushers: Cleaned<Vec<PushTarget>>,
     },
     RoomDetails {
-        details: RoomDetails,
+        details: Cleaned<RoomDetails>,
         /// What may be changed of the room and its members, in words.
-        admin: Admin,
+        admin: Cleaned<Admin>,
     },
-    SignIn(SignIn),
+    SignIn(Cleaned<SignIn>),
     /// Who can be @-mentioned in the open room.
     Members {
         room: String,
-        members: Vec<Member>,
+        members: Cleaned<Vec<Member>>,
     },
     SearchResults {
         query: String,
-        hits: Vec<SearchHit>,
+        hits: Cleaned<Vec<SearchHit>>,
     },
     /// The message to show is loaded now: scroll to it.
     Reveal {
@@ -164,7 +167,7 @@ pub enum Event {
     MediaKept {
         event_id: String,
         path: String,
-        name: String,
+        name: Cleaned<String>,
     },
     /// A message was not sent, since its conversation (`room`, `thread`)
     /// was not the open one any more: its text, to give back.
@@ -180,13 +183,13 @@ pub enum Event {
     Checked {
         asked: u64,
         text: String,
-        marks: Vec<Mark>,
+        marks: Cleaned<Vec<Mark>>,
     },
     /// The versions of an edited message, the first as it was sent;
     /// none where they could not be loaded.
     EditHistory {
         event_id: String,
-        versions: Vec<Version>,
+        versions: Cleaned<Vec<Version>>,
     },
     /// The message box's text after a format (`format`, whose `asked`
     /// it carries back), and what is selected in it then (UTF-16 units).
@@ -202,7 +205,7 @@ pub enum Event {
     },
     /// The accounts that did not start, after one of them was removed.
     Problems {
-        problems: Vec<Problem>,
+        problems: Cleaned<Vec<Problem>>,
     },
     /// Who the @-word right before the message box's cursor may be for
     /// (answering `mention`, for its `text` and `cursor`), best first;
@@ -214,7 +217,7 @@ pub enum Event {
         text: String,
         cursor: usize,
         start: usize,
-        members: Vec<Member>,
+        members: Cleaned<Vec<Member>>,
     },
     /// The rooms a message can be forwarded to (answering
     /// `forward_targets`, for its `query`), by key, in their order.
@@ -235,12 +238,14 @@ pub struct Problem {
     pub text: String,
 }
 
+words!(Problem { text; profile });
+
 /// A conversation item as the app gets it: with its text's Markdown
 /// parsed.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Message {
     #[serde(flatten)]
-    pub item: Item,
+    pub item: Cleaned<Item>,
     /// The body as blocks of styled text and code; empty for items whose
     /// body is not a message's text.
     pub blocks: Vec<rich::Block>,
@@ -248,7 +253,7 @@ pub struct Message {
     pub sender_color: String,
     /// What can be done to it, and what "copy" takes.
     pub can: Offered,
-    pub copy: String,
+    pub copy: Cleaned<String>,
     /// What "open link" opens ([`message::link`]).
     pub link: Option<String>,
     /// The link whose preview is shown under it, and asked for
@@ -256,50 +261,10 @@ pub struct Message {
     pub preview_link: Option<String>,
     /// What "copy code" takes: its code blocks, one after the other
     /// (empty where it has none).
-    pub code: String,
+    pub code: Cleaned<String>,
     /// It goes on under the name above it ([`message::continues`]): its
     /// sender and time are not shown again.
     pub continues: bool,
-}
-
-/// Other people's text for the app's screens. The terminal cleans its
-/// finished screen (`ui::scrub`); these screens draw what they are
-/// given, and a file called "invoice[turn around]fdp.exe" would read as
-/// a PDF there. Control characters and what turns the direction of
-/// writing stay behind; lines and tabs are kept.
-pub(crate) fn shown(text: &str) -> String {
-    message::copyable(text)
-}
-
-/// The rooms as the screens show them ([`shown`]).
-fn rooms_shown(rooms: &[RoomEntry]) -> Vec<RoomEntry> {
-    rooms
-        .iter()
-        .map(|room| RoomEntry {
-            name: shown(&room.name),
-            topic: shown(&room.topic),
-            latest: room
-                .latest
-                .as_ref()
-                .map(|latest| mothrix_core::model::Latest {
-                    sender: shown(&latest.sender),
-                    text: shown(&latest.text),
-                    ..latest.clone()
-                }),
-            ..room.clone()
-        })
-        .collect()
-}
-
-/// The members as the screens show them ([`shown`]).
-fn members_shown(members: &[mothrix_core::model::Member]) -> Vec<mothrix_core::model::Member> {
-    members
-        .iter()
-        .map(|member| mothrix_core::model::Member {
-            name: shown(&member.name),
-            ..member.clone()
-        })
-        .collect()
 }
 
 impl Message {
@@ -320,24 +285,15 @@ impl Message {
             .filter(|(item, _)| room_events || item.kind != ItemKind::State)
             .map(|(item, continues)| {
                 let can = message::offered(item, in_thread);
-                let copy = message::copy_text(item);
+                let copy = shown(message::copy_text(item));
                 let (link, preview_link) = (message::link(item), message::preview_link(item));
-                let code = if can.copy_code {
-                    message::copyable(&codeblock::code_blocks(&item.body).join("\n\n"))
+                let code = shown(if can.copy_code {
+                    codeblock::code_blocks(&item.body).join("\n\n")
                 } else {
                     String::new()
-                };
+                });
                 // Other people's words as the screens may draw them.
-                let item = Item {
-                    sender_name: shown(&item.sender_name),
-                    body: shown(&item.body),
-                    caption: shown(&item.caption),
-                    reply: item
-                        .reply
-                        .as_ref()
-                        .map(|(who, what)| (shown(who), shown(what))),
-                    ..item.clone()
-                };
+                let item = shown(item.clone());
                 Self {
                     can,
                     copy,
@@ -430,12 +386,14 @@ pub struct SignIn {
     pub error: Option<String>,
 }
 
+words!(SignIn { lines, error; busy });
+
 /// Everything the app needs when it (re)loads.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
-    pub accounts: Vec<Account>,
-    pub rooms: Vec<RoomEntry>,
-    pub lines: Vec<Line>,
+    pub accounts: Cleaned<Vec<Account>>,
+    pub rooms: Cleaned<Vec<RoomEntry>>,
+    pub lines: Cleaned<Vec<Line>>,
     pub open_room: Option<String>,
     pub thread: Option<String>,
     /// The thread shown is the room's pinned messages.
@@ -444,13 +402,14 @@ pub struct Snapshot {
     pub pictures: HashMap<String, String>,
     /// The rooms' pictures by room key, as `data:` addresses.
     pub avatars: HashMap<String, String>,
-    pub link_previews: HashMap<String, (String, String)>,
+    /// Title and description by address ([`Event::LinkPreview`]).
+    pub link_previews: Cleaned<HashMap<String, (String, String)>>,
     pub settings: Settings,
-    pub verify: Option<VerifyState>,
-    pub sign_in: SignIn,
+    pub verify: Cleaned<Option<VerifyState>>,
+    pub sign_in: Cleaned<SignIn>,
     /// Accounts that could not be started, and why.
-    pub problems: Vec<Problem>,
-    pub members: Vec<Member>,
+    pub problems: Cleaned<Vec<Problem>>,
+    pub members: Cleaned<Vec<Member>>,
     pub favourites: Vec<String>,
     /// Every emoji, by group, for the picker.
     pub emoji: Vec<emoji::Group>,
@@ -1042,6 +1001,8 @@ pub struct PushTarget {
     pub this_device: bool,
 }
 
+words!(PushTarget { app, device; app_id, pushkey, this_device });
+
 /// Something marked in the message box: a word misspelled, or what
 /// LanguageTool found.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1058,6 +1019,10 @@ pub struct Mark {
     pub spelling: bool,
 }
 
+// What LanguageTool says (a server's words); the word is the user's own,
+// of the text the marks are in.
+words!(Mark { message, suggestions; start, end, word, spelling });
+
 /// How many misspelled words get suggestions (each is a search of the
 /// dictionaries).
 const SUGGESTED: usize = 8;
@@ -1066,7 +1031,7 @@ const SUGGESTED: usize = 8;
 #[derive(Default)]
 struct Told {
     accounts: Vec<Account>,
-    lines: Vec<Line>,
+    lines: Cleaned<Vec<Line>>,
     opened: (Option<String>, Option<String>),
     settings: Option<Settings>,
 }
@@ -1127,6 +1092,9 @@ pub struct Admin {
     pub banned: Vec<RoomMember>,
 }
 
+// The rows are ours; the questions name people.
+words!(Admin { members, banned; settings });
+
 /// What may be done to one person of a room's info: their role and what
 /// we may make them (none where we may not change it), the rest of what
 /// is offered ([`member::offered`]) and what is asked before it
@@ -1139,6 +1107,9 @@ pub struct MemberOffers {
     pub can: member::Offered,
     pub ask: BTreeMap<member::Act, member::Question>,
 }
+
+// The roles are ours, made of the levels.
+words!(MemberOffers { ask; user_id, role, roles, can });
 
 impl View {
     /// For these accounts (in the config's order), with the config file's
@@ -1229,8 +1200,8 @@ impl View {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            accounts: self.state.accounts.clone(),
-            rooms: rooms_shown(&self.state.rooms),
+            accounts: shown(self.state.accounts.clone()),
+            rooms: shown(self.state.rooms.clone()),
             lines: self.lines(),
             open_room: self.state.open_room.clone(),
             thread: self.state.open_thread.clone(),
@@ -1238,12 +1209,12 @@ impl View {
             items: self.messages(),
             pictures: self.pictures.clone(),
             avatars: self.avatars.clone(),
-            link_previews: self.state.link_previews.clone(),
+            link_previews: shown(self.state.link_previews.clone()),
             settings: self.settings(),
-            verify: self.verify.clone(),
-            sign_in: self.sign_in.clone(),
-            problems: self.problems.clone(),
-            members: members_shown(&self.state.members),
+            verify: shown(self.verify.clone()),
+            sign_in: shown(self.sign_in.clone()),
+            problems: shown(self.problems.clone()),
+            members: shown(self.state.members.clone()),
             favourites: self.favourites(),
             emoji: emoji::groups(),
             formats: formats(),
@@ -1256,12 +1227,8 @@ impl View {
         self.state.shown()
     }
 
-    fn lines(&self) -> Vec<Line> {
-        let mut lines = self.state.sidebar("").lines();
-        for line in &mut lines {
-            line.label = shown(&line.label);
-        }
-        lines
+    fn lines(&self) -> Cleaned<Vec<Line>> {
+        shown(self.state.sidebar("").lines())
     }
 
     fn settings(&self) -> Settings {
@@ -1351,7 +1318,7 @@ impl View {
         self.events.push(Event::Checked {
             asked: self.checked_for,
             text,
-            marks,
+            marks: shown(marks),
         });
     }
 
@@ -1392,7 +1359,7 @@ impl View {
         if self.state.accounts != self.told.accounts {
             self.told.accounts = self.state.accounts.clone();
             events.push(Event::Accounts {
-                accounts: self.state.accounts.clone(),
+                accounts: shown(self.state.accounts.clone()),
             });
         }
         let lines = self.lines();
@@ -1445,7 +1412,9 @@ impl View {
     }
 
     fn notice(&mut self, text: impl Into<String>) {
-        self.events.push(Event::Notice { text: text.into() });
+        self.events.push(Event::Notice {
+            text: shown(text.into()),
+        });
     }
 
     /// The app emptied its message box when it sent this, and it was not
@@ -1553,7 +1522,7 @@ impl View {
     /// A line from a sign-in under way.
     pub fn sign_in_progress(&mut self, line: String) {
         self.sign_in.lines.push(line);
-        self.events.push(Event::SignIn(self.sign_in.clone()));
+        self.events.push(Event::SignIn(shown(self.sign_in.clone())));
     }
 
     /// A sign-in came to an end: the new account, or what went wrong.
@@ -1570,7 +1539,7 @@ impl View {
                 self.sign_in.error = Some(error);
             }
         }
-        self.events.push(Event::SignIn(self.sign_in.clone()));
+        self.events.push(Event::SignIn(shown(self.sign_in.clone())));
     }
 
     /// Whether the action's account is there.
@@ -1649,7 +1618,7 @@ impl View {
                     Some((at, query)) => {
                         let mut found = self.state.mention_matches(&query);
                         found.truncate(MENTIONS_OFFERED);
-                        (units_at(&text, at), members_shown(&found))
+                        (units_at(&text, at), found)
                     }
                     None => (cursor, Vec::new()),
                 };
@@ -1658,7 +1627,7 @@ impl View {
                     text,
                     cursor,
                     start,
-                    members,
+                    members: shown(members),
                 });
             }
             Action::ForwardTargets { query } => {
@@ -2139,7 +2108,7 @@ impl View {
                     self.verify.take(),
                     None | Some(VerifyState::Done | VerifyState::Failed(_))
                 );
-                self.events.push(Event::Verify { state: None });
+                self.events.push(Event::Verify { state: shown(None) });
                 if running {
                     return vec![Command::Verify(VerifyInput::Cancel)];
                 }
@@ -2369,7 +2338,7 @@ impl View {
             Ok(left) => {
                 self.problems.retain(|problem| problem.profile != profile);
                 self.events.push(Event::Problems {
-                    problems: self.problems.clone(),
+                    problems: shown(self.problems.clone()),
                 });
                 // Its name is free again: the next account under it does
                 // not take over its rooms in the sections, nor its folds.
@@ -2413,7 +2382,7 @@ impl View {
             }
             Err(problem) => self.sign_in.error = Some(problem.text().to_owned()),
         }
-        self.events.push(Event::SignIn(self.sign_in.clone()));
+        self.events.push(Event::SignIn(shown(self.sign_in.clone())));
     }
 }
 
@@ -2437,7 +2406,7 @@ impl Frontend for View {
                     });
                 }
                 self.events.push(Event::Rooms {
-                    rooms: rooms_shown(&self.state.rooms),
+                    rooms: shown(self.state.rooms.clone()),
                 });
                 let asked = self.ask_avatars();
                 self.later.extend(asked);
@@ -2458,7 +2427,7 @@ impl Frontend for View {
                 if let Some(room) = self.state.open_room.clone() {
                     self.events.push(Event::Typing {
                         room,
-                        names: self.state.typing.iter().map(|name| shown(name)).collect(),
+                        names: shown(self.state.typing.clone()),
                     });
                 }
                 return;
@@ -2467,7 +2436,7 @@ impl Frontend for View {
                 if let Some(room) = self.state.open_room.clone() {
                     self.events.push(Event::Members {
                         room,
-                        members: members_shown(&self.state.members),
+                        members: shown(self.state.members.clone()),
                     });
                 }
                 return;
@@ -2476,8 +2445,8 @@ impl Frontend for View {
                 if let Some((title, description)) = self.state.link_previews.get(&url).cloned() {
                     self.events.push(Event::LinkPreview {
                         url,
-                        title,
-                        description,
+                        title: shown(title),
+                        description: shown(description),
                     });
                 }
                 return;
@@ -2503,14 +2472,10 @@ impl Frontend for View {
             } => {
                 // Asked about the conversation shown: another room's is late.
                 if self.state.open_room.as_deref() == Some(room_id.as_str()) {
-                    let versions = versions
-                        .into_iter()
-                        .map(|version| Version {
-                            body: shown(&version.body),
-                            ..version
-                        })
-                        .collect();
-                    self.events.push(Event::EditHistory { event_id, versions });
+                    self.events.push(Event::EditHistory {
+                        event_id,
+                        versions: shown(versions),
+                    });
                 }
             }
             Update::Preview { event_id, preview } => {
@@ -2558,7 +2523,9 @@ impl Frontend for View {
             }
             Update::Verify(state) => {
                 self.verify = state.clone();
-                self.events.push(Event::Verify { state });
+                self.events.push(Event::Verify {
+                    state: shown(state),
+                });
             }
             Update::RecoveryKey(key) => self.events.push(Event::RecoveryKey { key }),
             Update::Pushers { account, pushers } => {
@@ -2566,38 +2533,40 @@ impl Frontend for View {
                     .into_iter()
                     .map(|pusher| PushTarget {
                         this_device: self.push_token.as_deref() == Some(pusher.pushkey.as_str()),
-                        app: shown(&pusher.app_name),
-                        device: shown(&pusher.device_name),
+                        app: pusher.app_name,
+                        device: pusher.device_name,
                         app_id: pusher.app_id,
                         pushkey: pusher.pushkey,
                     })
                     .collect();
-                self.events.push(Event::Pushers { account, pushers });
+                self.events.push(Event::Pushers {
+                    account,
+                    pushers: shown(pushers),
+                });
             }
             // Who is banned is for the terminal's room info, which can let
             // them back; these screens list the room's people.
             Update::RoomDetails(mut details) => {
-                details.name = shown(&details.name);
-                details.topic = shown(&details.topic);
-                for member in &mut details.members {
-                    member.name = shown(&member.name);
-                }
-                let admin = self.admin(&details);
+                let admin = shown(self.admin(&details));
                 details.members.retain(|member| !member.banned);
                 self.room_settings
                     .insert(details.room_id.clone(), details.settings.clone());
-                self.events.push(Event::RoomDetails { details, admin })
+                self.events.push(Event::RoomDetails {
+                    details: shown(details),
+                    admin,
+                })
             }
             Update::Notice(text) => self.notice(text),
             Update::SearchResults { query, mut hits } => {
                 // In one line, without Markdown's marks, as the list
                 // shows them.
                 for hit in &mut hits {
-                    hit.text = shown(&mothrix_core::message::one_line(&hit.text));
-                    hit.sender = shown(&hit.sender);
-                    hit.room_name = shown(&hit.room_name);
+                    hit.text = mothrix_core::message::one_line(&hit.text);
                 }
-                self.events.push(Event::SearchResults { query, hits });
+                self.events.push(Event::SearchResults {
+                    query,
+                    hits: shown(hits),
+                });
             }
             Update::Reveal(event_id) => self.events.push(Event::Reveal { event_id }),
             Update::MediaFile { event_id, path } => {
@@ -2617,7 +2586,7 @@ impl Frontend for View {
                 self.events.push(Event::MediaKept {
                     event_id,
                     path,
-                    name,
+                    name: shown(name),
                 });
             }
             Update::NotSent {
@@ -2647,7 +2616,7 @@ impl Frontend for View {
             self.pictures.clear();
         }
         self.events.push(Event::Rooms {
-            rooms: rooms_shown(&self.state.rooms),
+            rooms: shown(self.state.rooms.clone()),
         });
     }
 }
@@ -3109,6 +3078,232 @@ mod tests {
         assert_eq!(details.members, [member("Amy", false)]);
     }
 
+    /// Words from outside with what would turn them around (an override,
+    /// an isolate) or drive what prints them (ESC, BEL, a C1 CSI, DEL).
+    const HOSTILE: &str = "A\u{202e}b\u{1b}[2J\u{7}\u{2067}c\u{9b}d\u{7f}";
+
+    /// A string of `value` (or a key) with something obeyed in it. A
+    /// line's `target` is left out: a fold key, made of a space's name,
+    /// which the screens hand back and never show.
+    fn obeyed_in(value: &serde_json::Value) -> Option<String> {
+        let obeyed = |text: &str| {
+            text.contains(|c: char| !matches!(c, '\n' | '\t') && message::obeyed(c))
+                .then(|| text.to_owned())
+        };
+        match value {
+            serde_json::Value::String(text) => obeyed(text),
+            serde_json::Value::Array(values) => values.iter().find_map(obeyed_in),
+            serde_json::Value::Object(map) => map
+                .iter()
+                .filter(|(key, _)| *key != "target")
+                .find_map(|(key, value)| obeyed(key).or_else(|| obeyed_in(value))),
+            _ => None,
+        }
+    }
+
+    /// Every field that carries others' words is cleaned on the way out
+    /// (`cleaned::Cleaned`): here each gets a hostile one, through the
+    /// updates and calls that tell the app of it.
+    #[test]
+    fn no_event_carries_others_words_unclean() {
+        use mothrix_core::model::{Latest, PollAnswer, Reaction, RoomMember};
+        let words = || HOSTILE.to_owned();
+        let problem = Problem {
+            profile: "old".into(),
+            text: words(),
+        };
+        let mut view = View::new(vec![account("default")], vec![problem], &Config::default());
+        view.on_update(Update::Rooms(vec![RoomEntry {
+            topic: words(),
+            space: words(),
+            latest: Some(Latest {
+                sender: words(),
+                text: words(),
+                ..Latest::default()
+            }),
+            name: words(),
+            ..room("!a", 0)
+        }]));
+        view.state.accounts[0].own_name = Some(words());
+        view.state.accounts[0].label = words();
+        view.act(Action::Open { room: "!a".into() });
+        let poll = Poll {
+            question: words(),
+            answers: vec![PollAnswer {
+                id: "a".into(),
+                text: words(),
+                voters: vec![words()],
+                ..PollAnswer::default()
+            }],
+            ..Poll::default()
+        };
+        view.on_update(Update::Timeline {
+            room_id: "!a".into(),
+            items: vec![
+                Item {
+                    event_id: "$1".into(),
+                    sender_name: words(),
+                    caption: words(),
+                    reactions: vec![Reaction {
+                        key: words(),
+                        count: 2,
+                        mine: false,
+                        senders: vec![words()],
+                    }],
+                    reply: Some((words(), words())),
+                    read_by: vec![words()],
+                    thread: Some((1, Some((words(), words())))),
+                    ..item(&format!("{HOSTILE} https://example.org"))
+                },
+                Item {
+                    event_id: "$2".into(),
+                    kind: ItemKind::Poll(poll),
+                    ..item(HOSTILE)
+                },
+                Item {
+                    event_id: "$3".into(),
+                    ..item(&format!("```\n{HOSTILE}\n```"))
+                },
+            ],
+        });
+        view.on_update(Update::Typing {
+            room_id: "!a".into(),
+            names: vec![words()],
+        });
+        view.on_update(Update::Members {
+            room_id: "!a".into(),
+            members: vec![Member {
+                user_id: "@amy:x".into(),
+                name: words(),
+            }],
+        });
+        view.act(Action::Mention {
+            asked: 1,
+            text: "@a".into(),
+            cursor: 2,
+        });
+        view.on_update(Update::LinkPreview {
+            url: "https://example.org".into(),
+            title: words(),
+            description: words(),
+        });
+        view.on_update(Update::EditHistory {
+            room_id: "!a".into(),
+            event_id: "$1".into(),
+            versions: vec![Version {
+                ts_ms: 1,
+                body: words(),
+            }],
+        });
+        view.on_update(Update::Verify(Some(VerifyState::Incoming {
+            device: words(),
+        })));
+        view.on_update(Update::Verify(Some(VerifyState::Failed(words()))));
+        view.on_update(Update::Pushers {
+            account: 0,
+            pushers: vec![mothrix_core::push::Registered {
+                app_id: "app".into(),
+                pushkey: "key".into(),
+                app_name: words(),
+                device_name: words(),
+                gateway: String::new(),
+                event_id_only: true,
+            }],
+        });
+        // We are above both: the questions before removing and banning
+        // name Amy, and Eve may be let back.
+        let person = |user_id: &str, banned| RoomMember {
+            user_id: user_id.into(),
+            name: words(),
+            banned,
+            ..RoomMember::default()
+        };
+        view.on_update(Update::RoomDetails(RoomDetails {
+            room_id: "!a".into(),
+            name: words(),
+            topic: words(),
+            alias: words(),
+            members: vec![person("@amy:x", false), person("@eve:x", true)],
+            can_kick: true,
+            can_ban: true,
+            settings: RoomSettings {
+                own_level: 100,
+                ..RoomSettings::default()
+            },
+            ..RoomDetails::default()
+        }));
+        view.on_update(Update::Notice(words()));
+        view.on_update(Update::SearchResults {
+            query: "lunch".into(),
+            hits: vec![SearchHit {
+                room_id: "!a".into(),
+                room_name: words(),
+                event_id: "$1".into(),
+                sender: words(),
+                ts_ms: 1,
+                text: words(),
+            }],
+        });
+        view.on_update(Update::MediaKept {
+            event_id: "$1".into(),
+            path: "/tmp/kept".into(),
+            name: words(),
+        });
+        view.sign_in_progress(words());
+        view.sign_in_done(Err(words()));
+        view.removed("other", Ok(None));
+        let mut events = view.take_events();
+        events.push(Event::Snapshot {
+            snapshot: Box::new(view.snapshot()),
+        });
+        let mut kinds = std::collections::BTreeSet::new();
+        for event in &events {
+            let json = serde_json::to_value(event).unwrap();
+            assert_eq!(obeyed_in(&json), None, "{json}");
+            kinds.insert(json["type"].as_str().unwrap().to_owned());
+        }
+        for kind in [
+            "accounts",
+            "rooms",
+            "sidebar",
+            "timeline",
+            "typing",
+            "members",
+            "mentions",
+            "link_preview",
+            "edit_history",
+            "verify",
+            "pushers",
+            "room_details",
+            "notice",
+            "search_results",
+            "media_kept",
+            "sign_in",
+            "problems",
+            "snapshot",
+        ] {
+            assert!(kinds.contains(kind), "no {kind} among {kinds:?}");
+        }
+        // They came, without what was obeyed.
+        let clean = "Ab[2Jcd";
+        assert!(events.contains(&Event::LinkPreview {
+            url: "https://example.org".into(),
+            title: shown(clean.to_owned()),
+            description: shown(clean.to_owned()),
+        }));
+        let Some(Event::RoomDetails { admin, .. }) = events
+            .iter()
+            .find(|event| matches!(event, Event::RoomDetails { .. }))
+        else {
+            panic!("room details");
+        };
+        assert_eq!(
+            admin.members[0].ask[&member::Act::Remove].title,
+            format!("Remove {clean} from this room?")
+        );
+        assert_eq!(admin.banned[0].name, clean);
+    }
+
     #[test]
     fn a_chosen_theme_another_program_keeps_follows_it_and_stays_chosen() {
         let config = Config {
@@ -3152,7 +3347,7 @@ mod tests {
             .into_iter()
             .rev()
             .find_map(|event| match event {
-                Event::Checked { marks, .. } => Some(marks),
+                Event::Checked { marks, .. } => Some(marks.into_inner()),
                 _ => None,
             })
             .expect("checked")
@@ -3486,7 +3681,7 @@ mod tests {
         assert_eq!(view.state.typing, ["Amy"]);
         assert!(view.take_events().contains(&Event::Typing {
             room: "!a".into(),
-            names: vec!["Amy".into()]
+            names: shown(vec!["Amy".into()])
         }));
         view.act(Action::Close);
         assert!(view.state.typing.is_empty() && view.state.members.is_empty());
@@ -4061,15 +4256,17 @@ mod tests {
         });
         events.push(Event::Notify {
             room: "work/!b".into(),
-            title: "Standup".into(),
-            body: "Amy: Lunch?".into(),
+            title: shown("Standup".into()),
+            body: shown("Amy: Lunch?".into()),
         });
         let mut failing = account("school");
         failing.sync = SyncStatus::Error("no answer".into());
-        let verify = |state| Event::Verify { state };
+        let verify = |state| Event::Verify {
+            state: shown(state),
+        };
         events.extend([
             Event::Accounts {
-                accounts: vec![account("default"), failing],
+                accounts: shown(vec![account("default"), failing]),
             },
             Event::Sidebar {
                 lines: view.lines(),
@@ -4084,15 +4281,15 @@ mod tests {
             },
             Event::LinkPreview {
                 url: "https://example.org".into(),
-                title: "Example".into(),
-                description: "A domain for examples.".into(),
+                title: shown("Example".into()),
+                description: shown("A domain for examples.".into()),
             },
             Event::Typing {
                 room: "!a".into(),
-                names: vec!["Amy".into()],
+                names: shown(vec!["Amy".into()]),
             },
             Event::Notice {
-                text: "Open a room first.".into(),
+                text: shown("Open a room first.".into()),
             },
             Event::Settings(Box::new(view.settings())),
             verify(Some(VerifyState::Incoming {
@@ -4111,7 +4308,7 @@ mod tests {
                 key: "EsTc 5Sv9 fixt ure0".into(),
             },
             Event::RoomDetails {
-                details: RoomDetails {
+                details: shown(RoomDetails {
                     room_id: "!a".into(),
                     name: "Lunch".into(),
                     topic: "Where to".into(),
@@ -4135,8 +4332,8 @@ mod tests {
                     can_kick: true,
                     can_ban: true,
                     ..RoomDetails::default()
-                },
-                admin: Admin {
+                }),
+                admin: shown(Admin {
                     settings: vec![SettingsRow {
                         key: "joining".into(),
                         label: "Who may join".into(),
@@ -4215,30 +4412,30 @@ mod tests {
                         banned: true,
                         ..Default::default()
                     }],
-                },
+                }),
             },
-            Event::SignIn(SignIn {
+            Event::SignIn(shown(SignIn {
                 busy: false,
                 lines: vec!["Signing in…".into()],
                 error: Some("password sign-in failed".into()),
-            }),
+            })),
             Event::Members {
                 room: "!a".into(),
-                members: vec![Member {
+                members: shown(vec![Member {
                     user_id: "@amy:example.org".into(),
                     name: "Amy".into(),
-                }],
+                }]),
             },
             Event::SearchResults {
                 query: "lunch".into(),
-                hits: vec![SearchHit {
+                hits: shown(vec![SearchHit {
                     room_id: "!a".into(),
                     room_name: "Lunch".into(),
                     event_id: "$1".into(),
                     sender: "Amy".into(),
                     ts_ms: 1_763_500_000_000,
                     text: "lunch at one?".into(),
-                }],
+                }]),
             },
             Event::Reveal {
                 event_id: "$1".into(),
@@ -4250,7 +4447,7 @@ mod tests {
             Event::MediaKept {
                 event_id: "$4".into(),
                 path: "/tmp/a1b2c3-invoice.html".into(),
-                name: "invoice.html".into(),
+                name: shown("invoice.html".into()),
             },
             Event::NotSent {
                 room: "!a".into(),
@@ -4266,11 +4463,11 @@ mod tests {
                 emoji: view.favourites(),
             },
             Event::Problems {
-                problems: view.problems.clone(),
+                problems: shown(view.problems.clone()),
             },
             Event::EditHistory {
                 event_id: "$1".into(),
-                versions: vec![
+                versions: shown(vec![
                     Version {
                         ts_ms: 1_700_000_000_000,
                         body: "helo".into(),
@@ -4279,7 +4476,7 @@ mod tests {
                         ts_ms: 1_700_000_060_000,
                         body: "hello".into(),
                     },
-                ],
+                ]),
             },
             Event::Formatted {
                 asked: 1,
@@ -4290,7 +4487,7 @@ mod tests {
             Event::Checked {
                 asked: 2,
                 text: "He go hom".into(),
-                marks: vec![
+                marks: shown(vec![
                     Mark {
                         start: 3,
                         end: 5,
@@ -4307,27 +4504,27 @@ mod tests {
                         suggestions: vec!["home".into(), "hum".into()],
                         spelling: true,
                     },
-                ],
+                ]),
             },
             Event::Pushers {
                 account: 0,
-                pushers: vec![PushTarget {
+                pushers: shown(vec![PushTarget {
                     app_id: "de.tmrk.mothrix".into(),
                     pushkey: "a1b2c3".into(),
                     app: "mothrix".into(),
                     device: "iPhone".into(),
                     this_device: true,
-                }],
+                }]),
             },
             Event::Mentions {
                 asked: 3,
                 text: "hi @am".into(),
                 cursor: 6,
                 start: 3,
-                members: vec![Member {
+                members: shown(vec![Member {
                     user_id: "@amy:example.org".into(),
                     name: "Amy".into(),
-                }],
+                }]),
             },
             Event::ForwardTargets {
                 query: "".into(),
@@ -4482,7 +4679,7 @@ mod tests {
             matches!(
                 &events[..],
                 [Event::Notice { text }, Event::MediaKept { event_id, name, .. }]
-                    if text.starts_with("invoice.html was saved") && event_id == "$2" && name == "invoice.html"
+                    if text.starts_with("invoice.html was saved") && event_id == "$2" && *name == "invoice.html"
             ),
             "{events:?}"
         );
@@ -4561,7 +4758,10 @@ mod tests {
         ));
         view.on_update(Update::Verify(Some(VerifyState::Done)));
         assert!(view.act(Action::VerifyClose).is_empty());
-        assert!(view.take_events().contains(&Event::Verify { state: None }));
+        assert!(
+            view.take_events()
+                .contains(&Event::Verify { state: shown(None) })
+        );
         assert!(matches!(
             &act(
                 &mut view,
@@ -4683,8 +4883,8 @@ mod tests {
         // begins, without reading them (`lines::notification`).
         let event = Event::Notify {
             room: "work/!b".into(),
-            title: "Standup".into(),
-            body: "Amy: Lunch?".into(),
+            title: shown("Standup".into()),
+            body: shown("Amy: Lunch?".into()),
         };
         assert_eq!(
             serde_json::to_string(&event).unwrap(),
@@ -5073,7 +5273,7 @@ mod tests {
             view.snapshot()
                 .items
                 .into_iter()
-                .map(|message| (message.item.body, message.continues))
+                .map(|message| (message.item.body.clone(), message.continues))
                 .collect()
         };
         let said = |body: &str, continues| (body.to_owned(), continues);
@@ -5246,7 +5446,7 @@ mod tests {
         );
         let labels = |view: &View| -> Vec<String> {
             view.lines()
-                .into_iter()
+                .iter()
                 .map(|line| line.label.split(" · ").next().unwrap().to_owned())
                 .collect()
         };
@@ -5551,7 +5751,7 @@ mod tests {
         assert!(view.snapshot().problems.is_empty());
         let events = view.take_events();
         assert!(events.contains(&Event::Problems {
-            problems: Vec::new()
+            problems: shown(Vec::new())
         }));
         assert!(events.iter().any(|event| matches!(
             event, Event::Notice { text }
@@ -5684,7 +5884,10 @@ mod tests {
 
     #[test]
     fn events_are_tagged_for_the_app() {
-        let json = serde_json::to_value(Event::Notice { text: "x".into() }).unwrap();
+        let json = serde_json::to_value(Event::Notice {
+            text: shown("x".into()),
+        })
+        .unwrap();
         assert_eq!(json, serde_json::json!({"type": "notice", "text": "x"}));
         let line = &view().snapshot().lines[0];
         let json = serde_json::to_value(line).unwrap();

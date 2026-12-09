@@ -139,6 +139,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 |------|---------------|
 | `src/lib.rs` | the UniFFI interface: `Mothrix` (start, `act` with JSON, a `Listener` for JSON events), `notification` for the extension, `respond` (a notification's actions) and `share` (the share extension), each with its own short-lived client; the accounts' task and the `Effect`s carried out |
 | `src/view.rs` | `View`: what the app shows; the accounts' `Frontend`; `Action` in, `Event` out (JSON, `{"type": …}`) |
+| `src/cleaned.rs` | `Cleaned`: other people's words made fit for the screens (`shown`), as every `Event` field of them is typed; `Words`, which fields of a type are words |
 | `src/rich.rs` | a message's Markdown as runs and code blocks (the terminal's parser) |
 | `uniffi-bindgen.rs` | writes the Swift bindings: `cargo run -p mothrix-ffi --bin uniffi-bindgen -- generate --library target/debug/libmothrix_ffi.so --language swift --out-dir DIR` |
 
@@ -276,8 +277,15 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   bidi overrides out of the finished screen, so no drawing code has to.
   Anything written to the terminal past ratatui (`notify.rs`, pictures)
   has to encode what it sends itself. The app's screens draw what
-  they are given: `View` cleans names, messages and room names on the way
-  out (`shown` in `view.rs`). The command-line modes print a
+  they are given, so every field of an `Event` (and the snapshot) that
+  carries words from outside (names, messages, topics, a web page's
+  title, what a server said) is `Cleaned` (`cleaned.rs` in mothrix-ffi),
+  which only `cleaned::shown` makes: a new field of words is declared
+  `Cleaned<String>`, or a core type in it gets its `Words` (the `words!`
+  macro names every field, so a field added in core does not compile
+  until it is said whether it is words). Ids, keys and addresses stay
+  strings. `no_event_carries_others_words_unclean` sends a hostile
+  string through every kind. The command-line modes print a
   server's or another person's words through `message::for_terminal`
   (`plain` in `main.rs`).
 - **Drawing goes through `ui::put`,** never `frame.render_widget`:
