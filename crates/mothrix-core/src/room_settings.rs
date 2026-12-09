@@ -79,8 +79,14 @@ impl History {
 pub enum Permission {
     /// The level of whom no other is given: what a new member is.
     UsersDefault,
-    /// Writing messages (and reacting).
+    /// Writing messages.
     Send,
+    /// Reacting to messages.
+    React,
+    /// Deleting one's own messages.
+    DeleteOwn,
+    /// Mentioning the whole room (@room), which notifies everyone.
+    NotifyEveryone,
     Invite,
     Kick,
     Ban,
@@ -89,12 +95,18 @@ pub enum Permission {
     Name,
     Topic,
     Avatar,
+    /// The room's main address.
+    Address,
     Pin,
     /// Who may join.
     Joining,
     /// Who can read the history.
     History,
     Encryption,
+    /// Which servers' people may take part (the server ACL).
+    Servers,
+    /// Replacing the room with one of a newer room version.
+    Upgrade,
     /// Roles and these permissions.
     Permissions,
     /// Every other setting of the room.
@@ -102,8 +114,11 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 21] = [
         Self::Send,
+        Self::React,
+        Self::DeleteOwn,
+        Self::NotifyEveryone,
         Self::Invite,
         Self::Kick,
         Self::Ban,
@@ -112,9 +127,12 @@ impl Permission {
         Self::Name,
         Self::Topic,
         Self::Avatar,
+        Self::Address,
         Self::Joining,
         Self::History,
         Self::Encryption,
+        Self::Servers,
+        Self::Upgrade,
         Self::Permissions,
         Self::OtherSettings,
         Self::UsersDefault,
@@ -124,6 +142,9 @@ impl Permission {
         match self {
             Self::UsersDefault => "Default role",
             Self::Send => "Write messages",
+            Self::React => "React to messages",
+            Self::DeleteOwn => "Delete own messages",
+            Self::NotifyEveryone => "Notify everyone (@room)",
             Self::Invite => "Invite people",
             Self::Kick => "Remove people",
             Self::Ban => "Ban people",
@@ -131,10 +152,13 @@ impl Permission {
             Self::Name => "Change the name",
             Self::Topic => "Change the topic",
             Self::Avatar => "Change the picture",
+            Self::Address => "Change the address",
             Self::Pin => "Pin messages",
             Self::Joining => "Change who may join",
             Self::History => "Change who reads the history",
             Self::Encryption => "Turn on encryption",
+            Self::Servers => "Ban or allow servers",
+            Self::Upgrade => "Upgrade the room",
             Self::Permissions => "Change roles and permissions",
             Self::OtherSettings => "Change other settings",
         }

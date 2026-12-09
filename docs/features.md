@@ -147,9 +147,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Room settings (`s` in the room info): who may join (only who is
   invited, who asks and is let in, anyone), who can read the history
   (members, all of it or since they came; anyone), turning encryption on,
-  and which role may do what (write, invite, remove, ban, delete others'
-  messages, pin, change the name, topic, picture, settings and
-  permissions; the default role, the level of everyone without one of
+  and which role may do what (write, react, delete their own messages,
+  notify everyone with @room, invite, remove, ban, delete others'
+  messages, pin, change the name, topic, picture, address and settings,
+  ban or allow servers, upgrade the room, change permissions; the
+  default role, the level of everyone without one of
   their own, which is only ever put back to member, never raised). What
   you may not change is shown but not offered
 - The earlier versions of an edited message (`h` on it)

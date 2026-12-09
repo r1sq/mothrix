@@ -5058,37 +5058,52 @@ fn set_role(levels: &mut serde_json::Map<String, Value>, user: &str, level: i64)
 /// The state events whose level the room settings show a row of their
 /// own for: each falls back to `state_default` ("Change other settings")
 /// while it has no level of its own.
-const OWN_ROWS: [&str; 8] = [
+const OWN_STATE_ROWS: [&str; 11] = [
     "m.room.name",
     "m.room.topic",
     "m.room.avatar",
+    "m.room.canonical_alias",
     "m.room.pinned_events",
     "m.room.join_rules",
     "m.room.history_visibility",
     "m.room.encryption",
+    "m.room.server_acl",
+    "m.room.tombstone",
     "m.room.power_levels",
 ];
 
+/// The same for events in the timeline: these fall back to
+/// `events_default` ("Write messages").
+const OWN_MESSAGE_ROWS: [&str; 2] = ["m.reaction", "m.room.redaction"];
+
 /// The level of a permission set into the room's power levels (as
-/// JSON). Changing "other settings" (`state_default`) first gives the
-/// rows of their own that went by it their level as it is, so that only
-/// what the row says changes.
+/// JSON). Changing "write messages" (`events_default`) or "other
+/// settings" (`state_default`) first gives the rows of their own that
+/// went by it their level as it is, so that only what the row says
+/// changes.
 fn set_permission(
     levels: &mut serde_json::Map<String, Value>,
     permission: crate::room_settings::Permission,
     level: i64,
 ) {
     use crate::room_settings::Permission as P;
-    let event = |levels: &mut serde_json::Map<String, Value>, kind: &str| {
-        let events = levels
-            .entry("events")
+    fn object<'a>(
+        levels: &'a mut serde_json::Map<String, Value>,
+        key: &str,
+    ) -> &'a mut serde_json::Map<String, Value> {
+        let value = levels
+            .entry(key)
             .or_insert_with(|| Value::Object(Default::default()));
-        if !events.is_object() {
-            *events = Value::Object(Default::default());
+        if !value.is_object() {
+            *value = Value::Object(Default::default());
         }
-        if let Value::Object(events) = events {
-            events.insert(kind.to_owned(), level.into());
+        match value {
+            Value::Object(map) => map,
+            _ => unreachable!("made an object above"),
         }
+    }
+    let event = |levels: &mut serde_json::Map<String, Value>, kind: &str| {
+        object(levels, "events").insert(kind.to_owned(), level.into());
     };
     let key = match permission {
         P::UsersDefault => "users_default",
@@ -5098,31 +5113,36 @@ fn set_permission(
         P::Ban => "ban",
         P::Redact => "redact",
         P::OtherSettings => "state_default",
+        P::NotifyEveryone => {
+            object(levels, "notifications").insert("room".to_owned(), level.into());
+            return;
+        }
+        P::React => return event(levels, "m.reaction"),
+        P::DeleteOwn => return event(levels, "m.room.redaction"),
         P::Name => return event(levels, "m.room.name"),
         P::Topic => return event(levels, "m.room.topic"),
         P::Avatar => return event(levels, "m.room.avatar"),
+        P::Address => return event(levels, "m.room.canonical_alias"),
         P::Pin => return event(levels, "m.room.pinned_events"),
         P::Joining => return event(levels, "m.room.join_rules"),
         P::History => return event(levels, "m.room.history_visibility"),
         P::Encryption => return event(levels, "m.room.encryption"),
+        P::Servers => return event(levels, "m.room.server_acl"),
+        P::Upgrade => return event(levels, "m.room.tombstone"),
         P::Permissions => return event(levels, "m.room.power_levels"),
     };
-    if permission == P::OtherSettings {
-        // The spec's default where the room's event has none.
-        let was = levels
-            .get("state_default")
-            .and_then(json_level)
-            .unwrap_or(50);
-        let events = levels
-            .entry("events")
-            .or_insert_with(|| Value::Object(Default::default()));
-        if !events.is_object() {
-            *events = Value::Object(Default::default());
-        }
-        if let Value::Object(events) = events {
-            for kind in OWN_ROWS {
-                events.entry(kind).or_insert(was.into());
-            }
+    // The spec's defaults where the room's event has none.
+    let rows: &[&str] = match permission {
+        P::Send => &OWN_MESSAGE_ROWS,
+        P::OtherSettings => &OWN_STATE_ROWS,
+        _ => &[],
+    };
+    if !rows.is_empty() {
+        let default = if permission == P::Send { 0 } else { 50 };
+        let was = levels.get(key).and_then(json_level).unwrap_or(default);
+        let events = object(levels, "events");
+        for kind in rows {
+            events.entry(*kind).or_insert(was.into());
         }
     }
     levels.insert(key.to_owned(), level.into());
@@ -5139,6 +5159,7 @@ fn json_level(value: &Value) -> Option<i64> {
 /// The level each permission needs, as the room's power levels say.
 fn permission_levels(levels: &RoomPowerLevels) -> Vec<crate::room_settings::Level> {
     use crate::room_settings::{Level, Permission as P};
+    use matrix_sdk::ruma::events::MessageLikeEventType;
     let state = |kind: StateEventType| levels.for_state(kind);
     P::ALL
         .into_iter()
@@ -5146,6 +5167,9 @@ fn permission_levels(levels: &RoomPowerLevels) -> Vec<crate::room_settings::Leve
             let level = match permission {
                 P::UsersDefault => levels.users_default,
                 P::Send => levels.events_default,
+                P::React => levels.for_message(MessageLikeEventType::Reaction),
+                P::DeleteOwn => levels.for_message(MessageLikeEventType::RoomRedaction),
+                P::NotifyEveryone => levels.notifications.room,
                 P::Invite => levels.invite,
                 P::Kick => levels.kick,
                 P::Ban => levels.ban,
@@ -5154,10 +5178,13 @@ fn permission_levels(levels: &RoomPowerLevels) -> Vec<crate::room_settings::Leve
                 P::Name => state(StateEventType::RoomName),
                 P::Topic => state(StateEventType::RoomTopic),
                 P::Avatar => state(StateEventType::RoomAvatar),
+                P::Address => state(StateEventType::RoomCanonicalAlias),
                 P::Pin => state(StateEventType::RoomPinnedEvents),
                 P::Joining => state(StateEventType::RoomJoinRules),
                 P::History => state(StateEventType::RoomHistoryVisibility),
                 P::Encryption => state(StateEventType::RoomEncryption),
+                P::Servers => state(StateEventType::RoomServerAcl),
+                P::Upgrade => state(StateEventType::RoomTombstone),
                 P::Permissions => state(StateEventType::RoomPowerLevels),
             };
             Level {
@@ -5367,6 +5394,24 @@ mod tests {
         assert_eq!(events["m.room.join_rules"], 50);
         assert_eq!(events["m.room.topic"], 50);
         assert_eq!(events["m.room.power_levels"], 50);
+        assert_eq!(events["m.room.tombstone"], 50);
+        assert!(events.get("m.reaction").is_none());
+    }
+
+    #[test]
+    fn writing_messages_leaves_reactions_where_they_were() {
+        use crate::room_settings::Permission;
+        let mut levels: serde_json::Map<String, Value> =
+            serde_json::from_value(serde_json::json!({"events_default": 0})).unwrap();
+        super::set_permission(&mut levels, Permission::Send, 50);
+        assert_eq!(levels["events_default"], 50);
+        assert_eq!(levels["events"]["m.reaction"], 0);
+        assert_eq!(levels["events"]["m.room.redaction"], 0);
+        assert!(levels["events"].get("m.room.name").is_none());
+        super::set_permission(&mut levels, Permission::NotifyEveryone, 100);
+        super::set_permission(&mut levels, Permission::React, 50);
+        assert_eq!(levels["notifications"], serde_json::json!({"room": 100}));
+        assert_eq!(levels["events"]["m.reaction"], 50);
     }
 
     use super::{
