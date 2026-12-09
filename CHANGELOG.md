@@ -3,6 +3,14 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.10.2
+
+The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Fixed
+
+- **Updating says how far it is.** The status bar shows the megabytes downloaded, then that the new program is tried once, then that it is put in place; `/update` asked again says the same (it said only "The new release is on its way"), and so does `mothrix update`. Where it fails, it says at which step and why: a download that stopped and after how many megabytes, a new program that did not answer within 10 seconds (on Windows an antivirus may hold it that long), or one that ended or said something else instead of its version. This shows from the update after this one: updating to 0.10.2 still goes the old way.
+
 ## 0.10.1
 
 The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
