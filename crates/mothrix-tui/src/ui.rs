@@ -5292,6 +5292,23 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_reaction_bar_keeps_more_and_back() {
+        let mut app = sample();
+        open_lunch(&mut app);
+        let screen = render_to_text(&mut app, 80, 34);
+        click(&mut app, "Pizza it is", &screen);
+        let screen = render_to_text(&mut app, 80, 34);
+        click(&mut app, "a React", &screen);
+        let screen = render_to_text(&mut app, 80, 34);
+        assert!(
+            screen.contains("0 More…") && screen.contains("Esc Back"),
+            "{screen}"
+        );
+        click(&mut app, "0 More…", &screen);
+        assert!(app.overlays.is_open::<crate::app::EmojiPicker>());
+    }
+
+    #[test]
     fn reacting_closes_the_strip() {
         let mut app = sample();
         open_lunch(&mut app);
