@@ -63,8 +63,9 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `stable_polls.rs` | polls in the event formats the SDK does not tally |
 | `verify.rs` | emoji verification, with own devices and with other people |
 | `model.rs` | the plain data the UI shows |
-| `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, which mentions go out, what is a command and no text (`is_command`), which reaction counts as an emoji taken (`takes_emoji`), and other people's words made fit for printing past the drawn screen (`for_terminal`) |
-| `drafts.rs` | drafts, alike in both front ends: `Drafts`, what was written and not sent by conversation (room key, and thread); what may be kept (`keepable`: no `/recover` with its key); keeping, taking, clearing, a left room's with its threads'. Each front end keeps its own file through it (the terminal's `state.json`, the screens' `screens-drafts.json`), keyed by room alone or `room|thread`; the screens are told the draft with the conversation (`opened`, the snapshot's `draft`) and only tell Rust the box's text |
+| `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, which mentions go out, which reaction counts as an emoji taken (`takes_emoji`), and other people's words made fit for printing past the drawn screen (`for_terminal`) |
+| `drafts.rs` | drafts, alike in both front ends: `Drafts`, what was written and not sent by conversation (room key, and thread); what may be kept (`keepable`: no `/recover` with its key, by `composed`); keeping, taking, clearing, a left room's with its threads'. Each front end keeps its own file through it (the terminal's `state.json`, the screens' `screens-drafts.json`), keyed by room alone or `room|thread`; the screens are told the draft with the conversation (`opened`, the snapshot's `draft`) and only tell Rust the box's text |
+| `composed.rs` | what the message box's text is, alike in every front end (`Composed`): a message as it goes out (its text, an emote with `/me`, one slash of `//` taken off), a command (`/name argument`) or nothing; an edit is text but for `/me` (`Composed::edited`). And what is asked of the box's text: may it be kept (`keepable`, no secret), is the room told that one writes (`typing`), from where it is checked (`words_from`), a message given back as it would be typed (`as_typed`) |
 | `forward.rs` | forwarding: what the copy of a message says (who wrote it, without the HTML it came with), and taking its file along to the homeserver of the account that sends the copy (`carry`) |
 | `prefs.rs` | `Prefs`: the preferences, with their defaults |
 | `keys.rs` | the keys the user can change: each one's name, where it works (`Place`), built-in keys and words (`BINDINGS`); keys by their canonical names (`canonical`), which may not be given (`refused`), and the config's `[keys]` resolved (`resolve`) for the terminal and the desktop GUI alike |
@@ -302,6 +303,16 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   has to be put into one of the three there. A fourth way is for events
   the timeline's queue cannot send (a vote or a poll's end in a format
   the SDK has no type for): `beside_lane`, one after the other.
+- **What the message box holds is read in core** (`composed.rs`): the
+  terminal's `submit`, the view's `Send`, `Reply` and `Edit`, drafts,
+  spelling, LanguageTool and typing notices all go by `Composed`; nothing
+  else looks at a leading `/`. A message goes out with its `emote` said
+  (`Command::Send`, `Reply`, `Edit`): the backend does not read `/me`.
+  The terminal runs its commands (`App::run_command`); the view carries
+  out `/recover KEY` and refuses the others, giving the text back
+  (`Event::NotSent`), so a command line never reaches a room. The
+  screens tell Rust the box's text for typing notices (`Action::Typing`),
+  and Rust decides.
 - **What writes into the conversation names it.** `Send`, `SendFile`,
   `SendVoice`, `CreatePoll` and `PasteImage` carry the room and the
   thread they were written in (`ClientState::conversation`), and the
@@ -318,7 +329,8 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   the screens send carries the conversation they showed (`in_room`,
   `in_thread`: `view::Place`); `Action::writes_into_conversation` (it
   lists every action) says which are refused where that is no longer the
-  one open, so a new action has to say. On the nsh screens the events'
+  one open, and among the pinned messages (`send` and `reply` only when
+  their text is a message), so a new action has to say. On the nsh screens the events'
   types and what each does to the screens' state are `ui/src/protocol.ts`
   (`reduce`: state and event in, state and effects out, nothing else);
   `bridge.ts` keeps that state as signals and sends the actions (written

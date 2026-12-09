@@ -13,6 +13,7 @@ use ratatui::layout::{Position, Rect};
 
 use crate::{
     client_state::{Opening, Taken},
+    composed::Composed,
     input::Input,
     matrix::{Command, SyncStatus, Update},
     model::{Item, ItemKind, Member, PollFormat, RoomEntry, VerifyState},
@@ -764,7 +765,7 @@ impl App {
             }
             // A draft found there is not being written: no notice for it
             // until it changes.
-            if !draft.trim().is_empty() && !is_command(&draft) {
+            if crate::composed::typing(&draft) {
                 self.typing_told = draft;
                 self.typing_account = self.active_account();
             }
@@ -1630,8 +1631,7 @@ impl App {
         let text = self.composer.text();
         let writing = self.state.prefs.typing_notices
             && self.state.open_room.is_some()
-            && !text.trim().is_empty()
-            && !is_command(text);
+            && crate::composed::typing(text);
         let now = if writing { text } else { "" };
         if now == self.typing_told {
             return;
@@ -1995,191 +1995,198 @@ impl App {
         }
     }
 
+    /// Enter in the message box: what its text is, core decides
+    /// ([`Composed`]): a message (or an answer, or an edit), a command,
+    /// or nothing.
     fn submit(&mut self, commands: &mut Vec<Command>) {
-        // The pinned messages are for reading; a message typed there
-        // would not land where it seems to.
-        let pinned_view = self.state.pinned_view();
-        let typed = self.composer.text().trim_start();
-        let sends = !typed.starts_with('/')
-            || typed.starts_with("//")
-            || ["/me ", "/file ", "/upload ", "/poll ", "/paste"]
-                .iter()
-                .any(|command| typed.starts_with(command));
-        if pinned_view && sends {
-            self.notice = Some("Esc goes back to the room, where you can write.".to_owned());
-            return;
-        }
-        let text = self.composer.take();
-        let text = text.trim();
-        if text.is_empty() {
-            return;
-        }
-        let typed = text;
-        // A message being edited is text, whatever it starts with; and
-        // "//" starts a message that begins with a slash.
         let editing = matches!(self.compose, Compose::Edit { .. });
-        let (text, literal) = match text.strip_prefix("//") {
-            Some(rest) if !editing => (&text[1..], !rest.is_empty()),
-            _ => (text, editing),
+        let composed = match editing {
+            true => Composed::edited(self.composer.text()),
+            false => Composed::of(self.composer.text()),
         };
+        match composed {
+            Composed::Nothing => self.composer.clear(),
+            Composed::Message { text, emote } => self.send_message(text, emote, commands),
+            Composed::Command { name, argument } => {
+                let typed = self.composer.take();
+                self.run_command(typed.trim(), &name, &argument, commands);
+            }
+        }
+    }
 
-        if let Some(command) = text.strip_prefix('/')
-            && !text.starts_with("/me ")
-            && !literal
-        {
-            let (name, argument) = command.split_once(' ').unwrap_or((command, ""));
-            match name {
-                "quit" | "q" => self.should_quit = true,
-                "backup" => commands.push(Command::Backup {
-                    renew: argument.trim() == "new",
-                }),
-                "reset-identity" => {
-                    let account = self.active_account();
-                    self.overlays.open(ResetPrompt(Input::default(), account));
-                }
-                "stop" => commands.push(Command::StopAudio),
-                "pins" if self.state.open_room.is_none() => self.no_room(text),
-                "pins" => {
-                    self.enter_thread(crate::matrix::PINNED_VIEW.to_owned(), commands);
-                }
-                "info" | "invite" | "leave" if self.state.open_room.is_none() => {
-                    self.no_room(text);
-                }
-                "info" => {
-                    let room_id = self.state.open_room.clone().unwrap_or_default();
-                    self.show_room_info(room_id, commands);
-                }
-                "leave" => {
-                    let room_id = self.state.open_room.clone().unwrap_or_default();
-                    self.open_room_info(room_id, commands);
-                    if let Some(info) = self.overlays.get_mut::<RoomInfo>() {
-                        info.mode = InfoMode::Confirm(InfoConfirm::Leave);
-                    }
-                }
-                "invite" | "dm" | "room" | "join" if argument.trim().is_empty() => {
-                    self.composer.set(&format!("/{name} "));
-                    self.notice = Some(
-                        match name {
-                            "room" => "Give the new room a name: /room Book club",
-                            "join" => "Which room? /join #name:server",
-                            _ => "Who? Like @name:server",
-                        }
-                        .to_owned(),
-                    );
-                }
-                "invite" => commands.push(Command::Invite {
-                    room_id: self.state.open_room.clone().unwrap_or_default(),
-                    user_id: self.user_id_for(argument),
-                }),
-                "dm" => commands.push(Command::StartDm {
-                    user_id: self.user_id_for(argument),
-                }),
-                "room" => commands.push(Command::CreateRoom {
-                    name: argument.trim().to_owned(),
-                }),
-                "join" => commands.push(Command::Join {
-                    target: argument.trim().to_owned(),
-                }),
-                "theme" => {
-                    if !self.choose_theme(argument) {
-                        let names = self.themes.names().join(", ");
-                        self.notice = Some(format!("Themes: {names}"));
-                    }
-                }
-                "poll" => match (parse_poll(argument), self.state.conversation()) {
-                    (Ok(_), None) => self.no_room(text),
-                    (Ok((question, answers, multiple, hidden)), Some((room_id, thread))) => {
-                        self.viewport.follow_newest();
-                        commands.push(Command::CreatePoll {
-                            room_id,
-                            thread,
-                            question,
-                            answers,
-                            multiple,
-                            hidden,
-                        });
-                    }
-                    (Err(problem), _) => {
-                        // Keep what was typed so it can be corrected.
-                        self.composer.set(text);
-                        self.notice = Some(problem);
-                    }
-                },
-                "file" | "upload" if !argument.trim().is_empty() => {
-                    if let Some((room_id, thread)) = self.state.conversation() {
-                        self.viewport.follow_newest();
-                        let (path, caption) = file_and_caption(argument, |path| {
-                            mothrix_core::folders::expand_home(path).is_file()
-                        });
-                        commands.push(Command::SendFile {
-                            room_id,
-                            thread,
-                            path: path.trim().to_owned(),
-                            caption: (!caption.is_empty()).then(|| caption.to_owned()),
-                        });
-                    } else {
-                        self.no_room(text);
-                    }
-                }
-                "paste" => {
-                    if let Some((room_id, thread)) = self.state.conversation() {
-                        self.viewport.follow_newest();
-                        self.notice = Some("Sending the picture from the clipboard…".to_owned());
-                        commands.push(Command::PasteImage { room_id, thread });
-                    } else {
-                        self.no_room(text);
-                    }
-                }
-                "verify" if !argument.trim().is_empty() => commands.push(Command::VerifyUser {
-                    user_id: self.user_id_for(argument),
-                }),
-                "verify" => commands.push(Command::VerifyStart),
-                "settings" => self.overlays.open(SettingsDialog::default()),
-                "help" => self.toggle_help(),
-                "update" => self.update_command(),
-                "accounts" => self.open_accounts(),
-                "search" => {
-                    self.open_search(argument.trim());
-                    if !argument.trim().is_empty() {
-                        self.on_search_key(
-                            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-                            commands,
-                        );
-                    }
-                }
-                "recover" if !argument.trim().is_empty() => {
-                    self.notice = Some("Checking the recovery key…".to_owned());
-                    commands.push(Command::Recover(argument.trim().to_owned()));
-                }
-                _ => {
-                    // Not a command: perhaps a message (a path, a typing
-                    // mistake in a long line). It stays to be put right.
-                    self.composer.set(text);
-                    let names: Vec<String> = COMMANDS
-                        .iter()
-                        .map(|(name, _, _)| format!("/{name}"))
-                        .collect();
-                    self.notice = Some(format!(
-                        "No such command (a message that starts with a slash: type //). There are: {}. Alt+H says what each does.",
-                        names.join(", ")
-                    ));
+    /// The conversation a command that writes into it writes into; none
+    /// where there is no room (or only the pinned messages), and then
+    /// the command (`typed`) stays in the box, to be sent where it can.
+    fn conversation_to_write(&mut self, typed: &str) -> Option<(String, Option<String>)> {
+        if self.state.pinned_view() {
+            self.composer.set(typed);
+            self.pinned_is_for_reading();
+            return None;
+        }
+        let conversation = self.state.conversation();
+        if conversation.is_none() {
+            self.no_room(typed);
+        }
+        conversation
+    }
+
+    /// The pinned messages are for reading; a message typed there would
+    /// not land where it seems to.
+    fn pinned_is_for_reading(&mut self) {
+        self.notice = Some("Esc goes back to the room, where you can write.".to_owned());
+    }
+
+    /// A command line (`text`, as it was in the box, which is empty
+    /// now): `/name argument`.
+    fn run_command(&mut self, text: &str, name: &str, argument: &str, commands: &mut Vec<Command>) {
+        match name {
+            "quit" | "q" => self.should_quit = true,
+            "backup" => commands.push(Command::Backup {
+                renew: argument.trim() == "new",
+            }),
+            "reset-identity" => {
+                let account = self.active_account();
+                self.overlays.open(ResetPrompt(Input::default(), account));
+            }
+            "stop" => commands.push(Command::StopAudio),
+            "pins" if self.state.open_room.is_none() => self.no_room(text),
+            "pins" => {
+                self.enter_thread(crate::matrix::PINNED_VIEW.to_owned(), commands);
+            }
+            "info" | "invite" | "leave" if self.state.open_room.is_none() => {
+                self.no_room(text);
+            }
+            "info" => {
+                let room_id = self.state.open_room.clone().unwrap_or_default();
+                self.show_room_info(room_id, commands);
+            }
+            "leave" => {
+                let room_id = self.state.open_room.clone().unwrap_or_default();
+                self.open_room_info(room_id, commands);
+                if let Some(info) = self.overlays.get_mut::<RoomInfo>() {
+                    info.mode = InfoMode::Confirm(InfoConfirm::Leave);
                 }
             }
-            return;
+            "invite" | "dm" | "room" | "join" if argument.trim().is_empty() => {
+                self.composer.set(&format!("/{name} "));
+                self.notice = Some(
+                    match name {
+                        "room" => "Give the new room a name: /room Book club",
+                        "join" => "Which room? /join #name:server",
+                        _ => "Who? Like @name:server",
+                    }
+                    .to_owned(),
+                );
+            }
+            "invite" => commands.push(Command::Invite {
+                room_id: self.state.open_room.clone().unwrap_or_default(),
+                user_id: self.user_id_for(argument),
+            }),
+            "dm" => commands.push(Command::StartDm {
+                user_id: self.user_id_for(argument),
+            }),
+            "room" => commands.push(Command::CreateRoom {
+                name: argument.trim().to_owned(),
+            }),
+            "join" => commands.push(Command::Join {
+                target: argument.trim().to_owned(),
+            }),
+            "theme" => {
+                if !self.choose_theme(argument) {
+                    let names = self.themes.names().join(", ");
+                    self.notice = Some(format!("Themes: {names}"));
+                }
+            }
+            "poll" => match parse_poll(argument) {
+                Ok((question, answers, multiple, hidden)) => {
+                    let Some((room_id, thread)) = self.conversation_to_write(text) else {
+                        return;
+                    };
+                    self.viewport.follow_newest();
+                    commands.push(Command::CreatePoll {
+                        room_id,
+                        thread,
+                        question,
+                        answers,
+                        multiple,
+                        hidden,
+                    });
+                }
+                Err(problem) => {
+                    // Keep what was typed so it can be corrected.
+                    self.composer.set(text);
+                    self.notice = Some(problem);
+                }
+            },
+            "file" | "upload" if !argument.trim().is_empty() => {
+                if let Some((room_id, thread)) = self.conversation_to_write(text) {
+                    self.viewport.follow_newest();
+                    let (path, caption) = file_and_caption(argument, |path| {
+                        mothrix_core::folders::expand_home(path).is_file()
+                    });
+                    commands.push(Command::SendFile {
+                        room_id,
+                        thread,
+                        path: path.trim().to_owned(),
+                        caption: (!caption.is_empty()).then(|| caption.to_owned()),
+                    });
+                }
+            }
+            "paste" => {
+                if let Some((room_id, thread)) = self.conversation_to_write(text) {
+                    self.viewport.follow_newest();
+                    self.notice = Some("Sending the picture from the clipboard…".to_owned());
+                    commands.push(Command::PasteImage { room_id, thread });
+                }
+            }
+            "verify" if !argument.trim().is_empty() => commands.push(Command::VerifyUser {
+                user_id: self.user_id_for(argument),
+            }),
+            "verify" => commands.push(Command::VerifyStart),
+            "settings" => self.overlays.open(SettingsDialog::default()),
+            "help" => self.toggle_help(),
+            "update" => self.update_command(),
+            "accounts" => self.open_accounts(),
+            "search" => {
+                self.open_search(argument.trim());
+                if !argument.trim().is_empty() {
+                    self.on_search_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), commands);
+                }
+            }
+            "recover" if !argument.trim().is_empty() => {
+                self.notice = Some("Checking the recovery key…".to_owned());
+                commands.push(Command::Recover(argument.trim().to_owned()));
+            }
+            _ => {
+                // Not a command: perhaps a message (a path, a typing
+                // mistake in a long line). It stays to be put right.
+                self.composer.set(text);
+                let names: Vec<String> = COMMANDS
+                    .iter()
+                    .map(|(name, _, _)| format!("/{name}"))
+                    .collect();
+                self.notice = Some(format!(
+                    "No such command (a message that starts with a slash: type //). There are: {}. Alt+H says what each does.",
+                    names.join(", ")
+                ));
+            }
         }
+    }
 
+    /// A message (as it goes out: [`Composed::Message`]) into the
+    /// conversation shown, as what the box is for: a new one, an answer,
+    /// an edit.
+    fn send_message(&mut self, text: String, emote: bool, commands: &mut Vec<Command>) {
+        if self.state.pinned_view() {
+            return self.pinned_is_for_reading();
+        }
         let Some(room_id) = self.state.open_room.clone() else {
-            // As typed, with the slashes "//" took one of.
-            return self.no_room(typed);
+            // As typed.
+            let typed = self.composer.text().trim().to_owned();
+            return self.no_room(&typed);
         };
+        self.composer.clear();
         self.viewport.follow_newest();
-        // "//me" is a message that begins with "/me", which alone would
-        // be an emote to the backend: it gets both slashes, and takes
-        // one off itself.
-        let text = match literal && !editing && text.starts_with("/me ") {
-            true => typed.to_owned(),
-            false => text.to_owned(),
-        };
         // Only mentions whose text survived the editing count.
         let mentions =
             crate::message::mentions_kept(&text, std::mem::take(&mut self.composer_mentions));
@@ -2188,17 +2195,20 @@ impl App {
                 room_id,
                 thread: self.state.open_thread.clone(),
                 text,
+                emote,
                 mentions,
             }),
             Compose::Reply { event_id, .. } => commands.push(Command::Reply {
                 event_id,
                 text,
+                emote,
                 mentions: mentions.clone(),
             }),
             Compose::Edit { event_id } => {
                 commands.push(Command::Edit {
                     event_id,
                     text,
+                    emote,
                     mentions: mentions.clone(),
                 });
                 self.take_up_again(true);
@@ -2546,12 +2556,6 @@ pub fn dropped_file(text: &str) -> Option<String> {
     // and nobody drags their keys into a chat.
     let hidden = path.split('/').any(|part| part.starts_with('.'));
     (path.starts_with('/') && !hidden && std::path::Path::new(&path).is_file()).then_some(path)
-}
-
-/// Whether what is in the message box is a command, as `submit` reads
-/// it ([`crate::message::is_command`]).
-pub(crate) fn is_command(text: &str) -> bool {
-    crate::message::is_command(text)
 }
 
 fn percent_decode(text: &str) -> String {
@@ -3435,8 +3439,16 @@ mod tests {
         type_text(&mut app, "hello");
         assert!(app.on_event(key(KeyCode::Enter)).is_empty());
         assert_eq!(app.composer.text(), "hello");
-        // Both names of the command that sends a file.
-        for command in ["/file /tmp/x.png", "/upload /tmp/x.png"] {
+        // Every command that writes into the conversation (both names of
+        // the one that sends a file).
+        for command in [
+            "/file /tmp/x.png",
+            "/upload /tmp/x.png",
+            "/me waves",
+            "//hello",
+            "/poll Lunch? | Yes | No",
+            "/paste",
+        ] {
             app.composer.set(command);
             assert!(app.on_event(key(KeyCode::Enter)).is_empty(), "{command}");
             assert_eq!(app.composer.text(), command);
@@ -4550,9 +4562,21 @@ mod tests {
         app.composer.set("//usr/bin/foo is broken");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
-            matches!(&commands[..], [Command::Send { text, .. }] if text == "/usr/bin/foo is broken"),
+            matches!(&commands[..], [Command::Send { text, emote: false, .. }] if text == "/usr/bin/foo is broken"),
             "{commands:?}"
         );
+        // "/me" says what one does; "//me" is a message that begins so.
+        for (typed, sent, emote) in [
+            ("/me waves", "waves", true),
+            ("//me waves", "/me waves", false),
+        ] {
+            app.composer.set(typed);
+            let commands = app.on_event(key(KeyCode::Enter));
+            assert!(
+                matches!(&commands[..], [Command::Send { text, emote: e, .. }] if text == sent && *e == emote),
+                "{typed}: {commands:?}"
+            );
+        }
         // The identity reset wants its password, not just Enter again.
         app.composer.set("/reset-identity");
         app.on_event(key(KeyCode::Enter));

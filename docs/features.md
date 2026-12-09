@@ -149,6 +149,13 @@ Everything the terminal client can do, by topic. Keys and commands are in
   draft, in any of them. The core keeps the drafts by the same rules for
   all; the terminal and the screens each have their own file, since both
   can run at once
+- The message box is read by one rule in the terminal and on the screens
+  of the iPhone and the desktop: `/me` sends an emote, `//` a message that
+  begins with a slash (`//usr/bin` sends `/usr/bin`), anything else that
+  starts with `/` is a command and never goes out as a message, nor is
+  the room told that you are typing it. The screens carry out
+  `/recover <key>` (as the settings' recovery key does) and refuse the
+  terminal's other commands, with the text back in the box
 - A double-click on a file or picture opens it
 - Spell checking while you type, several languages at once, offline
   (Hunspell); the languages chosen in the settings, where missing

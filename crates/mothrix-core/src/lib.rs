@@ -11,6 +11,7 @@ pub mod art;
 pub mod checking;
 pub mod client_state;
 pub mod codeblock;
+pub mod composed;
 pub mod config;
 pub mod convert;
 pub mod drafts;

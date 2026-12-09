@@ -15,17 +15,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::composed::Composed;
+
 /// Whether `text` may be kept as a draft: something is written, and it
 /// is no command with a secret in it (`/recover` and the recovery key),
-/// which must not be left in a file.
+/// which must not be left in a file ([`Composed::keepable`]).
 pub fn keepable(text: &str) -> bool {
-    !text.trim().is_empty() && !has_secret(text)
-}
-
-/// A command that carries a secret, as the message box runs it (a space
-/// in front runs it too).
-fn has_secret(text: &str) -> bool {
-    text.trim_start().starts_with("/recover")
+    Composed::of(text).keepable()
 }
 
 /// The key of a conversation's draft: its room, and its thread after `|`.

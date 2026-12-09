@@ -18,6 +18,7 @@ use std::{
 use base64::Engine;
 use mothrix_core::{
     accounts::{self, Accounts},
+    composed::Composed,
     config::Config,
     folders,
     matrix::{self, Command, Paths},
@@ -423,15 +424,24 @@ fn through_the_app(
 }
 
 /// A notification's action in a room: send `text` (if any), and read the
-/// room up to its newest message.
+/// room up to its newest message. The text is read as the message box
+/// reads it ([`Composed`]): `/me` sends an emote, and a command is not
+/// sent as a message (it is not carried out either: a reply to a
+/// notification is for words).
 async fn answer_in(
     client: &matrix_sdk::Client,
     room_id: &str,
     text: Option<String>,
     thread: Option<String>,
 ) -> anyhow::Result<()> {
-    if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
-        matrix::send_text(client, room_id, &text, thread.as_deref()).await?;
+    match Composed::of(text.as_deref().unwrap_or_default()) {
+        Composed::Message { text, emote } => {
+            matrix::send_text(client, room_id, &text, emote, thread.as_deref()).await?;
+        }
+        Composed::Command { name, .. } => {
+            anyhow::bail!("/{name} is a command: it is not sent from a notification")
+        }
+        Composed::Nothing => {}
     }
     if let Some(room) = client.get_room(<&matrix_sdk::ruma::RoomId>::try_from(room_id)?) {
         matrix::read_newest(&room).await;
@@ -466,7 +476,9 @@ pub fn share(
         let text = text.filter(|text| !text.trim().is_empty());
         if files.is_empty() {
             if let Some(text) = text {
-                matrix::send_text(&client, room_id, &text, None).await?;
+                // Shared from another app: as it is, a slash in front
+                // too.
+                matrix::send_text(&client, room_id, &text, false, None).await?;
             }
         } else {
             matrix::send_files(&client, room_id, &files, text).await?;

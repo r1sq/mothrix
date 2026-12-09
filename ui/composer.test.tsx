@@ -210,12 +210,12 @@ test("Rust's draft fills the box of its conversation while it is empty, once its
   box.dispose();
 });
 
-test("others are told when writing starts and stops, not at every key", () => {
+test("Rust is told the text for typing notices at every change, and an empty box once sent", () => {
   const { box, field, sent } = made();
   field.type("a");
   field.type("b");
   box.send();
-  expect(sent.filter((action) => action.type === "typing").map((action) => action.active)).toEqual([true, false]);
+  expect(sent.filter((action) => action.type === "typing").map((action) => action.text)).toEqual(["a", "ab", ""]);
   box.dispose();
 });
 

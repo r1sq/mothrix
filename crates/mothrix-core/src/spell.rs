@@ -346,7 +346,8 @@ fn is_word_char(c: char) -> bool {
 /// Left alone: the word still being typed (the last one, with `cursor`
 /// right behind it; `None` once typing paused: then it counts too, as
 /// LanguageTool's answer, asked after a pause, does), words inside links, `code`, mentions and anything with digits, single
-/// letters, and whole `/commands` (except the text of `/me`). `ignore`
+/// letters, and whole `/commands` (the words of a message only, behind
+/// `/me`: [`crate::composed::words_from`]). `ignore`
 /// decides about words the user or the room vouches for (names).
 pub fn misspelled(
     text: &str,
@@ -355,15 +356,10 @@ pub fn misspelled(
     ignore: &dyn Fn(&str) -> bool,
 ) -> Vec<(usize, usize)> {
     let chars: Vec<char> = text.chars().collect();
-    let mut start_at = 0;
-    // A command also after spaces, as it is when sent.
-    if crate::message::is_command(text) {
-        let command = text.trim_start();
-        match command.strip_prefix("/me ") {
-            Some(_) => start_at = chars.len() - command.chars().count() + 4,
-            None => return Vec::new(),
-        }
-    }
+    // The words of a message, not a command's (as it is when sent).
+    let Some(start_at) = crate::composed::words_from(text) else {
+        return Vec::new();
+    };
 
     let mut found = Vec::new();
     let mut in_code = false;

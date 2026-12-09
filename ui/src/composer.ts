@@ -114,8 +114,8 @@ export class Composer {
   /** What the last `mention` asked about. */
   private mentionFor = { text: "", cursor: 0 };
   private stopCheck: (() => void) | undefined;
-  /** Others were told that one writes here. */
-  private writing = false;
+  /** The text Rust was told last for typing notices. */
+  private writing = "";
   /** The draft as this box has it, and as Rust was told it last. */
   private kept = "";
   private told = "";
@@ -182,7 +182,7 @@ export class Composer {
   /** The field's text changed (typed, pasted, given). */
   typed(value: string): void {
     this.text.set(value);
-    this.tellWriting(value.length > 0);
+    this.tellWriting(value);
     this.askCheck();
     this.remember(value);
     this.askMention();
@@ -279,15 +279,16 @@ export class Composer {
     this.composing.set("");
     // After an edit the draft is back.
     this.setMode(null);
-    this.tellWriting(false);
+    this.tellWriting("");
     return true;
   }
 
-  /** Others are told when writing starts and stops, not at every key. */
-  private tellWriting(now: boolean): void {
+  /** Rust is told the text at every change: whether others are told
+   * that one writes (a message, not a command line) is its rule. */
+  private tellWriting(now: string): void {
     if (now === this.writing) return;
     this.writing = now;
-    this.act("typing", { active: now });
+    this.act("typing", { text: now });
   }
 
   // -- The draft -------------------------------------------------------------

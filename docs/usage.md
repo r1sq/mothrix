@@ -140,6 +140,11 @@ it has one). A message the account could not send into the conversation
 it was written in (a thread that did not open) comes back into the
 message box too.
 
+The screens of the iPhone app and the desktop GUI read their message box
+by the same rule: `/me`, `//` and `/recover <key>` work there; the other
+commands are refused (the screens have their own ways to most of them),
+and what was typed comes back into the box.
+
 ## Several accounts
 
 Inside mothrix: `Alt+S`, then **Accounts** (or `/accounts`). The dialog lists

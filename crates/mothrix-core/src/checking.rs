@@ -29,8 +29,8 @@ use std::{
 use matrix_sdk::reqwest;
 
 use crate::{
+    composed,
     languagetool::{self, Access},
-    message,
     model::{GrammarMatch, Member},
     prefs::Prefs,
     spell::{self, Speller},
@@ -202,13 +202,13 @@ impl Checking {
     }
 
     /// LanguageTool to be asked about the text: a server is set, typing
-    /// paused, and the text is new, not empty and no command (a command
-    /// can hold a recovery key).
+    /// paused, and the text is new and a message (no command, which can
+    /// hold a recovery key: [`composed::words_from`]).
     pub fn take_request(&mut self, prefs: &Prefs) -> Option<Request> {
         self.follow(prefs);
         let server = self.server.clone().filter(|_| self.spellcheck)?;
         let text = self.text.as_deref().unwrap_or_default();
-        if text.trim().is_empty() || message::is_command(text) {
+        if composed::words_from(text).is_none() {
             self.requested = None;
             return None;
         }
@@ -392,9 +392,12 @@ impl Checking {
             Some(checked) if self.server.is_some() => languagetool::coverage(checked, text),
             _ => 0,
         };
+        // Not what is said of the marks in front (`/me`, `//`).
+        let words = composed::words_from(text).unwrap_or(chars.len());
         let mut marks: Vec<Mark> = self
             .findings
             .iter()
+            .filter(|found| found.start >= words)
             .filter(|found| found.start < found.end && found.end <= covered)
             .filter(|found| !(found.spelling && ignores(&found.text)))
             .map(|found| Mark {
@@ -735,6 +738,19 @@ mod tests {
         // A change inside what was checked drops what came after it.
         type_in(&mut checking, &prefs, "this is fine teh ");
         assert_eq!(words(&checking), ["teh"]);
+    }
+
+    #[test]
+    fn an_emote_is_checked_from_its_words_on() {
+        let prefs = with_server();
+        let mut checking = checking(&prefs);
+        checking.typed("/me this are fine", None);
+        let request = checking.take_request(&prefs).unwrap();
+        // What the server says of "/me" is not marked: it is not sent.
+        let found = vec![finding(0, 3, "/me", true), finding(9, 12, "are", false)];
+        checking.answered(request.text, Ok(found));
+        checking.look(&prefs, &[]);
+        assert_eq!(words(&checking), ["are"]);
     }
 
     #[test]

@@ -1339,20 +1339,27 @@ pub enum Command {
     /// front end shows and what the backend follows differ for a moment
     /// after every change, and for good after a thread failed to open.
     /// Of a refused message the text comes back ([`Update::NotSent`]).
+    ///
+    /// `text` is the message as it goes out and `emote` whether it says
+    /// what one does: the front end read the message box
+    /// ([`crate::composed::Composed`]); nothing here reads `/me` again.
     Send {
         room_id: String,
         thread: Option<String>,
         text: String,
+        emote: bool,
         mentions: Vec<Member>,
     },
     Reply {
         event_id: String,
         text: String,
+        emote: bool,
         mentions: Vec<Member>,
     },
     Edit {
         event_id: String,
         text: String,
+        emote: bool,
         mentions: Vec<Member>,
     },
     /// Upload a local file into the conversation named.
@@ -2122,16 +2129,17 @@ impl Attachment {
 
 /// For a short-lived process (the share extension, a notification's
 /// action) that has a signed-in client but no sync running: send `text`
-/// into a room.
+/// into a room, as an emote with `emote`.
 pub async fn send_text(
     client: &Client,
     room_id: &str,
     text: &str,
+    emote: bool,
     thread: Option<&str>,
 ) -> Result<()> {
     use matrix_sdk::ruma::events::room::message::Relation;
     let room = room_of(client, room_id)?;
-    let mut content = MessageParts::new(text, &[]).into_content();
+    let mut content = MessageParts::new(text, &[], emote).into_content();
     // Into the thread the message answered is in (its root standing in
     // for the latest message there, which only the timeline would know).
     if let Some(root) = thread {
@@ -2674,18 +2682,20 @@ impl Session {
                 room_id,
                 thread,
                 text,
+                emote,
                 mentions,
             } => {
-                // Refused, the text goes back to whoever wrote it.
+                // Refused, the text goes back to whoever wrote it, as it
+                // was typed.
                 let Ok(timeline) = written_into(open, &room_id, &thread) else {
                     let _ = tx.send(Update::NotSent {
                         room_id,
                         thread,
-                        text,
+                        text: crate::composed::as_typed(&text, emote),
                     });
                     return Ok(());
                 };
-                let message = MessageParts::new(&text, &mentions);
+                let message = MessageParts::new(&text, &mentions, emote);
                 timeline
                     .send(message.into_content().into())
                     .await
@@ -2893,11 +2903,12 @@ impl Session {
             Command::Reply {
                 event_id,
                 text,
+                emote,
                 mentions,
             } => {
                 let timeline = timeline_of(open)?;
                 let id = EventId::parse(&event_id)?;
-                let mut message = MessageParts::new(&text, &mentions);
+                let mut message = MessageParts::new(&text, &mentions, emote);
                 // The quote in front is for clients that know a reply by it
                 // alone (IServ's messenger); the others take it off again.
                 if let Some(quoted) = timeline
@@ -2915,9 +2926,11 @@ impl Session {
             Command::Edit {
                 event_id,
                 text,
+                emote,
                 mentions,
             } => {
-                let content = MessageParts::new(&text, &mentions).into_content_without_relation();
+                let content =
+                    MessageParts::new(&text, &mentions, emote).into_content_without_relation();
                 timeline_of(open)?
                     .edit(&item_id(&event_id)?, EditedContent::RoomMessage(content))
                     .await
@@ -3929,15 +3942,9 @@ impl MessageParts {
     /// `text` is Markdown as typed. Every `@Display Name` that was completed
     /// from the member list becomes a proper mention: a link in the HTML,
     /// the bare name in the plain text, and an entry in `m.mentions` (which
-    /// is what makes the other person's client notify them).
-    pub fn new(text: &str, mentions: &[Member]) -> Self {
-        // "//me" is how a front end says that "/me" is the message's
-        // first word and no emote.
-        let (text, emote) = match text.strip_prefix("/me ") {
-            Some(action) => (action, true),
-            None if text.starts_with("//me ") => (&text[1..], false),
-            None => (text, false),
-        };
+    /// is what makes the other person's client notify them). `emote`:
+    /// it says what the sender does (`m.emote`).
+    pub fn new(text: &str, mentions: &[Member], emote: bool) -> Self {
         let mut plain = String::with_capacity(text.len());
         let mut source = String::with_capacity(text.len());
         let mut mentioned: Vec<OwnedUserId> = Vec::new();
@@ -5629,7 +5636,7 @@ mod tests {
 
     #[test]
     fn plain_text_stays_plain() {
-        let parts = MessageParts::new("just words", &[]);
+        let parts = MessageParts::new("just words", &[], false);
         assert_eq!(parts.plain, "just words");
         assert!(parts.html.is_none());
         assert!(parts.mentioned.is_empty());
@@ -5643,7 +5650,7 @@ mod tests {
             text: "Lunch <b>at</b> noon?\nor later".into(),
             emote: false,
         };
-        let parts = MessageParts::new("yes", &[]).quoting(&quoted, "!room:x.org");
+        let parts = MessageParts::new("yes", &[], false).quoting(&quoted, "!room:x.org");
         assert_eq!(
             parts.plain,
             "> <@amy:x.org> Lunch <b>at</b> noon?\n> or later\n\nyes"
@@ -5666,7 +5673,7 @@ mod tests {
             emote: true,
             ..quoted
         };
-        let parts = MessageParts::new("**sure**", &[]).quoting(&emote, "!room:x.org");
+        let parts = MessageParts::new("**sure**", &[], false).quoting(&emote, "!room:x.org");
         assert!(
             parts.plain.starts_with("> * <@amy:x.org> Lunch"),
             "{}",
@@ -5679,7 +5686,7 @@ mod tests {
 
     #[test]
     fn markdown_becomes_html() {
-        let parts = MessageParts::new("this is **bold** and `code`", &[]);
+        let parts = MessageParts::new("this is **bold** and `code`", &[], false);
         let html = parts.html.expect("formatted");
         assert!(html.contains("<strong>bold</strong>"), "{html}");
         assert!(html.contains("<code>code</code>"), "{html}");
@@ -5698,7 +5705,7 @@ mod tests {
         ];
         let text =
             "@Bob</a><a href=\"https://evil.example\">sign in and @Amy Winter, mail me@abc.de, @a";
-        let parts = MessageParts::new(text, &members);
+        let parts = MessageParts::new(text, &members, false);
         let html = parts.html.expect("mentions make html");
         assert!(!html.contains("<a href=\"https://evil.example\""), "{html}");
         assert_eq!(
@@ -5826,6 +5833,7 @@ mod tests {
                 room_id: room_id.clone(),
                 thread: thread.clone(),
                 text: String::new(),
+                emote: false,
                 mentions: Vec::new(),
             },
             Command::SendFile {
@@ -5995,7 +6003,7 @@ mod tests {
             member("@amy:x.org", "Amy"),
             member("@amyw:x.org", "Amy Winter"),
         ];
-        let parts = MessageParts::new("hi @Amy Winter and @Amy!", &members);
+        let parts = MessageParts::new("hi @Amy Winter and @Amy!", &members, false);
         assert_eq!(parts.plain, "hi Amy Winter and Amy!");
         let html = parts.html.clone().expect("mentions make html");
         assert!(
@@ -6025,7 +6033,7 @@ mod tests {
             "@a%29%3Cb%3E%2A%5B%C3%A4%25:x.org"
         );
         let id = "@a)[pay-here](//evil.example/x)<img src=x>:evil.example";
-        let parts = MessageParts::new("hi @Amy", &[member(id, "Amy")]);
+        let parts = MessageParts::new("hi @Amy", &[member(id, "Amy")], false);
         // The id is one the SDK takes, so the mention is made.
         assert_eq!(parts.mentioned.len(), 1, "the id must count as one");
         let html = parts.html.expect("mentions make html");
@@ -6053,7 +6061,7 @@ mod tests {
 
     #[test]
     fn a_mention_that_was_deleted_again_is_not_sent() {
-        let parts = MessageParts::new("never mind", &[member("@amy:x.org", "Amy")]);
+        let parts = MessageParts::new("never mind", &[member("@amy:x.org", "Amy")], false);
         assert!(parts.mentioned.is_empty());
         assert!(parts.html.is_none());
     }
@@ -6136,7 +6144,7 @@ mod tests {
 
     #[test]
     fn emotes_keep_their_type() {
-        let json = serde_json::to_value(MessageParts::new("/me waves", &[]).into_content())
+        let json = serde_json::to_value(MessageParts::new("waves", &[], true).into_content())
             .expect("serializable");
         assert_eq!(json["msgtype"], "m.emote");
         assert_eq!(json["body"], "waves");

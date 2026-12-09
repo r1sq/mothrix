@@ -277,6 +277,7 @@ async fn a_command_for_a_room_of_an_account_that_is_gone_goes_to_no_other() {
             room_id: "!r".into(),
             thread: None,
             text: "on my way".into(),
+            emote: false,
             mentions: Vec::new(),
         },
     );

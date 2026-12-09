@@ -499,7 +499,7 @@ struct RoomView: View {
             // that was only put back.
             let written = restored != now
             restored = nil
-            if written { store.typing(!now.isEmpty) }
+            if written { store.typing(now) }
         }
         .sheet(isPresented: $showingInfo) { RoomInfoView().environmentObject(store) }
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.item]) { result in
@@ -762,7 +762,7 @@ struct RoomView: View {
         replyTo = nil
         editing = nil
         mentioned = []
-        store.typing(false)
+        store.typing("")
     }
 }
 

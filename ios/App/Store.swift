@@ -421,7 +421,9 @@ final class Store: ObservableObject {
     }
     func loadOlder() { act("load_older") }
     func fold(_ key: String) { act("fold", ["key": key]) }
-    func typing(_ active: Bool) { act("typing", ["active": active]) }
+    /// The message box's text: Rust decides whether the room is told
+    /// that one writes (a message, not a command line).
+    func typing(_ text: String) { act("typing", ["text": text]) }
     /// Fetch an attachment, then show it (`.media` comes back).
     func openMedia(_ eventId: String) {
         fetchingMedia = eventId

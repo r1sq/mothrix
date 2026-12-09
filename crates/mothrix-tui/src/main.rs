@@ -22,8 +22,9 @@ mod ui;
 // What lives in `mothrix-core`, under the same paths as the terminal's own
 // modules.
 use mothrix_core::{
-    accounts, checking, client_state, codeblock, drafts, emoji, format, inline, languagetool,
-    matrix, message, model, room_settings, search, sections, sidebar, spell, update, verify,
+    accounts, checking, client_state, codeblock, composed, drafts, emoji, format, inline,
+    languagetool, matrix, message, model, room_settings, search, sections, sidebar, spell, update,
+    verify,
 };
 
 /// The version shown: "0.2.0", or with the commit for a build that is not
@@ -1562,16 +1563,24 @@ async fn snapshot(
                 let mut commands = Vec::new();
                 app.on_hit(app::HitAction::OpenRoom(room_id.clone()), &mut commands);
                 snapshot_effects(&mut app, &mut backend, &signin_tx, commands);
-                if let Some(text) = say.clone().filter(|_| !scripted) {
-                    backend.send(
-                        &app,
-                        Command::Send {
-                            room_id,
-                            thread: None,
-                            text,
-                            mentions: Vec::new(),
-                        },
-                    );
+                // Read as the message box reads it: "/me" sends an
+                // emote; a command is given as keys.
+                if let Some(said) = say.clone().filter(|_| !scripted) {
+                    match composed::Composed::of(&said) {
+                        composed::Composed::Message { text, emote } => backend.send(
+                            &app,
+                            Command::Send {
+                                room_id,
+                                thread: None,
+                                text,
+                                emote,
+                                mentions: Vec::new(),
+                            },
+                        ),
+                        _ => eprintln!(
+                            "--say: that is a command; it goes as keys: \"keys:/… <enter>\""
+                        ),
+                    }
                 }
             }
         }

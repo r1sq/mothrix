@@ -20,6 +20,7 @@ use mothrix_core::{
     checking,
     client_state::{ClientState, Opening, Taken},
     codeblock,
+    composed::{self, Composed},
     config::{Config, Shown},
     drafts::Drafts,
     emoji,
@@ -515,7 +516,10 @@ pub enum Action {
     AcceptInvitation {
         room: String,
     },
-    /// `mentions`: the people picked with @ (their names are in the text).
+    /// The message box's text, as typed (read by
+    /// [`Composed`]: a command line is carried out or refused, never
+    /// sent). `mentions`: the people picked with @ (their names are in
+    /// the text).
     Send {
         text: String,
         #[serde(default)]
@@ -576,8 +580,10 @@ pub enum Action {
     PreviewLink {
         url: String,
     },
+    /// The message box's text, at every change: whether the room is told
+    /// that someone writes is decided here ([`composed::typing`]).
     Typing {
-        active: bool,
+        text: String,
     },
     /// A recorded voice message (a file the app wrote): its length and
     /// loudness over time, 0 to 1.
@@ -885,19 +891,21 @@ pub struct Place {
 }
 
 impl Action {
-    /// Whether it goes into the conversation shown, and so only where
-    /// the app showed that one too ([`View::act_in`]). Every action says.
+    /// Whether it writes into the conversation shown, and so goes only
+    /// where the app showed that one too ([`View::act_in`]), and never
+    /// among the pinned messages. Every action says. A message box's
+    /// text does when it is a message, not when a command
+    /// ([`Composed`]).
     pub fn writes_into_conversation(&self) -> bool {
         match self {
-            Self::Send { .. }
-            | Self::Reply { .. }
-            | Self::Edit { .. }
+            Self::Send { text, .. } | Self::Reply { text, .. } => Composed::of(text).is_message(),
+            Self::Edit { .. }
             | Self::SendVoice { .. }
             | Self::Upload { .. }
             | Self::UploadPath { .. }
-            | Self::CreatePoll { .. }
-            | Self::PreviewLink { .. } => true,
-            Self::Open { .. }
+            | Self::CreatePoll { .. } => true,
+            Self::PreviewLink { .. }
+            | Self::Open { .. }
             | Self::OpenNeighbour { .. }
             | Self::ForwardTargets { .. }
             | Self::Mention { .. }
@@ -1098,6 +1106,8 @@ pub struct View {
     told_missing: bool,
     /// The push token this app registered (its pusher's key).
     push_token: Option<String>,
+    /// The open room was told that someone writes ([`Action::Typing`]).
+    typing: bool,
     shortcuts: Vec<Shortcut>,
     /// The settings of the rooms whose details came, by room key: what
     /// a change of them is checked against.
@@ -1157,6 +1167,7 @@ impl View {
             checking: checking::Checking::default(),
             checked_for: 0,
             told_missing: false,
+            typing: false,
             push_token: None,
             shortcuts: shortcuts(config),
         };
@@ -1424,6 +1435,61 @@ impl View {
         self.events.push(Event::Notice { text: text.into() });
     }
 
+    /// The app emptied its message box when it sent this, and it was not
+    /// sent: the text goes back to the box of `place` (an answer's and a
+    /// changed message's too, as a message).
+    fn give_back(&mut self, action: Action, place: &Place) {
+        if let (
+            Action::Send { text, .. } | Action::Reply { text, .. } | Action::Edit { text, .. },
+            Some(room),
+        ) = (action, place.room.clone())
+        {
+            self.events.push(Event::NotSent {
+                room,
+                thread: place.thread.clone(),
+                text,
+            });
+        }
+    }
+
+    /// The conversation shown, as an action names it.
+    fn place_shown(&self) -> Place {
+        Place {
+            room: self.state.open_room.clone(),
+            thread: self.state.open_thread.clone(),
+        }
+    }
+
+    /// A command line from the message box (`text` as typed, read by
+    /// [`Composed`]). What the screens have no button of their own for
+    /// in the box is carried out as the terminal does it: `/recover KEY`
+    /// (what the settings' "Enter recovery key" does, for the open
+    /// room's account). The rest is refused, and the text is given back
+    /// to be put right (or sent with `//`).
+    fn command(&mut self, text: &str, name: &str, argument: &str) -> Vec<Command> {
+        let key = argument.trim();
+        if name == "recover" && !key.is_empty() {
+            self.notice("Checking the recovery key…");
+            return vec![Command::Recover(key.to_owned())];
+        }
+        // Never a word of what may be a recovery key on the screen.
+        self.notice(match name.starts_with("recover") {
+            true => "Which recovery key? /recover KEY".to_owned(),
+            false => "No such command here (a message that starts with a slash: type //). \
+                      There are: /me, /recover."
+                .to_owned(),
+        });
+        let place = self.place_shown();
+        self.give_back(
+            Action::Send {
+                text: text.to_owned(),
+                mentions: Vec::new(),
+            },
+            &place,
+        );
+        Vec::new()
+    }
+
     /// The app got or lost the keyboard.
     pub fn focus(&mut self, focused: bool) {
         self.state.focused = focused;
@@ -1510,10 +1576,6 @@ impl View {
             self.keep_draft(place.room.as_deref(), place.thread.as_deref(), text);
             return Vec::new();
         }
-        if !action.writes_into_conversation() {
-            return self.act(action);
-        }
-        let same = self.state.open_room == place.room && self.state.open_thread == place.thread;
         // A link is looked up for the room its message was seen in (the
         // thread makes no difference to whom is asked), or not at all,
         // and without a word: nobody sent anything.
@@ -1523,22 +1585,13 @@ impl View {
                 false => Vec::new(),
             };
         }
+        if !action.writes_into_conversation() {
+            return self.act(action);
+        }
+        let same = self.state.open_room == place.room && self.state.open_thread == place.thread;
         if !same {
             self.notice("Not sent: another chat was opened meanwhile.");
-            // The app emptied its message box when it sent this: the
-            // text goes back to it (an answer's and a changed message's
-            // too, as a message).
-            if let (
-                Action::Send { text, .. } | Action::Reply { text, .. } | Action::Edit { text, .. },
-                Some(room),
-            ) = (action, place.room.clone())
-            {
-                self.events.push(Event::NotSent {
-                    room,
-                    thread: place.thread.clone(),
-                    text,
-                });
-            }
+            self.give_back(action, place);
             return Vec::new();
         }
         self.act(action)
@@ -1551,6 +1604,21 @@ impl View {
             account,
             command: Box::new(command),
         };
+        // The pinned messages are for reading: nothing is written there
+        // (it would not land where it seems to).
+        if self.state.pinned_view() && action.writes_into_conversation() {
+            self.notice("Back to the room to write: nothing is written among the pinned messages.");
+            let place = self.place_shown();
+            self.give_back(action, &place);
+            return Vec::new();
+        }
+        // A command line in the message box is carried out (or refused),
+        // never sent.
+        if let Action::Send { text, .. } | Action::Reply { text, .. } = &action
+            && let Composed::Command { name, argument } = Composed::of(text)
+        {
+            return self.command(text, &name, &argument);
+        }
         match action {
             Action::Open { room } => return self.open(room),
             Action::OpenNeighbour { down } => {
@@ -1594,24 +1662,23 @@ impl View {
                 return self.opened(opening);
             }
             Action::Send { text, mentions } => {
-                let text = text.trim();
-                match self.state.open_room.clone() {
-                    // Nothing is written among the pinned messages.
-                    Some(room) if !text.is_empty() && !self.state.pinned_view() => {
-                        let thread = self.state.open_thread.clone();
-                        // Sent: no draft of it is kept.
-                        self.keep_draft(Some(&room), thread.as_deref(), "");
-                        return vec![
-                            Command::Send {
-                                room_id: room,
-                                thread,
-                                text: text.to_owned(),
-                                mentions: message::mentions_kept(text, mentions),
-                            },
-                            Command::Typing(false),
-                        ];
-                    }
-                    _ => {}
+                if let (Some(room), Composed::Message { text, emote }) =
+                    (self.state.open_room.clone(), Composed::of(&text))
+                {
+                    let thread = self.state.open_thread.clone();
+                    // Sent: no draft of it is kept.
+                    self.keep_draft(Some(&room), thread.as_deref(), "");
+                    self.typing = false;
+                    return vec![
+                        Command::Send {
+                            room_id: room,
+                            thread,
+                            mentions: message::mentions_kept(&text, mentions),
+                            text,
+                            emote,
+                        },
+                        Command::Typing(false),
+                    ];
                 }
             }
             // What is done to a message needs its conversation.
@@ -1626,30 +1693,33 @@ impl View {
                 event_id,
                 text,
                 mentions,
-            } if !text.trim().is_empty() => {
-                let text = text.trim().to_owned();
-                let room = self.state.open_room.clone();
-                let thread = self.state.open_thread.clone();
-                self.keep_draft(room.as_deref(), thread.as_deref(), "");
-                return vec![Command::Reply {
-                    event_id,
-                    mentions: message::mentions_kept(&text, mentions),
-                    text,
-                }];
+            } => {
+                if let Composed::Message { text, emote } = Composed::of(&text) {
+                    let room = self.state.open_room.clone();
+                    let thread = self.state.open_thread.clone();
+                    self.keep_draft(room.as_deref(), thread.as_deref(), "");
+                    return vec![Command::Reply {
+                        event_id,
+                        mentions: message::mentions_kept(&text, mentions),
+                        text,
+                        emote,
+                    }];
+                }
             }
             Action::Edit {
                 event_id,
                 text,
                 mentions,
-            } if !text.trim().is_empty() => {
-                let text = text.trim().to_owned();
-                return vec![Command::Edit {
-                    event_id,
-                    mentions: message::mentions_kept(&text, mentions),
-                    text,
-                }];
+            } => {
+                if let Composed::Message { text, emote } = Composed::edited(&text) {
+                    return vec![Command::Edit {
+                        event_id,
+                        mentions: message::mentions_kept(&text, mentions),
+                        text,
+                        emote,
+                    }];
+                }
             }
-            Action::Reply { .. } | Action::Edit { .. } => {}
             Action::Delete { event_id } => return vec![Command::Delete { event_id }],
             Action::React { event_id, key } => {
                 if message::takes_emoji(&self.state.items, &event_id, &key) {
@@ -1820,9 +1890,15 @@ impl View {
                     return vec![Command::PreviewLink { room_id, url }];
                 }
             }
-            Action::Typing { active } => {
-                if self.state.prefs.typing_notices && self.state.open_room.is_some() {
-                    return vec![Command::Typing(active)];
+            // Again at every change while a message is written, so that
+            // it does not time out; once when that ends (as the terminal).
+            Action::Typing { text } => {
+                let writing = self.state.prefs.typing_notices
+                    && self.state.open_room.is_some()
+                    && composed::typing(&text);
+                let was_writing = std::mem::replace(&mut self.typing, writing);
+                if writing || was_writing {
+                    return vec![Command::Typing(writing)];
                 }
             }
             Action::SendVoice {
@@ -2151,6 +2227,7 @@ impl View {
                         self.tell_checked(false);
                         let mut commands = self.ask_avatars();
                         if changed.stop_typing {
+                            self.typing = false;
                             commands.push(Command::Typing(false));
                         }
                         return commands;
@@ -3328,6 +3405,221 @@ mod tests {
         }));
         view.act(Action::Close);
         assert!(view.state.typing.is_empty() && view.state.members.is_empty());
+    }
+
+    /// What a message box's text is decides what goes out: a message
+    /// (an emote with `/me`, a slash in front with `//`), a command
+    /// carried out or refused, never sent as a message.
+    #[test]
+    fn a_command_line_is_never_sent_as_a_message() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.take_events();
+        let is_sent = |commands: &[Command]| {
+            commands
+                .iter()
+                .any(|command| matches!(command, Command::Send { .. } | Command::Reply { .. }))
+        };
+        // The recovery key: as the settings' "Enter recovery key" does,
+        // from the room, an answer's box, a thread, another conversation
+        // than the one shown, and the pinned messages.
+        let recover = |view: &mut View, action: Action, place: &Place| {
+            let commands = view.act_in(action, place);
+            assert!(!is_sent(&commands), "{commands:?}");
+            assert!(
+                matches!(&commands[..], [Command::Recover(key)] if key == "EsTc 1234"),
+                "{commands:?}"
+            );
+            let events = view.take_events();
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, Event::NotSent { .. }))
+            );
+        };
+        let reply = |text: &str| Action::Reply {
+            event_id: "$1".into(),
+            text: text.into(),
+            mentions: Vec::new(),
+        };
+        recover(&mut view, send("/recover EsTc 1234"), &place("!a", None));
+        recover(&mut view, send("  /recover EsTc 1234 "), &place("!a", None));
+        recover(&mut view, reply("/recover EsTc 1234"), &place("!a", None));
+        recover(
+            &mut view,
+            send("/recover EsTc 1234"),
+            &place("work/!b", None),
+        );
+        view.act(Action::OpenPinned);
+        recover(
+            &mut view,
+            send("/recover EsTc 1234"),
+            &place("!a", Some(PINNED_VIEW)),
+        );
+        view.act(Action::CloseThread);
+        view.take_events();
+
+        // An emote, and a message that begins with a slash.
+        let sent = |view: &mut View, typed: &str| match &view
+            .act_in(send(typed), &place("!a", None))[..]
+        {
+            [Command::Send { text, emote, .. }, Command::Typing(false)] => (text.clone(), *emote),
+            other => panic!("{typed}: {other:?}"),
+        };
+        assert_eq!(sent(&mut view, "/me waves"), ("waves".into(), true));
+        assert_eq!(sent(&mut view, "//me waves"), ("/me waves".into(), false));
+        assert_eq!(sent(&mut view, "//hello"), ("/hello".into(), false));
+        assert!(matches!(
+            &view.act(reply("/me nods"))[..],
+            [Command::Reply { text, emote: true, .. }] if text == "nods"
+        ));
+        // An edit is text, whatever it starts with, but `/me`.
+        let edit = |text: &str| Action::Edit {
+            event_id: "$1".into(),
+            text: text.into(),
+            mentions: Vec::new(),
+        };
+        assert!(matches!(
+            &view.act(edit("//x"))[..],
+            [Command::Edit { text, emote: false, .. }] if text == "//x"
+        ));
+        assert!(matches!(
+            &view.act(edit("/me nods"))[..],
+            [Command::Edit { text, emote: true, .. }] if text == "nods"
+        ));
+
+        // Another command: refused, said, and given back to the box, as
+        // typed; a recovery key without its space is not said either.
+        view.take_events();
+        for typed in ["/foo bar", "/recover", "/recoverEsTc"] {
+            assert!(
+                view.act_in(send(typed), &place("!a", None)).is_empty(),
+                "{typed}"
+            );
+            let events = view.take_events();
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, Event::Notice { text }
+                    if !text.contains("EsTc") && !text.contains("bar"))),
+                "{events:?}"
+            );
+            assert!(
+                events.contains(&Event::NotSent {
+                    room: "!a".into(),
+                    thread: None,
+                    text: typed.into(),
+                }),
+                "{events:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_is_written_among_the_pinned_messages() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.act(Action::OpenPinned);
+        view.take_events();
+        let pinned = place("!a", Some(PINNED_VIEW));
+        for action in [
+            send("hello"),
+            send("/me waves"),
+            Action::Reply {
+                event_id: "$1".into(),
+                text: "yes".into(),
+                mentions: Vec::new(),
+            },
+            Action::Edit {
+                event_id: "$1".into(),
+                text: "fixed".into(),
+                mentions: Vec::new(),
+            },
+            Action::UploadPath {
+                path: "/tmp/x.png".into(),
+                caption: None,
+            },
+            Action::Upload {
+                name: "x.png".into(),
+                data: String::new(),
+                caption: None,
+            },
+            Action::SendVoice {
+                path: "/tmp/v.ogg".into(),
+                duration_ms: 1000,
+                waveform: Vec::new(),
+            },
+            Action::CreatePoll {
+                question: "Lunch?".into(),
+                answers: vec!["Yes".into(), "No".into()],
+                multiple: false,
+                hidden: false,
+            },
+        ] {
+            assert!(action.writes_into_conversation(), "{action:?}");
+            assert!(
+                view.act_in(action.clone(), &pinned).is_empty(),
+                "{action:?}"
+            );
+            assert!(
+                view.take_effects()
+                    .iter()
+                    .all(|effect| !matches!(effect, Effect::Upload { .. }))
+            );
+            let events = view.take_events();
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, Event::Notice { .. })),
+                "{action:?}: {events:?}"
+            );
+            // What was written in the box is given back.
+            if matches!(
+                action,
+                Action::Send { .. } | Action::Reply { .. } | Action::Edit { .. }
+            ) {
+                assert!(
+                    events
+                        .iter()
+                        .any(|event| matches!(event, Event::NotSent { .. })),
+                    "{action:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_room_is_told_while_a_message_is_written_not_a_command() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        let typing = |view: &mut View, text: &str| view.act(Action::Typing { text: text.into() });
+        // Again at every change while writing, so that it does not time
+        // out; once when it ends.
+        assert!(matches!(
+            typing(&mut view, "h")[..],
+            [Command::Typing(true)]
+        ));
+        assert!(matches!(
+            typing(&mut view, "hi")[..],
+            [Command::Typing(true)]
+        ));
+        assert!(matches!(
+            typing(&mut view, "/recover EsTc")[..],
+            [Command::Typing(false)]
+        ));
+        assert!(typing(&mut view, "/recover EsTc 1234").is_empty());
+        assert!(typing(&mut view, "   ").is_empty());
+        assert!(matches!(
+            typing(&mut view, "/me waves")[..],
+            [Command::Typing(true)]
+        ));
+        assert!(matches!(
+            typing(&mut view, "//x")[..],
+            [Command::Typing(true)]
+        ));
+        // Sent: no longer.
+        view.act(send("//x"));
+        assert!(typing(&mut view, "").is_empty());
     }
 
     #[test]
