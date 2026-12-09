@@ -175,6 +175,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "fn main() {}",
         "continues": false,
         "copy": "**Hello** _there_, see https://example.org\n\n```rust\nfn main() {}\n```",
         "edited": false,
@@ -237,6 +238,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "",
         "continues": false,
         "copy": "Yes!",
         "edited": false,
@@ -290,6 +292,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "",
         "continues": true,
         "copy": "photo.jpg",
         "edited": false,
@@ -334,6 +337,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "",
         "continues": true,
         "copy": "Lunch?\n- Pizza\n- Soup",
         "edited": false,
@@ -403,6 +407,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "",
         "continues": false,
         "copy": "Today",
         "edited": false,
@@ -909,5 +914,25 @@
       }
     ],
     "type": "problems"
+  },
+  {
+    "event_id": "$1",
+    "type": "edit_history",
+    "versions": [
+      {
+        "body": "helo",
+        "ts_ms": 1700000000000
+      },
+      {
+        "body": "hello",
+        "ts_ms": 1700000060000
+      }
+    ]
+  },
+  {
+    "end": 11,
+    "start": 6,
+    "text": "say **hello**",
+    "type": "formatted"
   }
 ]

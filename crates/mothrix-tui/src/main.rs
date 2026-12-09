@@ -6,7 +6,6 @@
 mod accounts_tests;
 mod app;
 mod config;
-mod format;
 mod input;
 mod keys;
 mod kitty;
@@ -22,7 +21,7 @@ mod ui;
 // What lives in `mothrix-core`, under the same paths as the terminal's own
 // modules.
 use mothrix_core::{
-    accounts, client_state, codeblock, emoji, inline, languagetool, matrix, message, model,
+    accounts, client_state, codeblock, emoji, format, inline, languagetool, matrix, message, model,
     room_settings, search, sections, sidebar, spell, update, verify,
 };
 

@@ -7704,6 +7704,58 @@
       "👏",
       "😀"
     ],
+    "formats": [
+      {
+        "example": "**word**",
+        "format": "bold",
+        "label": "Bold"
+      },
+      {
+        "example": "_word_",
+        "format": "italic",
+        "label": "Italic"
+      },
+      {
+        "example": "~~word~~",
+        "format": "strike",
+        "label": "Strikethrough"
+      },
+      {
+        "example": "`word`",
+        "format": "code",
+        "label": "Code"
+      },
+      {
+        "example": "``` line ```",
+        "format": "code_block",
+        "label": "Code block"
+      },
+      {
+        "example": "# line",
+        "format": "heading",
+        "label": "Heading"
+      },
+      {
+        "example": "> line",
+        "format": "quote",
+        "label": "Quote"
+      },
+      {
+        "example": "- line",
+        "format": "list",
+        "label": "List"
+      },
+      {
+        "example": "1. line",
+        "format": "numbered",
+        "label": "Numbered list"
+      },
+      {
+        "example": "[word](address)",
+        "format": "link",
+        "label": "Link"
+      }
+    ],
     "items": [
       {
         "blocks": [
@@ -7766,6 +7818,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "fn main() {}",
         "continues": false,
         "copy": "**Hello** _there_, see https://example.org\n\n```rust\nfn main() {}\n```",
         "edited": false,
@@ -7828,6 +7881,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "",
         "continues": false,
         "copy": "Yes!",
         "edited": false,
@@ -7881,6 +7935,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "",
         "continues": true,
         "copy": "photo.jpg",
         "edited": false,
@@ -7925,6 +7980,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "",
         "continues": true,
         "copy": "Lunch?\n- Pizza\n- Soup",
         "edited": false,
@@ -7994,6 +8050,7 @@
         "can_delete": false,
         "can_edit": false,
         "caption": "",
+        "code": "",
         "continues": false,
         "copy": "Today",
         "edited": false,

@@ -9,7 +9,8 @@
 import { effect, signal, Text, untracked, View } from "nsh";
 import { act, notice, openRoom, openThread, recoveryKey } from "./bridge";
 import { Conversation } from "./Conversation";
-import { EmojiPage, ForwardPage, PollPage } from "./Pages";
+import { toInsert } from "./Conversation";
+import { EditsPage, EmojiPage, ForwardPage, PollPage, TextPage } from "./Pages";
 import { RoomInfo } from "./RoomInfo";
 import { type Page, pagesFor, wentBack } from "./routes";
 import { SearchPage } from "./Search";
@@ -77,14 +78,20 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
     case "emoji":
       return (
         <EmojiPage
+          reaction={!!route.event_id}
           onPick={(emoji) => {
-            act("react", { event_id: route.event_id, key: emoji });
+            if (route.event_id) act("react", { event_id: route.event_id, key: emoji });
+            else toInsert.set(emoji);
             back();
           }}
         />
       );
     case "poll":
       return <PollPage onDone={back} />;
+    case "edits":
+      return <EditsPage event_id={route.event_id} />;
+    case "text":
+      return <TextPage body={route.body} />;
   }
 }
 

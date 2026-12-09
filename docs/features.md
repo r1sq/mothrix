@@ -124,6 +124,14 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - A format menu (`Alt+M`, `+ format`): bold, italic, strikethrough, code,
   code blocks, headings, quotes, lists and links for the word or line at
   the cursor
+- The iPhone app's nsh screens and the desktop GUI have the same: the
+  format button (`Aa`) beside the message box formats what is selected
+  (each selected line for headings, quotes and lists), or the word or
+  line at the cursor, by core's rules (`format::apply_to`); "Emoji" in
+  the `+` sheet puts one from the picker into the box (favourites first);
+  a message's menu has "Select text" (a page to select part of it and
+  copy), "Copy code", "Open link" and "Earlier versions"; long messages
+  fold as the setting says, with "Show more"
 - A double-click on a file or picture opens it
 - Spell checking while you type, several languages at once, offline
   (Hunspell); the languages chosen in the settings, where missing

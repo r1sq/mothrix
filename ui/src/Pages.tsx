@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // Pages a conversation opens above itself: forwarding a message into
-// another room, every emoji for a reaction, and a new poll. Rust checks
-// what is sent (a poll's answers, where a message may go).
+// another room, every emoji for a reaction or the message box, a new
+// poll, a message's earlier versions, and its text to select a part of.
+// Rust checks what is sent (a poll's answers, where a message may go).
 
-import { computed, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { Clipboard, computed, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { AlertDialog, Input, Switch } from "nsh/base";
-import { accounts, act, emojiGroups, favourites, place, rooms, type Room } from "./bridge";
+import { accounts, act, editHistory, emojiGroups, favourites, place, rooms, type Room } from "./bridge";
+import { clock, day } from "./format";
 import { Page } from "./Page";
 import { Group, Row } from "./Settings";
 import { header } from "./theme";
@@ -67,7 +69,7 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
 }
 
 /** Every emoji by group, found by its words; the favourites first. */
-export function EmojiPage(props: { onPick: (emoji: string) => void }) {
+export function EmojiPage(props: { reaction: boolean; onPick: (emoji: string) => void }) {
   const query = signal("");
   const cell = Math.floor((windowSize().width - 24) / 8);
   const shown = computed(() => {
@@ -85,7 +87,7 @@ export function EmojiPage(props: { onPick: (emoji: string) => void }) {
     ];
   });
   return (
-    <Page headerStyle={header()} title="Reaction" headerBackTitle="">
+    <Page headerStyle={header()} title={props.reaction ? "Reaction" : "Emoji"} headerBackTitle="">
       <View class="flex-1 bg-background">
         <View class="px-4 pt-3 pb-1">
           <Input
@@ -120,6 +122,66 @@ export function EmojiPage(props: { onPick: (emoji: string) => void }) {
             )
           }
         </Scroll>
+      </View>
+    </Page>
+  );
+}
+
+/** The versions of an edited message, newest first; asked from Rust. */
+export function EditsPage(props: { event_id: string }) {
+  editHistory.set(null);
+  act("edit_history", { event_id: props.event_id });
+  const versions = () => {
+    const told = editHistory();
+    return told?.event_id === props.event_id ? told.versions : null;
+  };
+  return (
+    <Page headerStyle={header()} title="Earlier versions" headerBackTitle="">
+      <Scroll class="flex-1 bg-background" contentClass="px-4 pb-12">
+        <View selectable>{() => {
+          const all = versions();
+          if (!all) return <Text class="pt-6 text-center text-muted-foreground">Loading…</Text>;
+          if (!all.length) return <Text class="pt-6 text-center text-muted-foreground">The versions could not be loaded.</Text>;
+          return all
+            .map((version, index) => (
+              <View class="pt-4 gap-1">
+                <Text class="text-[13px] text-muted-foreground">
+                  {index === 0 ? "As sent" : index === all.length - 1 ? "Now" : `Edit ${index}`} · {day(version.ts_ms)} {clock(version.ts_ms)}
+                </Text>
+                <View class="rounded-xl bg-card border border-border px-3.5 py-2.5">
+                  <Text class="text-[16px] leading-[21px] text-foreground">{version.body}</Text>
+                </View>
+              </View>
+            ))
+            .reverse();
+        }}</View>
+      </Scroll>
+    </Page>
+  );
+}
+
+/** A message's text to select a part of and copy it. */
+export function TextPage(props: { body: string }) {
+  const selected = signal("");
+  return (
+    <Page headerStyle={header()} title="Select text" headerBackTitle="">
+      <View class="flex-1 bg-background">
+        <Scroll class="flex-1" contentClass="px-4 pt-4 pb-12">
+          <View selectable onSelectionChange={({ text }) => selected.set(text)}>
+            <Text class="text-[17px] leading-[24px] text-foreground">{props.body}</Text>
+          </View>
+        </Scroll>
+        <View class="border-t border-border px-4 py-3">
+          {() => (
+            <View
+              role="button"
+              onPress={() => void Clipboard.writeText(selected() || props.body)}
+              class="h-11 rounded-xl bg-primary items-center justify-center"
+            >
+              <Text class="text-[16px] font-semibold text-primary-foreground">{selected() ? "Copy selection" : "Copy all"}</Text>
+            </View>
+          )}
+        </View>
       </View>
     </Page>
   );

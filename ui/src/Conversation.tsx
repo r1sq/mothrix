@@ -20,6 +20,7 @@ import {
   keyboardFrame,
   untracked,
   type InputRef,
+  type JSX,
   type ScrollEvent,
   type ScrollRef,
 } from "nsh";
@@ -27,6 +28,8 @@ import { AlertDialog, Input } from "nsh/base";
 import {
   act,
   favourites,
+  formats,
+  formatted,
   items,
   linkPreviews,
   members,
@@ -60,7 +63,16 @@ function keyOf(m: Message): string {
 }
 
 /** A page the conversation opens above itself. */
-export type Subpage = { name: "forward"; event_id: string } | { name: "emoji"; event_id: string } | { name: "poll" };
+export type Subpage =
+  | { name: "forward"; event_id: string }
+  // A reaction to `event_id`; without it, an emoji for the message box.
+  | { name: "emoji"; event_id?: string }
+  | { name: "poll" }
+  | { name: "edits"; event_id: string }
+  | { name: "text"; body: string };
+
+/** An emoji picked for the message box: the box that asked takes it. */
+export const toInsert = signal<string | null>(null);
 
 /** How wide the conversation is (its pane on the desktop, the window on
  * the iPhone), for the bubbles' widths. */
@@ -155,6 +167,37 @@ function Blocks(props: { blocks: Block[]; own: boolean }) {
   );
 }
 
+/** A message's text folded after the lines the preferences say
+ * (`long_messages`, 0: never), with "Show more" under it and "Show less"
+ * once open. Its height is measured as laid out, at the bubble's width. */
+function Folded(props: { children: JSX.Element }) {
+  const open = signal(false);
+  const height = signal(0);
+  const limit = () => (settings()?.prefs.long_messages ?? 0) * LINE;
+  const tall = () => limit() > 0 && height() > limit() + LINE / 2;
+  return (
+    <View>
+      {() => (
+        <View class="overflow-hidden" style={tall() && !open() ? { maxHeight: limit() } : undefined}>
+          <View class="shrink-0" onLayout={({ bounds }) => height.set(bounds.size.height)}>
+            {props.children}
+          </View>
+        </View>
+      )}
+      {() =>
+        tall() ? (
+          <Text role="button" onPress={() => open.set(!open())} class="pt-1 text-[13px] font-semibold opacity-80">
+            {open() ? "Show less" : "Show more"}
+          </Text>
+        ) : null
+      }
+    </View>
+  );
+}
+
+/** The height of a line of a message's text. */
+const LINE = 21;
+
 function Centered(props: { text: string; pill?: boolean }) {
   return (
     <View class="items-center px-6 py-2">
@@ -246,6 +289,10 @@ function Bubble(props: {
     if (can.thread) entries.push({ id: "thread", label: m.thread ? "Open thread" : "Reply in thread", icon: "bubble.left.and.bubble.right" });
     if (can.edit) entries.push({ id: "edit", label: "Edit", icon: "pencil" });
     if (can.copy) entries.push({ id: "copy", label: "Copy", icon: "doc.on.doc" });
+    if (can.copy && typeof m.kind === "string") entries.push({ id: "select", label: "Select text", icon: "selection.pin.in.out" });
+    if (can.copy_code) entries.push({ id: "code", label: "Copy code", icon: "chevron.left.forwardslash.chevron.right" });
+    if (can.open_link) entries.push({ id: "link", label: "Open link", icon: "link" });
+    if (can.history) entries.push({ id: "edits", label: "Earlier versions", icon: "clock.arrow.circlepath" });
     if (can.forward) entries.push({ id: "forward", label: "Forward…", icon: "arrowshape.turn.up.right" });
     if (can.open_media) entries.push({ id: "open", label: "Open", icon: "arrow.up.forward.square" });
     if (can.pin) entries.push({ id: "pin", label: m.pinned ? "Unpin" : "Pin", icon: m.pinned ? "pin.slash" : "pin" });
@@ -261,6 +308,12 @@ function Bubble(props: {
     else if (id === "edit") props.onMode({ edit: m });
     else if (id === "thread") act("open_thread", { event_id: m.event_id });
     else if (id === "copy") void Clipboard.writeText(m.copy);
+    else if (id === "select") props.onPage({ name: "text", body: m.copy });
+    else if (id === "code") void Clipboard.writeText(m.code);
+    else if (id === "link") {
+      const url = firstLink(m);
+      if (url) openUrl(url);
+    } else if (id === "edits") props.onPage({ name: "edits", event_id: m.event_id });
     else if (id === "open") openMedia(m.event_id);
     else if (id === "pin") act("toggle_pin", { event_id: m.event_id });
     else if (id === "delete") void confirmDelete(m);
@@ -314,7 +367,7 @@ function Bubble(props: {
                   <Text class={`line-clamp-2 text-[13px] ${faint}`}>{m.reply[1]}</Text>
                 </View>
               ) : null}
-              {m.kind === "Media" ? (
+              <Folded>{m.kind === "Media" ? (
                 <View role="button" onPress={() => openMedia(m.event_id)} class="flex-row items-center gap-2.5">
                   <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
                     <Text class="text-[18px]">{m.image ? "🖼" : m.voice ? "🎤" : "📄"}</Text>
@@ -330,7 +383,7 @@ function Bubble(props: {
                 <Blocks blocks={m.blocks} own={own} />
               ) : (
                 <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
-              )}
+              )}</Folded>
               {(() => {
                 const url = m.kind === "Text" || m.kind === "Notice" ? firstLink(m) : null;
                 return url ? <LinkCard url={url} own={own} /> : null;
@@ -529,7 +582,65 @@ function Composer(props: {
     box?.setSelection(0, untracked(text).length + untracked(composing).length);
     box?.insertText(value);
   };
+  // A text the box is given whole (a format's result); the box keeps its
+  // own text otherwise. It takes a value only when it differs from the
+  // one given before, so the same text again goes through what it holds
+  // now (typed since).
+  const given = signal<string | undefined>(undefined);
+  const give = (value: string) => {
+    if (untracked(given) === value) {
+      given.set(untracked(text) + untracked(composing));
+      setTimeout(() => given.set(value), 0);
+    } else {
+      given.set(value);
+    }
+    text.set(value);
+  };
   const height = signal(36);
+  // What is selected in the box (UTF-16 units), for a format.
+  let selection = { start: 0, end: 0 };
+  // This box asked for a format, or for an emoji from the picker: the
+  // answer is its own (the chat's box stays under a thread's).
+  let askedFormat = false;
+  let askedEmoji = false;
+  effect(() => {
+    const done = formatted();
+    if (!done || !askedFormat) return;
+    askedFormat = false;
+    untracked(() => {
+      // Focused first: the format sheet took the focus, and an input
+      // without it selects nothing (the text would go in after it).
+      box?.focus();
+      give(done.text);
+      setTimeout(() => box?.setSelection(done.start, done.end), 80);
+    });
+  });
+  effect(() => {
+    const emoji = toInsert();
+    if (!emoji || !askedEmoji) return;
+    askedEmoji = false;
+    untracked(() => {
+      toInsert.set(null);
+      box?.focus();
+      box?.setSelection(selection.start, selection.end);
+      box?.insertText(emoji);
+      act("used_emoji", { emoji });
+    });
+  });
+  const format = async () => {
+    const answer = await AlertDialog.show({
+      title: "Format",
+      description: "What is selected, or the word or line at the cursor.",
+      presentation: "actionSheet",
+      actions: [
+        ...formats().map((entry) => ({ id: entry.format, label: `${entry.label}   ${entry.example}` })),
+        { id: "cancel", label: "Cancel", role: "cancel" as const },
+      ],
+    });
+    if (!answer.action || answer.action === "cancel") return;
+    askedFormat = true;
+    act("format", { text: untracked(text) + untracked(composing), start: selection.start, end: selection.end, format: answer.action });
+  };
   // Who was completed with @: sent as mentioned while their name stays.
   let mentioned: Member[] = [];
   const recording = signal(false);
@@ -638,6 +749,7 @@ function Composer(props: {
             ]),
         { id: "file", label: "File" },
         { id: "poll", label: "Poll" },
+        { id: "emoji", label: "Emoji" },
         { id: "cancel", label: "Cancel", role: "cancel" as const },
       ],
     });
@@ -645,6 +757,10 @@ function Composer(props: {
     if (answer.action === "camera") void host.call("camera").catch(() => {});
     if (answer.action === "file") pickToSend("file");
     if (answer.action === "poll") props.onPage({ name: "poll" });
+    if (answer.action === "emoji") {
+      askedEmoji = true;
+      props.onPage({ name: "emoji" });
+    }
     if (answer.action === "voice") {
       // The host answers once the microphone records (or says why not).
       const started = await host.call<boolean>("voiceStart").catch(() => false);
@@ -696,8 +812,13 @@ function Composer(props: {
         <View role="button" onPress={attach} class="w-9 h-9 rounded-full items-center justify-center bg-muted">
           <Text class="text-[22px] leading-[24px] text-foreground">+</Text>
         </View>
+        <View role="button" accessibilityLabel="Format" onPress={() => void format()} class="w-9 h-9 rounded-full items-center justify-center bg-muted">
+          <Text class="text-[15px] font-semibold text-foreground">Aa</Text>
+        </View>
         <Input
           ref={(ref: InputRef) => (box = ref)}
+          testID="composer"
+          value={given()}
           multiline
           placeholder="Message"
           // On the desktop Enter sends (Shift+Enter: a new line); on the
@@ -708,6 +829,7 @@ function Composer(props: {
             text.set(value);
             tellWriting(value.length > 0);
           }}
+          onSelectionChange={(at: { start: number; end: number }) => (selection = at)}
           onCompositionChange={({ composing: now, text: held }: { composing: boolean; text: string }) =>
             composing.set(now ? held : "")
           }

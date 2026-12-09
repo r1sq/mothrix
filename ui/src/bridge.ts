@@ -119,6 +119,8 @@ export interface Message {
   body: string;
   /** What Copy takes: the text as Rust made it fit for a clipboard. */
   copy: string;
+  /** What Copy code takes: its code blocks; empty where it has none. */
+  code: string;
   /** It goes on under the name above it: sender and time are not shown again. */
   continues: boolean;
   /** A voice message. */
@@ -165,6 +167,8 @@ export interface Settings {
     unread_sections: string[];
     /** Beside a room in the list: "pictures", "initials" or "off". */
     avatars?: "pictures" | "initials" | "off";
+    /** Messages longer than this many lines are folded; 0: none. */
+    long_messages?: number;
   };
   sections: string[];
   account_filter: number | null;
@@ -254,6 +258,28 @@ export interface Problem {
 export interface Member {
   user_id: string;
   name: string;
+}
+
+/** A format of the message box's menu (Rust's `format::Format`). */
+export interface FormatEntry {
+  format: string;
+  label: string;
+  /** What it looks like as Markdown. */
+  example: string;
+}
+
+/** A version of an edited message: the first as sent, then each edit. */
+export interface Version {
+  ts_ms: number;
+  body: string;
+}
+
+/** The message box's text after a format, and what is selected then
+ * (UTF-16 units). */
+export interface Formatted {
+  text: string;
+  start: number;
+  end: number;
 }
 
 export interface EmojiGroup {
@@ -351,6 +377,12 @@ export const members = signal<Member[]>([]);
 /** Link previews by address: (title, description). */
 export const linkPreviews = signal<Record<string, [string, string]>>({});
 export const emojiGroups = signal<EmojiGroup[]>([]);
+/** The message box's formats, in the menu's order. */
+export const formats = signal<FormatEntry[]>([]);
+/** The versions of the message whose edits were asked for last. */
+export const editHistory = signal<{ event_id: string; versions: Version[] } | null>(null);
+/** The answer to the last `format`: the message box that asked takes it. */
+export const formatted = signal<Formatted | null>(null);
 export const verify = signal<Verify | null>(null);
 
 export function room(key: string | null): Room | undefined {
@@ -381,6 +413,7 @@ function handle(event: Event) {
         members.set(s.members ?? []);
         linkPreviews.set(s.link_previews ?? {});
         emojiGroups.set(s.emoji ?? []);
+        formats.set(s.formats ?? []);
         verify.set(s.verify ?? null);
       });
       break;
@@ -446,6 +479,12 @@ function handle(event: Event) {
     }
     case "favourites":
       favourites.set(event.emoji);
+      break;
+    case "edit_history":
+      editHistory.set({ event_id: event.event_id, versions: event.versions });
+      break;
+    case "formatted":
+      formatted.set({ text: event.text, start: event.start, end: event.end });
       break;
     case "notice":
       notice.set(event.text);

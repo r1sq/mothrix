@@ -79,6 +79,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `push.rs` | pushers: where the homeserver sends push notifications for phones (`mothrix pushers`, the iOS app) |
 | `store_key.rs` | the passphrase of an account's store, in the system keyring (`session.json` says `"store_key": "keyring"`), or handed over by the iPhone app from its Keychain (`"app"`) |
 | `folders.rs` | where mothrix keeps its files; an app (iOS) names one folder for all (`set_root`) |
+| `format.rs` | Markdown formats for the message box: at the cursor (`apply`, the terminal's format menu) or on a selection (`apply_to`, the app's screens) |
 | `toast.rs` | notifications on Windows (toasts) for both front ends, and registering mothrix's app id for them |
 | `art.rs` | the text moth (the start screen when pictures are off or there is no room), and which part of it takes which colour |
 | `sections.rs` | own sections: `OwnSections`, every change to them and their rules; in each account's account data (`de.tmrk.mothrix.sections`): an account's share, merging, `Sync` (used by `Accounts`), `Watch` (what of the store's content is news), `Said` (what an account says it stores) |
@@ -117,7 +118,6 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `ui.rs` | drawing; records the clickable regions (`app.hits`) while drawing |
 | `ui/conversation.rs` | the conversation's layout: messages as rows at a width, with click targets and picture rows (`Layout::of`, tested without a screen); `can_expand` |
 | `input.rs` | the text field |
-| `format.rs` | Markdown formats for the message box, at the cursor (the format menu) |
 | `keys.rs` | what each key does and where (`BINDINGS`: name, `Place`, built-in keys, words); `Keymap`, the keys as the config's `[keys]` leaves them (a key named there replaces the built-in ones, and is taken from others where both work); `bind`, a change from the keys dialog |
 | `theme.rs` | the core's themes (and the config's own) in ratatui colours |
 | `pictures.rs` | `Pictures`: the pictures on the terminal, which way they are drawn (`Graphics`), their rows in a layout (`drawn`), what to write to the terminal for them (kitty copies, the Sixel repaint) |

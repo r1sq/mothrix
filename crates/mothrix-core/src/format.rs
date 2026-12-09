@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Markdown formats for the message box (the format menu, `Alt+M`), applied
-//! where the cursor is, since a terminal gives programs no selection:
-//! around the word at the cursor, or at the start of its line. Applying a
-//! format that is there already takes it away again.
+//! Markdown formats for the message box (the terminal's format menu,
+//! `Alt+M`, and the app's), applied where the cursor is (a terminal gives
+//! programs no selection): around the word at the cursor, or at the start
+//! of its line; or to what is selected, where the app has a selection
+//! ([`apply_to`]). Applying a format that is there already takes it away
+//! again.
+
+use serde::{Deserialize, Serialize};
 
 /// One format of the menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Format {
     Bold,
     Italic,
@@ -105,6 +110,130 @@ pub fn apply(text: &str, cursor: usize, format: Format) -> (String, usize) {
         Format::CodeBlock => code_block(&chars, cursor),
         Format::Heading | Format::Quote | Format::List | Format::Numbered => {
             line_mark(&chars, cursor, format)
+        }
+    }
+}
+
+/// `text` with `format` applied to the selection `start..end` (in chars),
+/// and what is selected then: an inline format or a link around what is
+/// selected (taken away where it is around it already), a line format on
+/// each line of it, a code block around its lines. Without a selection,
+/// as [`apply`] at the cursor.
+pub fn apply_to(text: &str, start: usize, end: usize, format: Format) -> (String, usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let (start, end) = (
+        start.min(end).min(chars.len()),
+        end.max(start).min(chars.len()),
+    );
+    if start == end {
+        let (text, cursor) = apply(text, start, format);
+        return (text, cursor, cursor);
+    }
+    let inline = |mark: &str| {
+        let mark: Vec<char> = mark.chars().collect();
+        let n = mark.len();
+        let selected = &chars[start..end];
+        if selected.len() >= 2 * n && selected.starts_with(&mark) && selected.ends_with(&mark) {
+            // The marks are selected with it.
+            let inner = &selected[n..selected.len() - n];
+            let text = joined(&[&chars[..start], inner, &chars[end..]]);
+            return (text, start, end - 2 * n);
+        }
+        if start >= n && chars[start - n..start] == mark[..] && chars[end..].starts_with(&mark) {
+            // The marks are around it.
+            let text = joined(&[&chars[..start - n], selected, &chars[end + n..]]);
+            return (text, start - n, end - n);
+        }
+        let text = joined(&[&chars[..start], &mark, selected, &mark, &chars[end..]]);
+        (text, start + n, end + n)
+    };
+    match format {
+        Format::Bold => inline("**"),
+        Format::Italic => inline("_"),
+        Format::Strike => inline("~~"),
+        Format::Code => inline("`"),
+        Format::Link => {
+            let selected: String = chars[start..end].iter().collect();
+            let address = selected.starts_with("http://") || selected.starts_with("https://");
+            let new = if address {
+                format!("[]({selected})")
+            } else {
+                format!("[{selected}]()")
+            };
+            let at = if address {
+                start + 1
+            } else {
+                start + selected.chars().count() + 3
+            };
+            let new: Vec<char> = new.chars().collect();
+            (joined(&[&chars[..start], &new, &chars[end..]]), at, at)
+        }
+        Format::CodeBlock => {
+            let (first, _) = line_at(&chars, start);
+            let (_, last) = line_at(&chars, end);
+            let fence: Vec<char> = "```\n".chars().collect();
+            let close: Vec<char> = "\n```".chars().collect();
+            let text = joined(&[
+                &chars[..first],
+                &fence,
+                &chars[first..last],
+                &close,
+                &chars[last..],
+            ]);
+            (text, start + fence.len(), end + fence.len())
+        }
+        Format::Heading | Format::Quote | Format::List | Format::Numbered => {
+            // Each line, from the last up: what comes before stays where it is.
+            let mut text = chars.clone();
+            let mut lines = Vec::new();
+            let mut at = start;
+            loop {
+                let (line_start, line_end) = line_at(&text, at);
+                lines.push(line_start);
+                if line_end >= end || line_end >= text.len() {
+                    break;
+                }
+                at = line_end + 1;
+            }
+            // Whether the first line has the mark decides for all: taken
+            // away from each, or put on each.
+            let had = |line: &[char]| {
+                LINE_MARKS
+                    .iter()
+                    .find(|(_, mark)| line.starts_with(&mark.chars().collect::<Vec<_>>()))
+                    .map(|(kind, mark)| (*kind, mark.chars().count()))
+            };
+            let first_end = line_at(&text, lines[0]).1;
+            let off = had(&text[lines[0]..first_end]).map(|(kind, _)| kind) == Some(format);
+            let mark: Vec<char> = LINE_MARKS
+                .iter()
+                .find(|(kind, _)| *kind == format)
+                .map(|(_, mark)| mark.chars().collect())
+                .unwrap_or_default();
+            let (mut new_start, mut new_end) = (start, end);
+            for &line_start in lines.iter().rev() {
+                let line_end = line_at(&text, line_start).1;
+                let removed = had(&text[line_start..line_end]).map_or(0, |(_, n)| n);
+                let added = if off { 0 } else { mark.len() };
+                text.splice(
+                    line_start..line_start + removed,
+                    if off { Vec::new() } else { mark.clone() },
+                );
+                let shift = |at: usize| {
+                    if at <= line_start {
+                        at
+                    } else {
+                        at.max(line_start + removed) - removed + added
+                    }
+                };
+                new_start = if line_start == lines[0] {
+                    new_start.max(line_start + removed) - removed + added
+                } else {
+                    shift(new_start)
+                };
+                new_end = shift(new_end);
+            }
+            (text.into_iter().collect(), new_start, new_end)
         }
     }
 }
@@ -274,6 +403,51 @@ mod tests {
             at("text\nlet x| = 1;", Format::CodeBlock),
             "text\n```\nlet x| = 1;\n```"
         );
+    }
+
+    /// Apply to what is between `[` and `]` in `marked`; the result with
+    /// the selection marked again.
+    fn on(marked: &str, format: Format) -> String {
+        let start = marked.chars().position(|c| c == '[').unwrap();
+        let end = marked.chars().position(|c| c == ']').unwrap() - 1;
+        let text: String = marked.chars().filter(|c| *c != '[' && *c != ']').collect();
+        let (text, start, end) = apply_to(&text, start, end, format);
+        let mut chars: Vec<char> = text.chars().collect();
+        chars.insert(end, ']');
+        chars.insert(start, '[');
+        chars.into_iter().collect()
+    }
+
+    #[test]
+    fn a_selection_is_wrapped_and_unwrapped_whole() {
+        assert_eq!(
+            on("say [hello there] now", Format::Bold),
+            "say **[hello there]** now"
+        );
+        assert_eq!(
+            on("say **[hello there]** now", Format::Bold),
+            "say [hello there] now"
+        );
+        assert_eq!(
+            on("say [**hello there**] now", Format::Bold),
+            "say [hello there] now"
+        );
+        assert_eq!(on("[run it]", Format::Code), "`[run it]`");
+        // A link: the address to be typed, the cursor there.
+        assert_eq!(on("see [the docs]", Format::Link), "see [the docs]([])");
+        // Without a selection, as at the cursor.
+        assert_eq!(on("he[]llo", Format::Italic), "_hello_[]");
+    }
+
+    #[test]
+    fn a_line_format_marks_every_selected_line() {
+        assert_eq!(
+            on("o[ne\ntwo\nthr]ee", Format::List),
+            "- o[ne\n- two\n- thr]ee"
+        );
+        assert_eq!(on("- o[ne\n- two]", Format::List), "o[ne\ntwo]");
+        assert_eq!(on("> o[ne\ntwo]", Format::Numbered), "1. o[ne\n1. two]");
+        assert_eq!(on("a\n[b\nc]", Format::CodeBlock), "a\n```\n[b\nc]\n```");
     }
 
     #[test]

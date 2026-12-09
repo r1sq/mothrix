@@ -18,12 +18,15 @@ use base64::Engine;
 use mothrix_core::{
     accounts::{self, Account, Frontend},
     client_state::{ClientState, Opening, Taken},
+    codeblock,
     config::{Config, Shown},
     emoji,
+    format::{self, Format},
     matrix::{Command, PINNED_VIEW, Update},
     message::{self, Offered},
     model::{
         Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, RoomMember, SearchHit, VerifyState,
+        Version,
     },
     prefs::Prefs,
     room_list::Moved,
@@ -155,6 +158,19 @@ pub enum Event {
         thread: Option<String>,
         text: String,
     },
+    /// The versions of an edited message, the first as it was sent;
+    /// none where they could not be loaded.
+    EditHistory {
+        event_id: String,
+        versions: Vec<Version>,
+    },
+    /// The message box's text after a format (`format`), and what is
+    /// selected in it then (UTF-16 units).
+    Formatted {
+        text: String,
+        start: usize,
+        end: usize,
+    },
     /// The emoji to offer first, the user's favourites.
     Favourites {
         emoji: Vec<String>,
@@ -187,6 +203,9 @@ pub struct Message {
     /// What can be done to it, and what "copy" takes.
     pub can: Offered,
     pub copy: String,
+    /// What "copy code" takes: its code blocks, one after the other
+    /// (empty where it has none).
+    pub code: String,
     /// It goes on under the name above it ([`message::continues`]): its
     /// sender and time are not shown again.
     pub continues: bool,
@@ -251,6 +270,11 @@ impl Message {
             .map(|(item, continues)| {
                 let can = message::offered(item, in_thread);
                 let copy = message::copy_text(item);
+                let code = if can.copy_code {
+                    message::copyable(&codeblock::code_blocks(&item.body).join("\n\n"))
+                } else {
+                    String::new()
+                };
                 // Other people's words as the screens may draw them.
                 let item = Item {
                     sender_name: shown(&item.sender_name),
@@ -265,6 +289,7 @@ impl Message {
                 Self {
                     can,
                     copy,
+                    code,
                     continues,
                     sender_color: theme.sender_color(&item.sender_id).to_string(),
                     blocks: match item.kind {
@@ -326,6 +351,45 @@ pub struct Snapshot {
     pub favourites: Vec<String>,
     /// Every emoji, by group, for the picker.
     pub emoji: Vec<emoji::Group>,
+    /// The format menu of the message box, in its order.
+    pub formats: Vec<FormatEntry>,
+}
+
+/// A format of the message box's menu: what to send (`format`), its
+/// name, and what it looks like as Markdown.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FormatEntry {
+    pub format: Format,
+    pub label: String,
+    pub example: String,
+}
+
+fn formats() -> Vec<FormatEntry> {
+    Format::ALL
+        .into_iter()
+        .map(|format| FormatEntry {
+            format,
+            label: format.label().to_owned(),
+            example: format.example().to_owned(),
+        })
+        .collect()
+}
+
+/// `at` UTF-16 units into `text` (the app's offsets), in chars (core's).
+fn chars_at(text: &str, at: usize) -> usize {
+    let mut units = 0;
+    for (index, c) in text.chars().enumerate() {
+        if units >= at {
+            return index;
+        }
+        units += c.len_utf16();
+    }
+    text.chars().count()
+}
+
+/// `at` chars into `text`, in UTF-16 units.
+fn units_at(text: &str, at: usize) -> usize {
+    text.chars().take(at).map(char::len_utf16).sum()
 }
 
 /// What the app asks for.
@@ -619,6 +683,20 @@ pub enum Action {
     UsedEmoji {
         emoji: String,
     },
+    /// The earlier versions of an edited message of the open
+    /// conversation; answered with `edit_history`.
+    EditHistory {
+        event_id: String,
+    },
+    /// The message box's `text` with `format` applied to its selection
+    /// `start..end` (UTF-16 units; the same for the cursor alone);
+    /// answered with `formatted`.
+    Format {
+        text: String,
+        start: usize,
+        end: usize,
+        format: Format,
+    },
     Theme {
         name: String,
     },
@@ -706,6 +784,8 @@ impl Action {
             | Self::ShowHit { .. }
             | Self::Reveal { .. }
             | Self::UsedEmoji { .. }
+            | Self::EditHistory { .. }
+            | Self::Format { .. }
             | Self::Theme { .. } => false,
         }
     }
@@ -901,6 +981,7 @@ impl View {
             members: members_shown(&self.state.members),
             favourites: self.favourites(),
             emoji: emoji::groups(),
+            formats: formats(),
         }
     }
 
@@ -1180,6 +1261,25 @@ impl View {
                 return vec![Command::React { event_id, key }];
             }
             Action::UsedEmoji { emoji } => self.used_emoji(emoji),
+            Action::EditHistory { event_id } => {
+                if let Some(room_id) = self.state.open_room.clone() {
+                    return vec![Command::EditHistory { room_id, event_id }];
+                }
+            }
+            Action::Format {
+                text,
+                start,
+                end,
+                format,
+            } => {
+                let (start, end) = (chars_at(&text, start), chars_at(&text, end));
+                let (text, start, end) = format::apply_to(&text, start, end, format);
+                self.events.push(Event::Formatted {
+                    start: units_at(&text, start),
+                    end: units_at(&text, end),
+                    text,
+                });
+            }
             Action::Theme { name } => {
                 if let Some(found) = theme::find(&self.themes, &name) {
                     self.theme = found.clone();
@@ -1855,7 +1955,23 @@ impl Frontend for View {
             | Update::Members { .. }
             | Update::LinkPreview { .. } => {}
             // The app does not ask for them yet.
-            Update::EditHistory { .. } => {}
+            Update::EditHistory {
+                room_id,
+                event_id,
+                versions,
+            } => {
+                // Asked about the conversation shown: another room's is late.
+                if self.state.open_room.as_deref() == Some(room_id.as_str()) {
+                    let versions = versions
+                        .into_iter()
+                        .map(|version| Version {
+                            body: shown(&version.body),
+                            ..version
+                        })
+                        .collect();
+                    self.events.push(Event::EditHistory { event_id, versions });
+                }
+            }
             Update::Preview { event_id, preview } => {
                 if self.state.prefs.images != "off" && !preview.png.is_empty() {
                     let url = format!(
@@ -2309,6 +2425,27 @@ mod tests {
         let details = told.expect("the details");
         assert_eq!(details.name, "Finance");
         assert_eq!(details.members, [member("Amy", false)]);
+    }
+
+    #[test]
+    fn a_format_applies_to_the_selection_in_the_apps_units() {
+        let mut view = view();
+        // "🦋" is two UTF-16 units and one char.
+        let commands = view.act(Action::Format {
+            text: "🦋 hello there".into(),
+            start: 3,
+            end: 8,
+            format: Format::Bold,
+        });
+        assert!(commands.is_empty());
+        let formatted = view
+            .take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Formatted { text, start, end } => Some((text, start, end)),
+                _ => None,
+            });
+        assert_eq!(formatted, Some(("🦋 **hello** there".into(), 5, 10)));
     }
 
     #[test]
@@ -2816,12 +2953,30 @@ mod tests {
             Event::Problems {
                 problems: view.problems.clone(),
             },
+            Event::EditHistory {
+                event_id: "$1".into(),
+                versions: vec![
+                    Version {
+                        ts_ms: 1_700_000_000_000,
+                        body: "helo".into(),
+                    },
+                    Version {
+                        ts_ms: 1_700_000_060_000,
+                        body: "hello".into(),
+                    },
+                ],
+            },
+            Event::Formatted {
+                text: "say **hello**".into(),
+                start: 6,
+                end: 11,
+            },
         ]);
         // Every kind of event has to be among them. A new variant does
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its decoding in
         // `ios/App/Models.swift`).
-        const KINDS: usize = 25;
+        const KINDS: usize = 27;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -2848,6 +3003,8 @@ mod tests {
             Event::Avatar { .. } => 22,
             Event::Snapshot { .. } => 23,
             Event::Notify { .. } => 24,
+            Event::EditHistory { .. } => 25,
+            Event::Formatted { .. } => 26,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
