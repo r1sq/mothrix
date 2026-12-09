@@ -3,6 +3,16 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.13.1
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+0.13.0 was tagged but never released: its Windows builds failed. What it brings (below) comes with this release.
+
+### Fixed
+
+- **The Windows builds.** The SQLite that came with matrix-sdk 0.20 uses functions of Windows Vista and later, which the compiler of the release builds hides unless told the Windows version; it is now told Windows 10, which Rust needs anyway.
+
 ## 0.13.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.

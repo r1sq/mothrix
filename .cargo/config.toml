@@ -1,0 +1,7 @@
+# SQLite (bundled by libsqlite3-sys) calls Windows functions of Vista and
+# later (GetTickCount64). Older MinGW headers, as Ubuntu 22.04's that the
+# release builds use, declare them only when told the Windows version;
+# Rust's Windows targets need Windows 10 anyway. Only SQLite's C reads
+# this, and it reads the macro only when building for Windows.
+[env]
+LIBSQLITE3_FLAGS = "-D_WIN32_WINNT=0x0A00"
