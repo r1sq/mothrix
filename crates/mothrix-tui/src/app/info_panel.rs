@@ -12,10 +12,9 @@ use mothrix_core::prefs::Prefs;
 use super::{App, Focus, RoomInfo, RoomSettingsDialog};
 use crate::{app::InfoMode, matrix::Command};
 
-/// The narrowest and widest room list.
-pub const LIST_WIDTHS: (u16, u16) = (16, 60);
-/// The narrowest and widest panel.
-pub const PANEL_WIDTHS: (u16, u16) = (30, 80);
+/// The narrowest and widest room list, and panel (the settings' rows
+/// offer the same).
+pub use mothrix_core::pref_rows::{LIST_WIDTHS, PANEL_WIDTHS};
 /// What the conversation keeps beside the room list, at least.
 const CONVERSATION_BESIDE_LIST: u16 = 36;
 /// What it keeps beside the panel too: less, and the panel is not shown.

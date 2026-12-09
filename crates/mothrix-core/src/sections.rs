@@ -247,6 +247,40 @@ pub fn label(name: &str) -> &str {
     name.split_once('/').map_or(name, |(_, label)| label)
 }
 
+/// Whether the unread view lists an own section too, read or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unread {
+    /// Picked for it itself: taken out again with
+    /// `ClientState::keep_section_unread(name, false)`.
+    Picked,
+    /// Listed with its parent, which is picked: nothing to change here.
+    Inherited,
+    /// Not listed: picked with `keep_section_unread(name, true)`.
+    No,
+}
+
+/// One own section as every front end lists it for changing: what it is
+/// called, how deep it is, whether the unread view lists it, and which
+/// way it can move among its siblings. Renaming and removing are always
+/// offered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SectionRow {
+    /// Its whole name (`Parent/Name`), which a change names.
+    pub name: String,
+    /// What it is called under its parent.
+    pub label: String,
+    /// 0 for a section, 1 for a subsection.
+    pub depth: usize,
+    pub unread: Unread,
+    /// It can move up, or down, among the sections of its level under
+    /// the same parent ([`OwnSections::move_section`]).
+    pub up: bool,
+    pub down: bool,
+    /// How many rooms it holds itself.
+    pub rooms: usize,
+}
+
 /// The user's own sections over all accounts (rooms by their keys), in
 /// display order and always tidy: a subsection has its parent and comes
 /// right after it, and a section is there only while it holds a room or a
@@ -388,6 +422,40 @@ impl OwnSections {
             .map_or(section.rooms.len(), |at| at + usize::from(after));
         section.rooms.insert(at, room.to_owned());
         true
+    }
+
+    /// Every section as a row to change it by (see [`SectionRow`]); what
+    /// the unread view lists is `prefs`'.
+    pub fn rows(&self, prefs: &crate::prefs::Prefs) -> Vec<SectionRow> {
+        let siblings = |name: &str| -> Vec<&str> {
+            let parent = parent_name(name);
+            self.0
+                .iter()
+                .map(|section| section.name.as_str())
+                .filter(|other| parent_name(other) == parent)
+                .collect()
+        };
+        self.0
+            .iter()
+            .map(|section| {
+                let name = section.name.as_str();
+                let level = siblings(name);
+                let picked = prefs.unread_sections.iter().any(|kept| kept == name);
+                SectionRow {
+                    name: name.to_owned(),
+                    label: label(name).to_owned(),
+                    depth: usize::from(parent_name(name).is_some()),
+                    unread: match (picked, prefs.unread_keeps_section(name)) {
+                        (true, _) => Unread::Picked,
+                        (false, true) => Unread::Inherited,
+                        (false, false) => Unread::No,
+                    },
+                    up: level.first() != Some(&name),
+                    down: level.last() != Some(&name),
+                    rooms: section.rooms.len(),
+                }
+            })
+            .collect()
     }
 
     /// Swap the section `name` with its neighbour of the same level, up or
@@ -786,6 +854,72 @@ mod tests {
     /// Account 0 is "default" (no prefix), account 1 is "work/".
     fn prefixes() -> Vec<String> {
         vec![String::new(), "work/".into()]
+    }
+
+    #[test]
+    fn section_rows_say_what_the_unread_view_lists_and_where_each_can_move() {
+        let own = OwnSections::new(vec![
+            section("Work", &["!a"]),
+            section("Work/Clients", &["!b"]),
+            section("Work/Team", &["!c"]),
+            section("Family", &["!d", "!e"]),
+        ]);
+        let mut prefs = crate::prefs::Prefs {
+            unread_sections: vec!["Work".into()],
+            ..Default::default()
+        };
+        let rows = own.rows(&prefs);
+        let summary: Vec<(&str, &str, usize, Unread, bool, bool, usize)> = rows
+            .iter()
+            .map(|row| {
+                let SectionRow {
+                    name,
+                    label,
+                    depth,
+                    unread,
+                    up,
+                    down,
+                    rooms,
+                } = row;
+                (
+                    name.as_str(),
+                    label.as_str(),
+                    *depth,
+                    *unread,
+                    *up,
+                    *down,
+                    *rooms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("Work", "Work", 0, Unread::Picked, false, true, 1),
+                // The first subsection does not move up: past it is its
+                // parent, not a sibling.
+                (
+                    "Work/Clients",
+                    "Clients",
+                    1,
+                    Unread::Inherited,
+                    false,
+                    true,
+                    1
+                ),
+                ("Work/Team", "Team", 1, Unread::Inherited, true, false, 1),
+                ("Family", "Family", 0, Unread::No, true, false, 2),
+            ]
+        );
+        // A subsection picked itself is its own pick.
+        prefs.unread_sections = vec!["Work/Team".into()];
+        let unread: Vec<Unread> = own.rows(&prefs).iter().map(|row| row.unread).collect();
+        assert_eq!(unread, [Unread::No, Unread::No, Unread::Picked, Unread::No]);
+        // What the rows offer is what moving does.
+        let mut moved = own.clone();
+        assert!(!moved.move_section("Work/Clients", false));
+        assert!(!moved.move_section("Family", true));
+        assert!(moved.move_section("Work/Clients", true));
     }
 
     #[test]

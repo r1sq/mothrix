@@ -69,7 +69,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `composed.rs` | what the message box's text is, alike in every front end (`Composed`): a message as it goes out (its text, an emote with `/me`, one slash of `//` taken off), a command (`/name argument`) or nothing; an edit is text but for `/me` (`Composed::edited`). And what is asked of the box's text: may it be kept (`keepable`, no secret), is the room told that one writes (`typing`), from where it is checked (`words_from`), a message given back as it would be typed (`as_typed`) |
 | `forward.rs` | forwarding: what the copy of a message says (who wrote it, without the HTML it came with), and taking its file along to the homeserver of the account that sends the copy (`carry`) |
 | `prefs.rs` | `Prefs`: the preferences, with their defaults |
-| `keys.rs` | the keys the user can change: each one's name, where it works (`Place`), built-in keys and words (`BINDINGS`); keys by their canonical names (`canonical`), which may not be given (`refused`), and the config's `[keys]` resolved (`resolve`) for the terminal and the desktop GUI alike |
+| `pref_rows.rs` | the preferences as rows of a settings page, alike in every front end: each one's label, note (what to know first), group, where it shows (`FrontEnd`: terminal, desktop, iPhone; `DEFS`), what it is now in words and what it may become (`Kind`: a switch, choices, a number, text); `change`, a row's key and a value it offers made a change of `Prefs` (`ClientState::set_pref` goes by it); `WITHOUT_ROW`, the preferences no row changes |
+| `keys.rs` | the keys the user can change: each one's name, where it works (`Place`), built-in keys and words (`BINDINGS`); keys by their canonical names (`canonical`), which may not be given (`refused`), and the config's `[keys]` resolved (`resolve`) for the terminal and the desktop GUI alike; a key as the screen shows it (`label`: "Alt+↑") |
 | `config.rs` | the config file; `Shown` is what of the UI it keeps; the proxy rules (`proxy_rules`: the config's proxy or the environment's, each for what it is for, `NO_PROXY`) and the HTTP clients that go by them (`http_client_at` for what is not Matrix, `matrix_http_client` for the SDK) |
 | `omarchy.rs` | the colours of Omarchy's current theme (its `colors.toml`, Omarchy 4 and 3) as the theme `omarchy` (followed through `theme_files.rs`) |
 | `theme_files.rs` | the themes other programs keep, followed while running: Omarchy's, and each file in the themes folder (`~/.config/mothrix/themes/NAME.toml`, a `[[themes]]` entry without its name; Noctalia's template for it is in `packaging/noctalia/mothrix/`); `stamp` says when to read them again, `watch` (both front ends run it) reads them when it does |
@@ -87,7 +88,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `format.rs` | Markdown formats for the message box: at the cursor (`apply`, the terminal's format menu) or on a selection (`apply_to`, the app's screens) |
 | `toast.rs` | notifications on Windows (toasts) for both front ends, and registering mothrix's app id for them |
 | `art.rs` | the text moth (the start screen when pictures are off or there is no room), and which part of it takes which colour |
-| `sections.rs` | own sections: `OwnSections`, every change to them and their rules; in each account's account data (`de.tmrk.mothrix.sections`): an account's share, merging, `Sync` (used by `Accounts`), `Watch` (what of the store's content is news), `Said` (what an account says it stores) |
+| `sections.rs` | own sections: `OwnSections`, every change to them and their rules; each as a row to change it by (`rows`, `SectionRow`: how deep, whether the unread view lists it, picked or with its parent, which way it moves among its siblings); in each account's account data (`de.tmrk.mothrix.sections`): an account's share, merging, `Sync` (used by `Accounts`), `Watch` (what of the store's content is news), `Said` (what an account says it stores) |
 | `update.rs` | updates of the terminal client and the desktop GUI from GitHub releases: looking, checking the signed `release.json` against the built-in key (`release_key.pub`), downloading, putting the new program in place; `Build` says what a build may do |
 | `update/watch.rs` | the watcher of releases, for both programs: when to look (10 s after the start, then daily by the wall clock, polled every 15 minutes; while the preference wants it), what is known (`Known`) and told once, `/update` and the GUI's press (install, look first, or say why not), one install at a time, looked for again right before; `Watch` (the rules, time handed in) and `run` (with a `Clock` and `Releases` given in, tested with fake ones); the front ends word its `News` |
 | `checking.rs` | checking the message box, alike in both front ends: `Checking` keeps the text and cursor, when typing counts as paused (`PAUSE`), what LanguageTool was asked (`Request`, built from the preferences as they are; another server forgets what the last said) and answered (stale answers dropped, a failure said once), the words never marked and the room's names, the dictionaries; its `marks` (char ranges, with corrections) are what the front ends draw. Also `words.txt` (`read_words`, `remember_word`) and loading the dictionaries (`load`, `Loaded`) |
@@ -103,7 +104,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app.rs` | `App`: state, keys, mouse, slash commands |
 | `app/sidebar.rs` | the room list: lines ready to draw, and its cursor (`Cursor`: on a room or a header; a key about a room asks `room_under_cursor`) |
 | `app/overlay.rs` | which dialogs are open: the stack, keys and pasted text to the top one |
-| `app/settings.rs` | the settings dialog: one `Setting` per row |
+| `app/settings.rs` | the settings dialog: core's preference rows (`Setting::Pref`, by key) in the terminal's order, between its own rows (theme, keys, accounts, spelling languages); a change through `ClientState::set_pref`, and what the terminal does about it by what changed (`after_prefs`) |
 | `app/suggestions.rs` | the popup above the message box (commands, files, @, emoji, spelling) |
 | `app/select_text.rs` | copying part of a message: a drag over the conversation and a double-click on a word (on what `ui::draw` recorded of it, `ScreenText`), and the `v` dialog (`TextSelect`) |
 | `app/spell_languages.rs` | the spelling languages dialog (the settings' row): installed and downloadable dictionaries, ticking (`spell_languages`, a preference) and downloading; dictionaries loaded again at once (`Effect::LoadSpelling`) |
@@ -213,15 +214,24 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   written into the help's tables (`app/help.rs`); slash commands
   (`COMMANDS`) appear there by themselves.
 - **A new setting** is a field of `Prefs` with its default (`prefs.rs`;
-  `app.state.prefs` holds them, the config file stores them as they are) and
-  a `Setting` variant for its row (`app/settings.rs`; the compiler asks
-  for its label, value and change). Snapshot mode never saves the config.
-  The app's screens change one preference by its name in the config file
-  (`Action::SetPref`, `ClientState::set_pref`, which goes by
-  `Prefs::with`), so a new one needs nothing in Swift or TypeScript
-  until a screen shows it. What follows from a change (asked link
-  previews, typing notices) is `ClientState::prefs_changed`, which the
-  terminal's dialog calls too.
+  `app.state.prefs` holds them, the config file stores them as they are)
+  and its row in core's `pref_rows.rs`: a `Def` in `DEFS` (label, note,
+  group, the front ends it shows on) and its words and `Kind` in `row`
+  (a test fails for a field with neither a row nor a place in
+  `WITHOUT_ROW`). The terminal shows it once `Setting::ALL` names it
+  (`Setting::Pref("key")`, where it goes in its order; a test holds the
+  two lists to each other); the app's screens list every row they are
+  sent (`Settings::rows`, drawn by `ui/src/Settings.tsx`), so a new one
+  needs nothing in Swift or TypeScript. Every change, the terminal's
+  too, is `ClientState::set_pref` with the row's key and a value it
+  offers (`pref_rows::change`: a switch's other side, a choice's value,
+  the number, the typed text; then `Prefs::with`), which the screens
+  send as `Action::SetPref`. What follows from a change in every front
+  end (asked link previews, typing notices) is
+  `ClientState::prefs_changed`; what follows only in the terminal
+  (pictures drawn another way, spelling checked again, the room list
+  scrolled up) is `App::after_prefs`, by what differs. Snapshot mode
+  never saves the config.
 - **Effects.** Everything `App` wants done outside (commands that came
   up outside a key press, terminal sequences, notifications, clipboard,
   saving, quitting) is an `Effect` and leaves through `take_effects()`,
@@ -402,7 +412,11 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   own section tells `Folds`; never build a fold key elsewhere.
 - **Own sections change only through `OwnSections`** (names, subsections,
   tidying), in both front ends and in the sync's merge; the dialogs and
-  `View::act` only show what it says.
+  `View::act` only show what it says. What each section offers (moving
+  up or down among its siblings, the unread view's mark, inherited by a
+  subsection from its parent) is its `SectionRow` (`OwnSections::rows`),
+  which the terminal's sections dialog and the screens (`section_rows`)
+  draw.
 - **Own sections travel with the account.** The UI keeps one list over
   all accounts (room keys); `Accounts` holds `sections::Sync`, merges
   what an account stores (`Update::Sections`, read at the start and

@@ -667,7 +667,7 @@ mod tests {
         assert_eq!(app.state.prefs.unread_sections, ["Team"]);
         assert!(app.state.config_dirty);
         assert_eq!(
-            app.setting_value(crate::app::Setting::UnreadView),
+            app.setting_value(crate::app::Setting::Pref("unread_pinned")),
             "also Team"
         );
 

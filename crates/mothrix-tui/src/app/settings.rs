@@ -2,9 +2,15 @@
 
 //! The settings dialog: its rows, what each shows, and how it changes.
 //!
-//! A new setting is a new [`Setting`] variant, put into [`Setting::ALL`]
-//! where it should show; the compiler then asks for its label, value and
-//! change. Saving it is `config.rs`.
+//! The preferences' rows are core's (`pref_rows`: label, note, value and
+//! what a change sends); [`Setting::ALL`] puts them in the terminal's
+//! order, between the rows only the terminal has (theme, keys, accounts,
+//! the spelling languages' dialog). A change goes through core
+//! (`ClientState::set_pref`), and what the terminal does about it
+//! follows from what changed ([`App::after_prefs`]). Saving is
+//! `config.rs`.
+
+use mothrix_core::pref_rows::{self, FrontEnd, Kind, PrefRow};
 
 use super::*;
 
@@ -12,64 +18,41 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     Theme,
-    RoomOrder,
-    Pictures,
-    Notifications,
-    NotificationText,
-    SpellCheck,
     SpellLanguages,
-    RoomEvents,
-    MixedList,
-    UnreadView,
-    RoomListWidth,
-    InfoPanelWidth,
     Keys,
-    LongMessages,
-    LanguageToolServer,
-    LanguageToolLanguages,
-    LanguageToolUser,
-    LanguageToolKey,
     Accounts,
-    Spaces,
-    TypingNotices,
-    ReadReceipts,
-    LinkPreviews,
-    Proxy,
-    Updates,
+    /// A preference: its row's key in core's `pref_rows`.
+    Pref(&'static str),
 }
-
-const LONG_MESSAGE_LIMITS: [usize; 4] = [0, 8, 15, 30];
-
-const IMAGE_MODES: [&str; 5] = ["auto", "kitty", "sixel", "blocks", "off"];
 
 impl Setting {
     /// The rows in display order.
     pub const ALL: [Setting; 25] = [
         Self::Theme,
-        Self::RoomOrder,
-        Self::Pictures,
-        Self::Notifications,
-        Self::NotificationText,
-        Self::SpellCheck,
+        Self::Pref("sort"),
+        Self::Pref("images"),
+        Self::Pref("notifications"),
+        Self::Pref("notification_text"),
+        Self::Pref("spellcheck"),
         Self::SpellLanguages,
-        Self::RoomEvents,
-        Self::MixedList,
-        Self::UnreadView,
-        Self::RoomListWidth,
-        Self::InfoPanelWidth,
+        Self::Pref("room_events"),
+        Self::Pref("mixed_list"),
+        Self::Pref("unread_pinned"),
+        Self::Pref("room_list_width"),
+        Self::Pref("info_panel_width"),
         Self::Keys,
-        Self::LongMessages,
-        Self::LanguageToolServer,
-        Self::LanguageToolLanguages,
-        Self::LanguageToolUser,
-        Self::LanguageToolKey,
+        Self::Pref("long_messages"),
+        Self::Pref("languagetool_url"),
+        Self::Pref("languagetool_languages"),
+        Self::Pref("languagetool_username"),
+        Self::Pref("languagetool_api_key"),
         Self::Accounts,
-        Self::Spaces,
-        Self::TypingNotices,
-        Self::ReadReceipts,
-        Self::LinkPreviews,
-        Self::Proxy,
-        Self::Updates,
+        Self::Pref("spaces"),
+        Self::Pref("typing_notices"),
+        Self::Pref("read_receipts"),
+        Self::Pref("link_previews"),
+        Self::Pref("proxy"),
+        Self::Pref("updates"),
     ];
 
     /// The row at `index` in display order (the last for any beyond).
@@ -88,181 +71,71 @@ impl Setting {
     pub fn label(self) -> &'static str {
         match self {
             Self::Theme => "Theme",
-            Self::RoomOrder => "Room order",
-            Self::Pictures => "Pictures",
-            Self::Notifications => "Notifications",
-            Self::NotificationText => "Notifications show",
-            Self::SpellCheck => "Spell check",
             Self::SpellLanguages => "Spelling languages",
-            Self::RoomEvents => "Join and leave messages",
-            Self::MixedList => "Rooms and people",
-            Self::UnreadView => "Unread view",
-            Self::RoomListWidth => "Room list width",
-            Self::InfoPanelWidth => "Room info beside",
             Self::Keys => "Keys",
-            Self::LongMessages => "Long messages",
-            Self::LanguageToolServer => "LanguageTool server",
-            Self::LanguageToolLanguages => "LanguageTool languages",
-            Self::LanguageToolUser => "LanguageTool user",
-            Self::LanguageToolKey => "LanguageTool API key",
             Self::Accounts => "Accounts",
-            Self::Spaces => "Spaces",
-            Self::TypingNotices => "Typing notices",
-            Self::ReadReceipts => "Read receipts",
-            Self::LinkPreviews => "Link previews",
-            Self::Proxy => "Proxy",
-            Self::Updates => "Updates",
+            Self::Pref(key) => {
+                pref_rows::def_of(key, FrontEnd::Terminal).map_or(key, |def| def.label)
+            }
         }
     }
 
-    /// What to know before changing it, shown while the cursor is on it.
-    pub fn note(self) -> Option<&'static str> {
-        match self {
-            Self::LanguageToolServer => {
-                Some(" What you write is sent to this server to be checked. Empty: off.")
-            }
-            Self::LanguageToolLanguages => {
-                Some(" Like: de, en. Other languages are then never assumed. Empty: any.")
-            }
-            Self::LanguageToolUser => {
-                Some(" Only for the paid service (api.languagetoolplus.com): your e-mail.")
-            }
-            Self::LanguageToolKey => {
-                Some(" Only for the paid service: the API key from your account.")
-            }
-            Self::Accounts => Some(" Add an account, give one a name of its own, or sign one out."),
-            Self::Keys => Some(" Enter: give any key another, or none."),
-            Self::SpellLanguages => {
-                Some(" Enter: choose them, and get the dictionaries that are not installed.")
-            }
-            Self::Proxy => Some(
-                " Only where there is no direct way out, like http://proxy:3128. From the next start.",
+    /// What to know before changing it, shown while the cursor is on it:
+    /// core's note, and how to do it here.
+    pub fn note(self) -> Option<String> {
+        let (note, keys) = match self {
+            Self::Theme => (None, None),
+            Self::SpellLanguages => (
+                None,
+                Some("Enter: choose them, and get the dictionaries that are not installed."),
             ),
-            Self::LinkPreviews => Some(
-                " Your server fetches the pages, so it learns the links (also from encrypted rooms).",
+            Self::Keys => (None, Some("Enter: give any key another, or none.")),
+            Self::Accounts => (
+                None,
+                Some("Add an account, give one a name of its own, or sign one out."),
             ),
-            Self::Updates => {
-                Some(" GitHub sees where you ask from. /update installs a new release.")
-            }
-            Self::RoomListWidth => {
-                Some(" Also: drag its border, or Alt+Shift+← → in the room list.")
-            }
-            Self::InfoPanelWidth => Some(
-                " Alt+I or a click on the room's name opens it. Drag its border, or Alt+Shift+← → in it.",
+            Self::Pref(key) => (
+                pref_rows::def_of(key, FrontEnd::Terminal).and_then(|def| def.note),
+                match key {
+                    "sort" => Some("< > move a room in your sections."),
+                    "unread_pinned" => Some("u in the sections dialog (G)."),
+                    "updates" => Some("/update installs a new release."),
+                    _ => None,
+                },
             ),
-            Self::UnreadView => Some(
-                " Enter: pinned rooms in it or not. Own sections: u in the sections dialog (G).",
-            ),
-            Self::ReadReceipts => {
-                Some(" Enter: who read each message, only how many (for large rooms), or neither.")
-            }
-            Self::NotificationText => Some(
-                " The message: who wrote and its first line, also over a shared screen. Or only the room.",
-            ),
-            Self::Theme
-            | Self::RoomOrder
-            | Self::Pictures
-            | Self::Notifications
-            | Self::SpellCheck
-            | Self::RoomEvents
-            | Self::MixedList
-            | Self::LongMessages
-            | Self::Spaces
-            | Self::TypingNotices => None,
+        };
+        match (note, keys) {
+            (Some(note), Some(keys)) => Some(format!("{note} {keys}")),
+            (note, keys) => note.or(keys).map(str::to_owned),
         }
     }
-}
-
-/// A width two columns wider (narrower, going back).
-fn width_step(width: u16, forward: bool) -> u16 {
-    if forward {
-        width.saturating_add(2)
-    } else {
-        width.saturating_sub(2)
-    }
-}
-
-fn on_off(value: bool) -> String {
-    if value { "on" } else { "off" }.to_owned()
 }
 
 impl App {
-    /// What the unread view lists besides what is unread.
-    fn unread_view_setting(&self) -> String {
-        let prefs = &self.state.prefs;
-        let mut kept: Vec<&str> = Vec::new();
-        if prefs.unread_pinned {
-            kept.push("pinned");
-        }
-        // Own sections show in the mixed list only, and only those there.
-        if prefs.mixed_list {
-            kept.extend(
-                self.state
-                    .sections
-                    .iter()
-                    .map(|section| section.name.as_str())
-                    .filter(|name| prefs.unread_sections.iter().any(|kept| kept == name)),
-            );
-        }
-        if kept.is_empty() {
-            "only unread chats".to_owned()
-        } else {
-            format!("also {}", kept.join(", "))
-        }
+    /// The preference row `key` as it is now.
+    fn pref_row(&self, key: &str) -> Option<PrefRow> {
+        pref_rows::row_of(
+            key,
+            &self.state.prefs,
+            &self.state.sections,
+            FrontEnd::Terminal,
+        )
     }
-}
 
-/// The next of `choices` after `current` (before it, going back), round.
-fn step<T: PartialEq + Copy>(choices: &[T], current: T, forward: bool) -> T {
-    let count = choices.len();
-    let at = choices
-        .iter()
-        .position(|choice| *choice == current)
-        .unwrap_or(0);
-    choices[if forward { at + 1 } else { at + count - 1 } % count]
-}
-
-impl App {
     /// What a row of the settings dialog shows as its value.
     pub fn setting_value(&self, setting: Setting) -> String {
-        let shown = |on: bool, yes: &str, no: &str| if on { yes } else { no }.to_owned();
-        match setting {
-            Setting::Theme => self.themes.shown().name.to_string(),
-            Setting::RoomOrder => match self.state.prefs.sort {
-                mothrix_core::prefs::SortMode::Own => {
-                    "own (< > move a room in your sections)".to_owned()
-                }
-                sort => sort.label().to_owned(),
-            },
-            Setting::Pictures => match (self.state.prefs.images.as_str(), self.pictures.graphics) {
-                ("auto", Graphics::Kitty) => "auto (sharp, kitty graphics)".to_owned(),
-                ("auto", Graphics::Sixel) => "auto (sharp, sixel graphics)".to_owned(),
-                ("auto", _) => "auto (blocks)".to_owned(),
-                (other, _) => other.to_owned(),
-            },
-            Setting::Notifications => on_off(self.state.prefs.notifications),
-            Setting::NotificationText => shown(
-                self.state.prefs.notification_text,
-                "the message",
-                "only the room",
-            ),
-            Setting::SpellCheck => {
-                match (self.state.prefs.spellcheck, self.spell_languages.is_empty()) {
-                    (false, _) => "off".to_owned(),
-                    (true, true) => "on (no dictionary: see Spelling languages)".to_owned(),
-                    (true, false) => format!("on ({})", self.spell_languages.join(", ")),
-                }
-            }
+        let key = match setting {
+            Setting::Theme => return self.themes.shown().name.to_string(),
             Setting::Keys => {
                 let own = crate::keys::BINDINGS
                     .iter()
                     .filter(|binding| self.key_config.contains_key(binding.name))
                     .count();
-                match own {
+                return match own {
                     0 => "as built in".to_owned(),
                     1 => "one of your own".to_owned(),
                     own => format!("{own} of your own"),
-                }
+                };
             }
             Setting::SpellLanguages => {
                 let mut value = match &self.spell_languages[..] {
@@ -275,50 +148,8 @@ impl App {
                         self.spell_missing.join(", ")
                     ));
                 }
-                value + " · Enter to choose"
+                return value + " · Enter to choose";
             }
-            Setting::RoomEvents => shown(self.state.prefs.room_events, "shown", "hidden"),
-            Setting::MixedList => {
-                shown(self.state.prefs.mixed_list, "one list", "separate sections")
-            }
-            Setting::UnreadView => self.unread_view_setting(),
-            Setting::RoomListWidth => format!("{} columns", self.state.prefs.room_list_width),
-            Setting::InfoPanelWidth => format!(
-                "{} columns, {}",
-                self.state.prefs.info_panel_width,
-                if self.state.prefs.info_panel {
-                    "open"
-                } else {
-                    "closed"
-                }
-            ),
-            Setting::LongMessages if self.state.prefs.long_messages == 0 => {
-                "shown in full".to_owned()
-            }
-            Setting::LongMessages => {
-                format!("folded after {} lines", self.state.prefs.long_messages)
-            }
-            Setting::LanguageToolServer if self.state.prefs.languagetool_url.is_empty() => {
-                "not set".to_owned()
-            }
-            Setting::LanguageToolServer => self.state.prefs.languagetool_url.clone(),
-            Setting::LanguageToolLanguages
-                if self.state.prefs.languagetool_languages.is_empty() =>
-            {
-                "any (detected)".to_owned()
-            }
-            Setting::LanguageToolLanguages => self.state.prefs.languagetool_languages.join(", "),
-            Setting::LanguageToolUser if self.state.prefs.languagetool_username.is_empty() => {
-                "none (not needed)".to_owned()
-            }
-            Setting::LanguageToolUser => self.state.prefs.languagetool_username.clone(),
-            Setting::LanguageToolKey if self.state.prefs.languagetool_api_key.is_empty() => {
-                "none (not needed)".to_owned()
-            }
-            // Never shown again once entered.
-            Setting::LanguageToolKey => "set (hidden)".to_owned(),
-            Setting::Proxy if self.state.prefs.proxy.is_empty() => "none (direct)".to_owned(),
-            Setting::Proxy => self.state.prefs.proxy.clone(),
             Setting::Accounts => {
                 let names: Vec<&str> = self
                     .state
@@ -326,24 +157,25 @@ impl App {
                     .iter()
                     .map(|account| account.label.as_str())
                     .collect();
-                format!("{} · Enter to manage", names.join(", "))
+                return format!("{} · Enter to manage", names.join(", "));
             }
-            Setting::Spaces => shown(self.state.prefs.spaces, "group the room list", "not used"),
-            Setting::TypingNotices => shown(
-                self.state.prefs.typing_notices,
-                "others see when you write",
-                "not sent",
-            ),
-            Setting::ReadReceipts => match (
-                self.state.prefs.read_receipts,
-                self.state.prefs.read_receipts_count,
-            ) {
-                (false, _) => "hidden".to_owned(),
-                (true, false) => "names".to_owned(),
-                (true, true) => "how many".to_owned(),
+            Setting::Pref(key) => key,
+        };
+        let value = self.pref_row(key).map(|row| row.value).unwrap_or_default();
+        // What only the terminal knows: how it draws pictures, which
+        // dictionaries it loaded, what its updates found.
+        match key {
+            "images" if self.state.prefs.images == "auto" => match self.pictures.graphics {
+                Graphics::Kitty => "auto (sharp, kitty graphics)".to_owned(),
+                Graphics::Sixel => "auto (sharp, sixel graphics)".to_owned(),
+                _ => "auto (blocks)".to_owned(),
             },
-            Setting::LinkPreviews => shown(self.state.prefs.link_previews, "shown", "off"),
-            Setting::Updates => self.updates_setting(),
+            "spellcheck" if self.state.prefs.spellcheck => match &self.spell_languages[..] {
+                [] => "on (no dictionary: see Spelling languages)".to_owned(),
+                languages => format!("on ({})", languages.join(", ")),
+            },
+            "updates" => self.updates_setting(&value),
+            _ => value,
         }
     }
 
@@ -353,146 +185,110 @@ impl App {
         if let Some(settings) = self.overlays.get_mut::<SettingsDialog>() {
             settings.edit = None;
         }
-        let before = self.state.prefs.clone();
-        match setting {
-            Setting::Theme => self.step_theme(forward),
-            Setting::RoomOrder => {
-                // Four modes: going back is going forward three times.
-                self.state.prefs.sort = if forward {
-                    self.state.prefs.sort.next()
-                } else {
-                    self.state.prefs.sort.next().next().next()
-                };
-                self.sidebar_scroll = 0;
-            }
-            Setting::Pictures => {
-                let current = IMAGE_MODES
-                    .iter()
-                    .copied()
-                    .find(|mode| *mode == self.state.prefs.images)
-                    .unwrap_or(IMAGE_MODES[0]);
-                self.state.prefs.images = step(&IMAGE_MODES, current, forward).to_owned();
-                self.pictures.set_mode(&self.state.prefs.images);
-                self.notice =
-                    Some("The picture setting applies to pictures loaded from now on.".to_owned());
-            }
-            Setting::Notifications => {
-                self.state.prefs.notifications = !self.state.prefs.notifications
-            }
-            Setting::NotificationText => {
-                self.state.prefs.notification_text = !self.state.prefs.notification_text
-            }
-            Setting::SpellCheck => {
-                self.state.prefs.spellcheck = !self.state.prefs.spellcheck;
-                self.refresh_spelling();
-            }
-            Setting::RoomEvents => self.state.prefs.room_events = !self.state.prefs.room_events,
-            Setting::MixedList => self.toggle_mixed_list(),
-            Setting::UnreadView => {
-                self.state.prefs.unread_pinned = !self.state.prefs.unread_pinned;
-                self.keep_cursor_listed();
-            }
-            Setting::RoomListWidth => {
-                let (narrowest, widest) = super::info_panel::LIST_WIDTHS;
-                let prefs = &mut self.state.prefs;
-                prefs.room_list_width =
-                    width_step(prefs.room_list_width, forward).clamp(narrowest, widest);
-            }
-            Setting::InfoPanelWidth => {
-                let (narrowest, widest) = super::info_panel::PANEL_WIDTHS;
-                let prefs = &mut self.state.prefs;
-                prefs.info_panel_width =
-                    width_step(prefs.info_panel_width, forward).clamp(narrowest, widest);
-            }
-            Setting::LongMessages => {
-                self.state.prefs.long_messages = step(
-                    &LONG_MESSAGE_LIMITS,
-                    self.state.prefs.long_messages,
-                    forward,
-                );
-            }
+        let key = match setting {
+            Setting::Theme => return self.step_theme(forward),
             Setting::Accounts => return self.open_accounts(),
             Setting::SpellLanguages => return self.open_spell_languages(),
             Setting::Keys => return self.open_keys(),
-            Setting::LinkPreviews => {
-                self.state.prefs.link_previews = !self.state.prefs.link_previews;
-                self.ask_link_previews();
+            Setting::Pref(key) => key,
+        };
+        let Some(row) = self.pref_row(key) else {
+            return;
+        };
+        let value = match row.kind {
+            Kind::Switch { on } => serde_json::Value::Bool(!on),
+            Kind::Choice { choices } => {
+                let count = choices.len();
+                let at = choices.iter().position(|choice| choice.current);
+                let next = match at {
+                    Some(at) if forward => (at + 1) % count,
+                    Some(at) => (at + count - 1) % count,
+                    None => 0,
+                };
+                choices[next].value.clone()
             }
-            Setting::TypingNotices => {
-                self.state.prefs.typing_notices = !self.state.prefs.typing_notices
+            Kind::Number {
+                number,
+                step,
+                least,
+                most,
+            } => {
+                let step = if forward { step } else { -step };
+                serde_json::Value::from((number + step).clamp(least, most))
             }
-            // Names, then how many, then hidden.
-            Setting::ReadReceipts => {
-                const WAYS: [(bool, bool); 3] = [(true, false), (true, true), (false, false)];
-                let prefs = &mut self.state.prefs;
-                let now = (
-                    prefs.read_receipts,
-                    prefs.read_receipts && prefs.read_receipts_count,
-                );
-                (prefs.read_receipts, prefs.read_receipts_count) = step(&WAYS, now, forward);
-            }
-            Setting::Spaces => {
-                self.state.prefs.spaces = !self.state.prefs.spaces;
-                self.sidebar_scroll = 0;
-            }
-            Setting::Updates => self.state.prefs.updates = !self.state.prefs.updates,
-            Setting::LanguageToolServer
-            | Setting::LanguageToolLanguages
-            | Setting::LanguageToolUser
-            | Setting::LanguageToolKey
-            | Setting::Proxy => {
+            Kind::Text { text, .. } => {
                 let mut input = Input::default();
-                match setting {
-                    Setting::Proxy => input.set(&self.state.prefs.proxy),
-                    Setting::LanguageToolLanguages => {
-                        input.set(&self.state.prefs.languagetool_languages.join(", "))
-                    }
-                    Setting::LanguageToolUser => input.set(&self.state.prefs.languagetool_username),
-                    // The key is typed anew rather than shown.
-                    Setting::LanguageToolKey => {}
-                    _ => input.set(&self.state.prefs.languagetool_url),
-                }
+                // A secret is typed anew rather than shown (its text is
+                // empty).
+                input.set(&text);
                 if let Some(settings) = self.overlays.get_mut::<SettingsDialog>() {
                     settings.edit = Some(input);
                 }
                 return;
             }
-        }
-        self.prefs_changed(&before);
+        };
+        self.set_pref(key, value);
     }
 
-    /// The preferences changed here: what follows from that (see
-    /// [`ClientState::prefs_changed`]), as in every front end.
-    fn prefs_changed(&mut self, before: &mothrix_core::prefs::Prefs) {
+    /// Change the preference `key` through core, and do what follows.
+    pub(super) fn set_pref(&mut self, key: &str, value: serde_json::Value) {
+        let before = self.state.prefs.clone();
+        match self.state.set_pref(key, value, &self.spell_languages) {
+            Ok(changed) => self.after_prefs(&before, changed),
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
+    /// What the terminal does about preferences that are no longer
+    /// `before`, as core said (`changed`) and by what differs.
+    fn after_prefs(
+        &mut self,
+        before: &mothrix_core::prefs::Prefs,
+        changed: mothrix_core::client_state::PrefsChanged,
+    ) {
+        let now = self.state.prefs.clone();
         // Typing notices off: the open room hears that nobody writes.
-        if self.state.prefs_changed(before).stop_typing {
+        if changed.stop_typing {
             self.tell_typing();
+        }
+        if now.images != before.images {
+            self.pictures.set_mode(&now.images);
+            self.notice =
+                Some("The picture setting applies to pictures loaded from now on.".to_owned());
+        }
+        if (now.sort, now.spaces, now.mixed_list) != (before.sort, before.spaces, before.mixed_list)
+        {
+            self.sidebar_scroll = 0;
+        }
+        if now.unread_pinned != before.unread_pinned {
+            self.keep_cursor_listed();
+        }
+        if now.link_previews && !before.link_previews {
+            self.ask_link_previews();
+        }
+        // Checked again with what changed.
+        let checking = |prefs: &mothrix_core::prefs::Prefs| {
+            (
+                prefs.spellcheck,
+                prefs.languagetool_url.clone(),
+                prefs.languagetool_languages.clone(),
+                prefs.languagetool_username.clone(),
+                prefs.languagetool_api_key.clone(),
+            )
+        };
+        if checking(&now) != checking(before) {
+            self.refresh_spelling();
+        }
+        if now.proxy != before.proxy {
+            self.notice = Some("The proxy is used from the next start.".to_owned());
         }
     }
 
     /// Take what was typed for a setting.
     fn set_typed_setting(&mut self, setting: Setting, typed: String) {
-        let before = self.state.prefs.clone();
-        if setting == Setting::Proxy {
-            self.state.prefs.proxy = typed;
-            self.notice = Some("The proxy is used from the next start.".to_owned());
-            self.state.config_dirty = true;
-            return;
+        if let Setting::Pref(key) = setting {
+            self.set_pref(key, serde_json::Value::String(typed));
         }
-        let mut url = self.state.prefs.languagetool_url.clone();
-        match setting {
-            Setting::LanguageToolLanguages => {
-                let variants = crate::languagetool::preferred_variants(&self.spell_languages);
-                self.state.prefs.languagetool_languages =
-                    crate::languagetool::parse_languages(&typed, &variants);
-            }
-            Setting::LanguageToolUser => self.state.prefs.languagetool_username = typed,
-            Setting::LanguageToolKey => self.state.prefs.languagetool_api_key = typed,
-            _ => url = typed,
-        }
-        // Check again with what changed.
-        self.set_languagetool_url(url);
-        self.prefs_changed(&before);
     }
 
     pub(super) fn on_settings_key(&mut self, key: KeyEvent) {
@@ -558,11 +354,11 @@ mod tests {
                 Setting::Accounts => assert!(app.overlays.is_open::<AccountsDialog>()),
                 Setting::SpellLanguages => assert!(app.overlays.is_open::<SpellLanguages>()),
                 Setting::Keys => assert!(app.overlays.is_open::<KeysDialog>()),
-                Setting::LanguageToolServer
-                | Setting::LanguageToolLanguages
-                | Setting::LanguageToolUser
-                | Setting::LanguageToolKey
-                | Setting::Proxy => {
+                Setting::Pref("languagetool_url")
+                | Setting::Pref("languagetool_languages")
+                | Setting::Pref("languagetool_username")
+                | Setting::Pref("languagetool_api_key")
+                | Setting::Pref("proxy") => {
                     let settings = app.overlays.get::<SettingsDialog>();
                     assert!(settings.is_some_and(|s| s.edit.is_some()), "{setting:?}");
                 }
@@ -578,12 +374,52 @@ mod tests {
     }
 
     #[test]
+    fn the_dialog_has_every_row_core_gives_the_terminal() {
+        let app = App::new(theme::THEMES[0], "@me:x".into());
+        let core: Vec<&str> = pref_rows::rows(&app.state.prefs, &[], FrontEnd::Terminal)
+            .iter()
+            .map(|row| row.key)
+            .collect();
+        let mut here: Vec<&str> = Setting::ALL
+            .iter()
+            .filter_map(|setting| match setting {
+                Setting::Pref(key) => Some(*key),
+                _ => None,
+            })
+            .collect();
+        let mut core_sorted = core.clone();
+        core_sorted.sort_unstable();
+        here.sort_unstable();
+        assert_eq!(here, core_sorted);
+    }
+
+    #[test]
+    fn read_receipts_go_names_how_many_hidden_through_core() {
+        let mut app = App::new(theme::THEMES[0], "@me:x".into());
+        let receipts = Setting::Pref("read_receipts");
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen.push(app.setting_value(receipts));
+            app.change_setting(receipts, true);
+        }
+        assert_eq!(seen, ["names", "how many", "hidden"]);
+        assert_eq!(app.setting_value(receipts), "names");
+        // Hidden is hidden: not "how many" with receipts off.
+        app.change_setting(receipts, false);
+        let prefs = &app.state.prefs;
+        assert_eq!(
+            (prefs.read_receipts, prefs.read_receipts_count),
+            (false, false)
+        );
+    }
+
+    #[test]
     fn the_cursor_goes_round() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
         app.on_event(key(KeyCode::F(2)));
         app.on_event(key(KeyCode::Up));
         let cursor = app.overlays.get::<SettingsDialog>().map(|s| s.cursor);
-        assert_eq!(cursor, Some(Setting::Updates.index()));
+        assert_eq!(cursor, Some(Setting::Pref("updates").index()));
         app.on_event(key(KeyCode::Down));
         let cursor = app.overlays.get::<SettingsDialog>().map(|s| s.cursor);
         assert_eq!(cursor, Some(Setting::Theme.index()));
@@ -593,10 +429,10 @@ mod tests {
     fn a_proxy_is_typed_in_and_saved() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
         app.overlays.open(SettingsDialog {
-            cursor: Setting::Proxy.index(),
+            cursor: Setting::Pref("proxy").index(),
             edit: None,
         });
-        assert_eq!(app.setting_value(Setting::Proxy), "none (direct)");
+        assert_eq!(app.setting_value(Setting::Pref("proxy")), "none (direct)");
         app.on_event(key(KeyCode::Enter));
         for c in "http://p:3128".chars() {
             app.on_event(key(KeyCode::Char(c)));

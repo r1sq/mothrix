@@ -8367,12 +8367,291 @@
         "unread_sections": [],
         "updates": true
       },
+      "rows": [
+        {
+          "choices": [
+            {
+              "current": true,
+              "label": "recent",
+              "value": "recent"
+            },
+            {
+              "current": false,
+              "label": "name",
+              "value": "name"
+            },
+            {
+              "current": false,
+              "label": "unread",
+              "value": "unread"
+            },
+            {
+              "current": false,
+              "label": "own",
+              "value": "own"
+            }
+          ],
+          "group": "Room list",
+          "key": "sort",
+          "kind": "choice",
+          "label": "Room order",
+          "note": "Own: in your own sections as you moved the rooms, elsewhere recent first.",
+          "value": "recent"
+        },
+        {
+          "choices": [
+            {
+              "current": true,
+              "label": "pictures",
+              "value": "pictures"
+            },
+            {
+              "current": false,
+              "label": "initials",
+              "value": "initials"
+            },
+            {
+              "current": false,
+              "label": "nothing",
+              "value": "off"
+            }
+          ],
+          "group": "Room list",
+          "key": "avatars",
+          "kind": "choice",
+          "label": "Beside each chat",
+          "note": "Pictures: the room's, or in a direct chat the other person's; initials where there is none.",
+          "value": "pictures"
+        },
+        {
+          "choices": [
+            {
+              "current": true,
+              "label": "separate sections",
+              "value": false
+            },
+            {
+              "current": false,
+              "label": "one list",
+              "value": true
+            }
+          ],
+          "group": "Room list",
+          "key": "mixed_list",
+          "kind": "choice",
+          "label": "Rooms and people",
+          "note": null,
+          "value": "separate sections"
+        },
+        {
+          "group": "Room list",
+          "key": "spaces",
+          "kind": "switch",
+          "label": "Spaces",
+          "note": "The rooms of a space listed under its name.",
+          "on": true,
+          "value": "group the room list"
+        },
+        {
+          "choices": [
+            {
+              "current": true,
+              "label": "only unread chats",
+              "value": false
+            },
+            {
+              "current": false,
+              "label": "also pinned rooms",
+              "value": true
+            }
+          ],
+          "group": "Room list",
+          "key": "unread_pinned",
+          "kind": "choice",
+          "label": "Unread view",
+          "note": "Pinned rooms in it too, read or not. Own sections are picked for it in their own list.",
+          "value": "only unread chats"
+        },
+        {
+          "group": "Messages",
+          "key": "images",
+          "kind": "switch",
+          "label": "Pictures",
+          "note": "Those sent into a chat, and link previews' pictures; off, a picture is a file to open.",
+          "on": true,
+          "value": "shown"
+        },
+        {
+          "choices": [
+            {
+              "current": false,
+              "label": "shown in full",
+              "value": 0
+            },
+            {
+              "current": false,
+              "label": "folded after 8 lines",
+              "value": 8
+            },
+            {
+              "current": true,
+              "label": "folded after 15 lines",
+              "value": 15
+            },
+            {
+              "current": false,
+              "label": "folded after 30 lines",
+              "value": 30
+            }
+          ],
+          "group": "Messages",
+          "key": "long_messages",
+          "kind": "choice",
+          "label": "Long messages",
+          "note": "Folded after so many lines, with show more under them.",
+          "value": "folded after 15 lines"
+        },
+        {
+          "group": "Messages",
+          "key": "room_events",
+          "kind": "switch",
+          "label": "Join and leave messages",
+          "note": null,
+          "on": true,
+          "value": "shown"
+        },
+        {
+          "choices": [
+            {
+              "current": true,
+              "label": "names",
+              "value": "names"
+            },
+            {
+              "current": false,
+              "label": "how many",
+              "value": "count"
+            },
+            {
+              "current": false,
+              "label": "hidden",
+              "value": "off"
+            }
+          ],
+          "group": "Messages",
+          "key": "read_receipts",
+          "kind": "choice",
+          "label": "Read receipts",
+          "note": "Who read each message, only how many (for large rooms), or neither.",
+          "value": "names"
+        },
+        {
+          "group": "Messages",
+          "key": "typing_notices",
+          "kind": "switch",
+          "label": "Typing notices",
+          "note": null,
+          "on": true,
+          "value": "others see when you write"
+        },
+        {
+          "group": "Messages",
+          "key": "link_previews",
+          "kind": "switch",
+          "label": "Link previews",
+          "note": "Your server fetches the pages, so it learns the links (also from encrypted rooms).",
+          "on": false,
+          "value": "off"
+        },
+        {
+          "group": "Notifications",
+          "key": "notifications",
+          "kind": "switch",
+          "label": "Notifications",
+          "note": null,
+          "on": true,
+          "value": "on"
+        },
+        {
+          "group": "Writing",
+          "key": "spellcheck",
+          "kind": "switch",
+          "label": "Spell check",
+          "note": null,
+          "on": true,
+          "value": "on"
+        },
+        {
+          "group": "Writing",
+          "key": "languagetool_url",
+          "kind": "text",
+          "label": "LanguageTool server",
+          "list": false,
+          "note": "What you write is sent to this server to be checked. Empty: off.",
+          "placeholder": "https://lt.example.org",
+          "secret": false,
+          "text": "",
+          "value": "not set"
+        },
+        {
+          "group": "Writing",
+          "key": "languagetool_languages",
+          "kind": "text",
+          "label": "LanguageTool languages",
+          "list": true,
+          "note": "Like: de, en. Other languages are then never assumed. Empty: any.",
+          "placeholder": "de-DE, en-US",
+          "secret": false,
+          "text": "",
+          "value": "any (detected)"
+        },
+        {
+          "group": "Writing",
+          "key": "languagetool_username",
+          "kind": "text",
+          "label": "LanguageTool user",
+          "list": false,
+          "note": "Only for the paid service (api.languagetoolplus.com): your e-mail.",
+          "placeholder": "you@example.org",
+          "secret": false,
+          "text": "",
+          "value": "none (not needed)"
+        },
+        {
+          "group": "Writing",
+          "key": "languagetool_api_key",
+          "kind": "text",
+          "label": "LanguageTool API key",
+          "list": false,
+          "note": "Only for the paid service: the API key from your account.",
+          "placeholder": "API key",
+          "secret": true,
+          "text": "",
+          "value": "none (not needed)"
+        },
+        {
+          "group": "Connection",
+          "key": "proxy",
+          "kind": "text",
+          "label": "Proxy",
+          "list": false,
+          "note": "Only where there is no direct way out, like http://proxy:3128. From the next start.",
+          "placeholder": "http://proxy:3128 or socks5://…",
+          "secret": false,
+          "text": "",
+          "value": "none (direct)"
+        }
+      ],
+      "section_rows": [],
       "sections": [],
       "shortcuts": [
         {
           "does": "Quit",
           "keys": [
             "ctrl+q"
+          ],
+          "labels": [
+            "Ctrl+Q"
           ],
           "name": "quit"
         },
@@ -8381,12 +8660,18 @@
           "keys": [
             "ctrl+k"
           ],
+          "labels": [
+            "Ctrl+K"
+          ],
           "name": "find_room"
         },
         {
           "does": "Search messages",
           "keys": [
             "ctrl+f"
+          ],
+          "labels": [
+            "Ctrl+F"
           ],
           "name": "search"
         },
@@ -8396,6 +8681,10 @@
             "alt+s",
             "f2"
           ],
+          "labels": [
+            "Alt+S",
+            "F2"
+          ],
           "name": "settings"
         },
         {
@@ -8403,6 +8692,10 @@
           "keys": [
             "alt+a",
             "f3"
+          ],
+          "labels": [
+            "Alt+A",
+            "F3"
           ],
           "name": "accounts"
         },
@@ -8412,6 +8705,10 @@
             "alt+u",
             "f4"
           ],
+          "labels": [
+            "Alt+U",
+            "F4"
+          ],
           "name": "unread"
         },
         {
@@ -8419,6 +8716,10 @@
           "keys": [
             "alt+e",
             "f5"
+          ],
+          "labels": [
+            "Alt+E",
+            "F5"
           ],
           "name": "emoji"
         },
@@ -8428,12 +8729,19 @@
             "alt+m",
             "f6"
           ],
+          "labels": [
+            "Alt+M",
+            "F6"
+          ],
           "name": "format"
         },
         {
           "does": "The open room's info",
           "keys": [
             "alt+i"
+          ],
+          "labels": [
+            "Alt+I"
           ],
           "name": "room_info"
         },
@@ -8442,12 +8750,18 @@
           "keys": [
             "ctrl+t"
           ],
+          "labels": [
+            "Ctrl+T"
+          ],
           "name": "theme"
         },
         {
           "does": "The room above",
           "keys": [
             "alt+up"
+          ],
+          "labels": [
+            "Alt+↑"
           ],
           "name": "previous_room"
         },
@@ -8456,12 +8770,18 @@
           "keys": [
             "alt+down"
           ],
+          "labels": [
+            "Alt+↓"
+          ],
           "name": "next_room"
         },
         {
           "does": "To the newest message",
           "keys": [
             "ctrl+end"
+          ],
+          "labels": [
+            "Ctrl+End"
           ],
           "name": "bottom"
         }

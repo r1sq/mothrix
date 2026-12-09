@@ -22,9 +22,8 @@ mod ui;
 // What lives in `mothrix-core`, under the same paths as the terminal's own
 // modules.
 use mothrix_core::{
-    accounts, checking, client_state, codeblock, composed, drafts, emoji, format, inline,
-    languagetool, matrix, member, message, model, room_settings, search, sections, sidebar, spell,
-    update, verify,
+    accounts, checking, client_state, codeblock, composed, drafts, emoji, format, inline, matrix,
+    member, message, model, room_settings, search, sections, sidebar, spell, update, verify,
 };
 
 /// The version shown: "0.2.0", or with the commit for a build that is not

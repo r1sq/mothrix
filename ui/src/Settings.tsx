@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 //
-// Settings: the accounts (signing in and out), the theme, and the
-// switches. Rust keeps every preference; this page only shows and asks.
+// Settings: the accounts (signing in and out), the own sections, the
+// theme, and the preferences. Rust keeps every preference and sends each
+// as a row in its words (what it is, means and may become); this page
+// only draws the rows and asks.
 
 import { Clipboard, effect, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
-import { act, accounts, askPushers, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type Problem } from "./bridge";
+import { act, accounts, askPushers, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type PrefRow, type Problem, type SectionRow } from "./bridge";
 import { ask } from "./Ask";
 import { platform } from "./platform";
 import { Page } from "./Page";
@@ -75,15 +77,6 @@ async function accountActions(account: Account, index: number) {
     });
     if (key) act("recover", { account: index, key });
   }
-}
-
-/** A key as the terminal shows it: "Alt+S", "Ctrl+K", "F2", "Alt+↑". */
-function keyLabel(key: string): string {
-  const arrows: Record<string, string> = { up: "↑", down: "↓", left: "←", right: "→" };
-  return key
-    .split(/\+(?=.)/)
-    .map((part) => arrows[part] ?? (part.length === 1 ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
-    .join("+");
 }
 
 /** Where the homeserver sends the account's push notifications: asked
@@ -232,23 +225,27 @@ function ProblemRow(props: { problem: Problem; last: boolean }) {
   );
 }
 
-/** One own section: kept in the unread view or not, moved, renamed, removed. */
-async function sectionActions(name: string, index: number, count: number) {
-  const kept = settings()?.prefs.unread_sections.includes(name) ?? false;
+/** One own section: kept in the unread view or not (a subsection listed
+ * with its parent has nothing of its own to change), moved among its
+ * siblings, renamed, removed. What is offered is the row's. */
+async function sectionActions(row: SectionRow) {
+  const name = row.name;
   const answer = await AlertDialog.show({
     title: name,
+    description: row.unread === "inherited" ? "In the unread view with its section." : null,
     presentation: "actionSheet",
     actions: [
-      { id: "unread", label: kept ? "Not in the unread view" : "Also in the unread view" },
-      ...(index > 0 ? [{ id: "up", label: "Move up" }] : []),
-      ...(index < count - 1 ? [{ id: "down", label: "Move down" }] : []),
+      ...(row.unread === "picked" ? [{ id: "unread", label: "Not in the unread view" }] : []),
+      ...(row.unread === "no" ? [{ id: "unread", label: "Also in the unread view" }] : []),
+      ...(row.up ? [{ id: "up", label: "Move up" }] : []),
+      ...(row.down ? [{ id: "down", label: "Move down" }] : []),
       { id: "rename", label: "Rename…" },
       { id: "remove", label: "Remove", role: "destructive" as const },
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
   // This section alone: Rust keeps the others as they are now.
-  if (answer.action === "unread") act("keep_section_unread", { name, keep: !kept });
+  if (answer.action === "unread") act("keep_section_unread", { name, keep: row.unread === "no" });
   if (answer.action === "up") act("move_section", { name, down: false });
   if (answer.action === "down") act("move_section", { name, down: true });
   if (answer.action === "rename") {
@@ -294,73 +291,83 @@ export function AddAccount() {
   );
 }
 
-const switches: [string, string][] = [
-  ["notifications", "Notifications"],
-  // The desktop's only: the iPhone's come from its notification
-  // extension, and iOS has "Show Previews" for them.
-  ["notification_text", "Notifications show the message"],
-  ["read_receipts", "Read receipts"],
-  ["read_receipts_count", "Read receipts as a number"],
-  ["typing_notices", "Typing notices"],
-  ["room_events", "Joins and leaves"],
-  ["spaces", "Group rooms by space"],
-  ["mixed_list", "Rooms and people together"],
-  ["link_previews", "Link previews"],
-  ["unread_pinned", "Pinned rooms in the unread view"],
-  // The desktop's only: the iPhone app comes from the App Store.
-  ["updates", "Look for updates"],
-];
-
-/** The switches only the desktop has. */
-const desktopOnly = ["notification_text", "updates"];
-
-/** Lines after which a long message folds; 0: never. */
-const foldAfter = [0, 5, 10, 15, 20, 30, 50];
-
-/** A setting written in words: its value, or "none"; a press asks for
- * another (empty: none). `secret`: shown as set or not, never itself. */
-function TextSetting(props: { name: string; label: string; placeholder: string; description?: string; secret?: boolean; list?: boolean; last?: boolean }) {
-  const value = () => {
-    const raw = settings()?.prefs[props.name];
-    return Array.isArray(raw) ? raw.join(", ") : String(raw ?? "");
-  };
-  const change = async () => {
-    const typed = await ask({
-      title: props.label,
-      description: props.description,
-      placeholder: props.placeholder,
-      value: props.secret ? "" : value(),
-      secret: props.secret,
-    });
-    if (typed === null) return;
-    const given = props.list ? typed.split(/[\s,]+/).filter(Boolean) : typed;
-    act("set_pref", { name: props.name, value: given });
-  };
-  return () => {
-    const shown = value();
-    return (
-      <Row
-        label={props.label}
-        value={shown ? (props.secret ? "set" : shown) : "none"}
-        onPress={() => void change()}
-        last={props.last}
-      />
-    );
-  };
+/** A row's change: its key, and a value it offers (a choice's, a
+ * switch's other side, the text typed). */
+function setPref(row: PrefRow, value: unknown) {
+  act("set_pref", { name: row.key, value });
 }
 
-const sortModes: [string, string][] = [
-  ["recent", "Newest first"],
-  ["name", "By name"],
-  ["unread", "Unread first"],
-  ["own", "Your own order"],
-];
+/** What a press on a row does: a choice picked from a sheet, a text
+ * typed in the dialog the screens draw. A switch has its own. */
+async function changePref(row: PrefRow) {
+  if (row.kind === "choice") {
+    const answer = await AlertDialog.show({
+      title: row.label,
+      description: row.note,
+      presentation: "actionSheet",
+      actions: [
+        ...row.choices.map((choice, at) => ({ id: String(at), label: `${choice.current ? "✓ " : ""}${choice.label}` })),
+        { id: "cancel", label: "Cancel", role: "cancel" as const },
+      ],
+    });
+    const choice = answer.action && answer.action !== "cancel" ? row.choices[Number(answer.action)] : undefined;
+    if (choice && !choice.current) setPref(row, choice.value);
+  }
+  if (row.kind === "text") {
+    const typed = await ask({
+      title: row.label,
+      description: row.note ?? undefined,
+      placeholder: row.placeholder,
+      value: row.text,
+      secret: row.secret,
+    });
+    if (typed !== null) setPref(row, typed);
+  }
+}
 
-const avatarModes: [string, string][] = [
-  ["pictures", "Pictures"],
-  ["initials", "Initials"],
-  ["off", "Nothing"],
-];
+/** One preference as Rust sent it: its label, what it is now, and its
+ * note under them. */
+function PrefRowView(props: { row: PrefRow; last: boolean }) {
+  const row = props.row;
+  return (
+    <View
+      role={row.kind === "switch" ? undefined : "button"}
+      onPress={row.kind === "switch" ? undefined : () => void changePref(row)}
+      class={`gap-0.5 px-4 py-2.5 min-h-[48px] justify-center ${row.kind === "switch" ? "" : "active:bg-accent"} ${
+        props.last ? "" : "border-b border-border/60"
+      }`}
+    >
+      <View class="flex-row items-center gap-3">
+        <Text class="flex-1 text-[17px] text-foreground">{row.label}</Text>
+        {row.kind === "switch" ? (
+          <Switch
+            checked={row.on}
+            onChange={() => setPref(row, !row.on)}
+            accessibilityLabel={row.label}
+            hitSlop={8}
+            trackClass="w-[51px] h-[31px] rounded-full p-[2px] bg-muted checked:bg-primary transition-colors duration-200"
+            thumbClass="w-[27px] h-[27px] rounded-full bg-white shadow-sm checked:translate-x-5 transition-transform duration-200"
+          />
+        ) : (
+          <Text class="text-[17px] text-muted-foreground line-clamp-1">{row.value}</Text>
+        )}
+      </View>
+      {row.kind === "switch" ? <Text class="text-[13px] text-muted-foreground">{row.value}</Text> : null}
+      {row.note ? <Text class="text-[13px] text-muted-foreground">{row.note}</Text> : null}
+    </View>
+  );
+}
+
+/** The rows of a group, in Rust's order, under its heading. */
+function groups(rows: PrefRow[]): [string, PrefRow[]][] {
+  const all: [string, PrefRow[]][] = [];
+  for (const row of rows) {
+    const group = all.find(([title]) => title === row.group);
+    if (group) group[1].push(row);
+    else all.push([row.group, [row]]);
+  }
+  return all;
+}
 
 export function SettingsPage() {
   const adding = signal(false);
@@ -371,11 +378,6 @@ export function SettingsPage() {
     if (count > known) adding.set(false);
     known = count;
   });
-  const prefs = () => settings()?.prefs;
-  const toggle = (key: string) => {
-    const current = prefs();
-    if (current) act("set_pref", { name: key, value: !current[key] });
-  };
   return (
     <Page headerStyle={header()} title="Settings" headerBackTitle="mothrix">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
@@ -403,17 +405,19 @@ export function SettingsPage() {
           }
         </Group>
         {() => {
-          const sections = settings()?.sections ?? [];
+          const sections = settings()?.section_rows ?? [];
           if (!sections.length) return null;
-          const kept = settings()?.prefs.unread_sections ?? [];
           return (
-            <Group title="Own sections" footer={`● also in the unread view. Rooms go into a section from their menu in the list (${onDesktop() ? "right click" : "long press"}).`}>
-              {sections.map((name, index) => (
+            <Group title="Own sections" footer={`● also in the unread view (dim: with its section). Rooms go into a section from their menu in the list (${onDesktop() ? "right click" : "long press"}).`}>
+              {sections.map((row, index) => (
                 <Row
-                  label={`${kept.includes(name) ? "● " : ""}${name}`}
-                  onPress={() => void sectionActions(name, index, sections.length)}
+                  label={`${row.depth ? "└ " : ""}${row.label}`}
+                  onPress={() => void sectionActions(row)}
                   last={index === sections.length - 1}
                 >
+                  {row.unread === "no" ? null : (
+                    <Text class={`text-[15px] ${row.unread === "picked" ? "text-primary" : "text-muted-foreground"}`}>●</Text>
+                  )}
                   <Text class="text-muted-foreground text-[17px]">›</Text>
                 </Row>
               ))}
@@ -429,114 +433,15 @@ export function SettingsPage() {
             ))
           }
         </Group>
-        <Group title="Beside each chat" footer="Pictures: the room's, or in a direct chat the other person's; initials where there is none.">
-          {() =>
-            avatarModes.map(([mode, label], index) => (
-              <Row
-                label={label}
-                onPress={() => act("set_pref", { name: "avatars", value: mode })}
-                last={index === avatarModes.length - 1}
-              >
-                {(prefs()?.avatars ?? "pictures") === mode ? <Text class="text-primary text-[17px]">✓</Text> : null}
-              </Row>
-            ))
-          }
-        </Group>
-        <Group title="Order of chats" footer="Your own order: in your own sections, as you moved the rooms (from a room's menu in the list); elsewhere newest first.">
-          {() =>
-            sortModes.map(([mode, label], index) => (
-              <Row
-                label={label}
-                onPress={() => act("set_pref", { name: "sort", value: mode })}
-                last={index === sortModes.length - 1}
-              >
-                {(prefs()?.sort ?? "recent") === mode ? <Text class="text-primary text-[17px]">✓</Text> : null}
-              </Row>
-            ))
-          }
-        </Group>
-        <Group title="Chats">
-          {() =>
-            switches
-              .filter(([key]) => !desktopOnly.includes(key) || onDesktop())
-              .map(([key, label], index, shown) => (
-              <Row label={label} last={index === shown.length - 1}>
-                <Switch
-                  checked={!!prefs()?.[key]}
-                  onChange={() => toggle(key)}
-                  accessibilityLabel={label}
-                  hitSlop={8}
-                  trackClass="w-[51px] h-[31px] rounded-full p-[2px] bg-muted checked:bg-primary transition-colors duration-200"
-                  thumbClass="w-[27px] h-[27px] rounded-full bg-white shadow-sm checked:translate-x-5 transition-transform duration-200"
-                />
-              </Row>
-            ))
-          }
-        </Group>
-        <Group title="Messages" footer="Pictures: those sent into a chat, and link previews' pictures; off, a picture is a file to open.">
-          {() => (
-            <Row label="Pictures in chats">
-              <Switch
-                checked={prefs()?.images !== "off"}
-                onChange={() => act("set_pref", { name: "images", value: prefs()?.images === "off" ? "auto" : "off" })}
-                accessibilityLabel="Pictures in chats"
-                hitSlop={8}
-                trackClass="w-[51px] h-[31px] rounded-full p-[2px] bg-muted checked:bg-primary transition-colors duration-200"
-                thumbClass="w-[27px] h-[27px] rounded-full bg-white shadow-sm checked:translate-x-5 transition-transform duration-200"
-              />
-            </Row>
-          )}
-          {() => {
-            // Rust's, with its default; none before the settings came.
-            const lines = prefs()?.long_messages;
-            return (
-              <Row
-                label="Long messages"
-                value={lines === undefined ? undefined : lines ? `folded after ${lines} lines` : "in full"}
-                onPress={async () => {
-                  const answer = await AlertDialog.show({
-                    title: "Long messages",
-                    description: "Folded after so many lines, with Show more under them.",
-                    presentation: "actionSheet",
-                    actions: [
-                      ...foldAfter.map((n) => ({ id: String(n), label: n ? `After ${n} lines` : "Never: in full" })),
-                      { id: "cancel", label: "Cancel", role: "cancel" as const },
-                    ],
-                  });
-                  if (answer.action && answer.action !== "cancel") act("set_pref", { name: "long_messages", value: Number(answer.action) });
-                }}
-                last
-              />
-            );
-          }}
-        </Group>
-        <Group
-          title="Writing"
-          footer={`${onDesktop() ? "Spelling: the dictionaries the settings name, else your system's language and US English." : "Spelling: the iPhone's own, as you type."} LanguageTool: a server you name checks grammar and style; what you write is sent to it.`}
-        >
-          {() => (
-            <Row label="Check spelling">
-              <Switch
-                checked={!!prefs()?.spellcheck}
-                onChange={() => toggle("spellcheck")}
-                accessibilityLabel="Check spelling"
-                hitSlop={8}
-                trackClass="w-[51px] h-[31px] rounded-full p-[2px] bg-muted checked:bg-primary transition-colors duration-200"
-                thumbClass="w-[27px] h-[27px] rounded-full bg-white shadow-sm checked:translate-x-5 transition-transform duration-200"
-              />
-            </Row>
-          )}
-          {onDesktop() ? (
-            <TextSetting name="spell_languages" label="Dictionaries" placeholder="de_DE, en_US" list description="The Hunspell dictionaries to check with, by language and country. None: your system's language and US English." />
-          ) : null}
-          <TextSetting name="languagetool_url" label="LanguageTool server" placeholder="https://lt.example.org" description="Its address; none: no grammar checking." />
-          <TextSetting name="languagetool_languages" label="LanguageTool languages" placeholder="de-DE, en-US" list description="Each sentence keeps the language that fits it. None: the server finds one per message." />
-          <TextSetting name="languagetool_username" label="LanguageTool account" placeholder="you@example.org" description="The paid service's e-mail; none for your own server." />
-          <TextSetting name="languagetool_api_key" label="LanguageTool API key" placeholder="API key" secret last />
-        </Group>
-        <Group title="Connection" footer="For networks without a direct way out. None: the system's (HTTPS_PROXY and the others), else direct. Used from the next start.">
-          <TextSetting name="proxy" label="Proxy" placeholder="http://proxy:3128 or socks5://…" last />
-        </Group>
+        {() =>
+          groups(settings()?.rows ?? []).map(([title, rows]) => (
+            <Group title={title}>
+              {rows.map((row, index) => (
+                <PrefRowView row={row} last={index === rows.length - 1} />
+              ))}
+            </Group>
+          ))
+        }
         {() => {
           const shortcuts = onDesktop() ? (settings()?.shortcuts ?? []) : [];
           if (!shortcuts.length) return null;
@@ -548,7 +453,7 @@ export function SettingsPage() {
               {shortcuts.map((shortcut, at) => (
                 <Row
                   label={shortcut.does}
-                  value={shortcut.keys.map(keyLabel).join("  ") || "none"}
+                  value={shortcut.labels.join("  ") || "none"}
                   last={at === shortcuts.length - 1}
                 />
               ))}

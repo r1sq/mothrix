@@ -285,37 +285,10 @@ pub fn spec(key: &KeyEvent) -> String {
     spec
 }
 
-/// A key as the screen shows it: "Ctrl+K", "Alt+↑", "F2", "G", "g".
+/// A key as the screen shows it: "Ctrl+K", "Alt+↑", "F2", "G", "g"
+/// (core's words, as the desktop's settings have them).
 pub fn label(key: &KeyEvent) -> String {
-    let key = normal(*key);
-    let mut label = String::new();
-    let shortcut = key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-    for (modifier, name) in [
-        (KeyModifiers::CONTROL, "Ctrl+"),
-        (KeyModifiers::ALT, "Alt+"),
-        (KeyModifiers::SHIFT, "Shift+"),
-    ] {
-        if key.modifiers.contains(modifier) {
-            label.push_str(name);
-        }
-    }
-    label.push_str(&match key.code {
-        KeyCode::Char(' ') => "Space".to_owned(),
-        KeyCode::Char(c) if shortcut => c.to_uppercase().to_string(),
-        KeyCode::Char(c) => c.to_string(),
-        KeyCode::F(n) => format!("F{n}"),
-        KeyCode::Up => "↑".to_owned(),
-        KeyCode::Down => "↓".to_owned(),
-        KeyCode::Left => "←".to_owned(),
-        KeyCode::Right => "→".to_owned(),
-        KeyCode::PageUp => "PgUp".to_owned(),
-        KeyCode::PageDown => "PgDn".to_owned(),
-        KeyCode::BackTab => "Shift+Tab".to_owned(),
-        other => format!("{other:?}"),
-    });
-    label
+    mothrix_core::keys::label(&spec(key))
 }
 
 /// Why `key` cannot be given to `binding`, if it cannot (core's rule).

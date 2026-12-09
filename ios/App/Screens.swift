@@ -1253,14 +1253,12 @@ struct MenuView: View {
                         ForEach(Array(store.sections.enumerated()), id: \.offset) { index, name in
                             HStack(spacing: 12) {
                                 // Ticked: the unread view lists it too, read or not.
+                                // This section alone: Rust keeps the others as they
+                                // are now (a whole list sent could undo a change
+                                // made meanwhile).
                                 Button {
-                                    var kept = prefs.unreadSections
-                                    if let at = kept.firstIndex(of: name) {
-                                        kept.remove(at: at)
-                                    } else {
-                                        kept.append(name)
-                                    }
-                                    store.setPref("unread_sections", kept)
+                                    store.act("keep_section_unread",
+                                              ["name": name, "keep": !prefs.unreadSections.contains(name)])
                                 } label: {
                                     Text((prefs.unreadSections.contains(name) ? "[x] " : "[ ] ") + name)
                                         .contentShape(Rectangle())

@@ -58,13 +58,9 @@ impl App {
         self.effects.push(Effect::Update);
     }
 
-    /// The settings row's value.
-    pub(super) fn updates_setting(&self) -> String {
-        let looks = if self.state.prefs.updates {
-            "check daily"
-        } else {
-            "off"
-        };
+    /// The updates' row: whether it looks (`looks`, core's words), and
+    /// what this build and the watcher know.
+    pub(super) fn updates_setting(&self, looks: &str) -> String {
         let extra = match (&self.updates.available, self.updates.build) {
             (_, Build::Development) => " (not a release build)".to_owned(),
             _ if !self.updates.has_key => " (no release key in this build)".to_owned(),
@@ -113,11 +109,14 @@ mod tests {
             app.notice.take().as_deref(),
             Some("mothrix 9.0.0 is out: /update installs it.")
         );
-        assert!(app.updates_setting().contains("9.0.0 is out"));
+        assert!(app.updates_setting("check daily").contains("9.0.0 is out"));
         // What is known changed without a word: nothing said.
         app.update_told(known(Build::Release, None), None);
         assert_eq!(app.notice, None);
-        assert_eq!(app.updates_setting(), "check daily");
+        assert_eq!(
+            app.setting_value(crate::app::Setting::Pref("updates")),
+            "check daily"
+        );
 
         app.update_command();
         assert!(
@@ -165,10 +164,16 @@ mod tests {
             Some(News::Cannot(Cannot::NotRelease)),
         );
         assert!(app.notice.take().unwrap().contains("not a release"));
-        assert!(app.updates_setting().contains("not a release build"));
+        assert!(
+            app.updates_setting("check daily")
+                .contains("not a release build")
+        );
 
         let mut app = self::app(Build::Release);
         app.state.prefs.updates = false;
-        assert!(app.updates_setting().starts_with("off"));
+        assert!(
+            app.setting_value(crate::app::Setting::Pref("updates"))
+                .starts_with("off")
+        );
     }
 }

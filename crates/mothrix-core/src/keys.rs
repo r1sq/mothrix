@@ -271,6 +271,44 @@ pub fn canonical(spec: &str) -> Option<String> {
     Some(out)
 }
 
+/// A key as written in the config (canonical, see [`canonical`]) as the
+/// screen shows it: "Ctrl+K", "Alt+↑", "F2", "G", "g". The terminal's
+/// dialogs and help and the desktop's settings show keys alike.
+pub fn label(spec: &str) -> String {
+    let mut rest = spec;
+    let mut label = String::new();
+    for (prefix, name) in [("ctrl+", "Ctrl+"), ("alt+", "Alt+"), ("shift+", "Shift+")] {
+        if let Some(after) = rest.strip_prefix(prefix).filter(|after| !after.is_empty()) {
+            label.push_str(name);
+            rest = after;
+        }
+    }
+    let shortcut = label.starts_with("Ctrl+") || label.starts_with("Alt+");
+    let key = match rest {
+        "space" => "Space".to_owned(),
+        "up" => "↑".to_owned(),
+        "down" => "↓".to_owned(),
+        "left" => "←".to_owned(),
+        "right" => "→".to_owned(),
+        "pageup" => "PgUp".to_owned(),
+        "pagedown" => "PgDn".to_owned(),
+        "backtab" => "Shift+Tab".to_owned(),
+        character if character.chars().count() == 1 => match shortcut {
+            true => character.to_uppercase(),
+            false => character.to_owned(),
+        },
+        named => {
+            let mut chars = named.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        }
+    };
+    label.push_str(&key);
+    label
+}
+
 /// Whether two keys as written are the same key.
 fn same(a: &str, b: &str) -> bool {
     canonical(a).is_some_and(|a| canonical(b).as_deref() == Some(&a))
@@ -376,6 +414,26 @@ pub fn resolve(config: &BTreeMap<String, Keys>) -> (Vec<Vec<String>>, Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_shown_as_the_screen_says_them() {
+        for (spec, shown) in [
+            ("ctrl+k", "Ctrl+K"),
+            ("alt+up", "Alt+↑"),
+            ("alt+shift+left", "Alt+Shift+←"),
+            ("f2", "F2"),
+            ("G", "G"),
+            ("g", "g"),
+            ("ctrl++", "Ctrl++"),
+            ("+", "+"),
+            ("space", "Space"),
+            ("esc", "Esc"),
+            ("pagedown", "PgDn"),
+            ("backtab", "Shift+Tab"),
+        ] {
+            assert_eq!(label(spec), shown, "{spec}");
+        }
+    }
 
     #[test]
     fn keys_have_one_name_each() {

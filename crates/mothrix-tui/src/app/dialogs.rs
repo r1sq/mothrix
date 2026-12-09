@@ -108,14 +108,6 @@ pub struct Search {
 }
 
 impl App {
-    // -- settings -------------------------------------------------------------
-
-    /// Use the LanguageTool server at `url`; empty switches it off.
-    pub fn set_languagetool_url(&mut self, url: String) {
-        self.state.prefs.languagetool_url = url;
-        self.refresh_spelling();
-    }
-
     // -- own sections ---------------------------------------------------------
 
     /// Rows of the section picker: (label, the room is in it).
@@ -368,10 +360,21 @@ impl App {
             // general list.
             SectionEdit::Delete(_) => self.state.remove_section(&name),
             SectionEdit::Unread(_) => {
-                // One section, by core's rule, as the app's screens do.
-                let keep = !self.state.prefs.unread_sections.contains(&name);
-                self.state.keep_section_unread(&name, keep);
-                self.keep_cursor_listed();
+                // One section, by core's rule, as the app's screens do; a
+                // subsection listed with its parent has nothing to change.
+                let unread = self.state.sections.rows(&self.state.prefs)[index].unread;
+                match unread {
+                    crate::sections::Unread::Inherited => {
+                        self.notice = Some(
+                            "It is in the unread view with its parent: change it there.".to_owned(),
+                        );
+                    }
+                    crate::sections::Unread::Picked | crate::sections::Unread::No => {
+                        let keep = unread == crate::sections::Unread::No;
+                        self.state.keep_section_unread(&name, keep);
+                        self.keep_cursor_listed();
+                    }
+                }
             }
         }
         if self.state.sections.is_empty() {
@@ -946,7 +949,7 @@ mod tests {
         }
         app.on_event(key(KeyCode::Char(' ')));
         assert!(!app.state.prefs.notifications);
-        assert_eq!(app.setting_value(Setting::Notifications), "off");
+        assert_eq!(app.setting_value(Setting::Pref("notifications")), "off");
 
         app.on_event(key(KeyCode::Esc));
         assert!(!app.overlays.is_open::<SettingsDialog>());
@@ -956,24 +959,24 @@ mod tests {
     fn picture_setting_cycles_and_follows_what_the_terminal_supports() {
         let mut app = chat();
         app.pictures.kitty_supported = true;
-        app.change_setting(Setting::Pictures, true);
+        app.change_setting(Setting::Pref("images"), true);
         assert_eq!(
             (app.state.prefs.images.as_str(), app.pictures.graphics),
             ("kitty", Graphics::Kitty)
         );
-        app.change_setting(Setting::Pictures, true);
+        app.change_setting(Setting::Pref("images"), true);
         assert_eq!(
             (app.state.prefs.images.as_str(), app.pictures.graphics),
             ("sixel", Graphics::Sixel)
         );
-        app.change_setting(Setting::Pictures, true);
+        app.change_setting(Setting::Pref("images"), true);
         assert_eq!(
             (app.state.prefs.images.as_str(), app.pictures.graphics),
             ("blocks", Graphics::Blocks)
         );
-        app.change_setting(Setting::Pictures, true);
+        app.change_setting(Setting::Pref("images"), true);
         assert_eq!(app.pictures.graphics, Graphics::Off);
-        app.change_setting(Setting::Pictures, true);
+        app.change_setting(Setting::Pref("images"), true);
         assert_eq!(
             (app.state.prefs.images.as_str(), app.pictures.graphics),
             ("auto", Graphics::Kitty)
@@ -1285,7 +1288,7 @@ mod tests {
     #[test]
     fn languagetool_findings_are_marked_and_can_be_applied() {
         let mut app = spelling();
-        app.set_languagetool_url("http://lt.test".into());
+        app.set_pref("languagetool_url", "http://lt.test".into());
         type_text(&mut app, "this are fine");
         assert_eq!(app.take_grammar_request().as_deref(), Some("this are fine"));
         assert!(app.take_grammar_request().is_none(), "asked once per text");
@@ -1311,7 +1314,7 @@ mod tests {
     #[test]
     fn an_unreachable_server_falls_back_to_the_built_in_check() {
         let mut app = spelling();
-        app.set_languagetool_url("http://lt.test".into());
+        app.set_pref("languagetool_url", "http://lt.test".into());
         type_text(&mut app, "teh ");
         let text = app.take_grammar_request().expect("a request");
         app.set_grammar(text, Err("cannot reach http://lt.test/v2/check".into()));
@@ -1328,8 +1331,11 @@ mod tests {
         let mut app = chat();
         app.on_event(key(KeyCode::F(2)));
         app.overlays.get_mut::<SettingsDialog>().unwrap().cursor =
-            Setting::LanguageToolServer.index();
-        assert_eq!(app.setting_value(Setting::LanguageToolServer), "not set");
+            Setting::Pref("languagetool_url").index();
+        assert_eq!(
+            app.setting_value(Setting::Pref("languagetool_url")),
+            "not set"
+        );
         app.on_event(key(KeyCode::Enter));
         type_text(&mut app, "http://lt");
         app.on_event(Event::Paste(".test:8010 ".into()));
@@ -1500,15 +1506,15 @@ mod tests {
     fn long_message_folding_is_a_setting() {
         let mut app = chat();
         assert_eq!(
-            app.setting_value(Setting::LongMessages),
+            app.setting_value(Setting::Pref("long_messages")),
             "folded after 15 lines"
         );
-        app.change_setting(Setting::LongMessages, true);
-        app.change_setting(Setting::LongMessages, true);
+        app.change_setting(Setting::Pref("long_messages"), true);
+        app.change_setting(Setting::Pref("long_messages"), true);
         assert_eq!(
             (
                 app.state.prefs.long_messages,
-                app.setting_value(Setting::LongMessages).as_str()
+                app.setting_value(Setting::Pref("long_messages")).as_str()
             ),
             (0, "shown in full")
         );
@@ -1585,9 +1591,9 @@ mod tests {
         let mut app = spelling();
         app.on_event(key(KeyCode::F(2)));
         app.overlays.get_mut::<SettingsDialog>().unwrap().cursor =
-            Setting::LanguageToolLanguages.index();
+            Setting::Pref("languagetool_languages").index();
         assert_eq!(
-            app.setting_value(Setting::LanguageToolLanguages),
+            app.setting_value(Setting::Pref("languagetool_languages")),
             "any (detected)"
         );
         app.on_event(key(KeyCode::Enter));
@@ -1595,7 +1601,7 @@ mod tests {
         app.on_event(key(KeyCode::Enter));
         assert_eq!(app.state.prefs.languagetool_languages, ["de-DE", "en-US"]);
         assert_eq!(
-            app.setting_value(Setting::LanguageToolLanguages),
+            app.setting_value(Setting::Pref("languagetool_languages")),
             "de-DE, en-US"
         );
         assert!(app.state.config_dirty);
@@ -1628,18 +1634,22 @@ mod tests {
     fn the_paid_service_account_is_set_in_the_dialog_and_the_key_stays_hidden() {
         let mut app = chat();
         app.on_event(key(KeyCode::F(2)));
-        app.overlays.get_mut::<SettingsDialog>().unwrap().cursor = Setting::LanguageToolKey.index();
+        app.overlays.get_mut::<SettingsDialog>().unwrap().cursor =
+            Setting::Pref("languagetool_api_key").index();
         app.on_event(key(KeyCode::Enter));
         type_text(&mut app, "secret-key");
         app.on_event(key(KeyCode::Enter));
         assert_eq!(app.state.prefs.languagetool_api_key, "secret-key");
-        assert_eq!(app.setting_value(Setting::LanguageToolKey), "set (hidden)");
+        assert_eq!(
+            app.setting_value(Setting::Pref("languagetool_api_key")),
+            "set (hidden)"
+        );
         app.on_event(key(KeyCode::Up));
         app.on_event(key(KeyCode::Enter));
         type_text(&mut app, "me@example.org");
         app.on_event(key(KeyCode::Enter));
         assert_eq!(
-            app.setting_value(Setting::LanguageToolUser),
+            app.setting_value(Setting::Pref("languagetool_username")),
             "me@example.org"
         );
     }
@@ -1649,16 +1659,16 @@ mod tests {
         let mut app = spelling();
         type_text(&mut app, "teh ");
         assert!(!app.misspelled().is_empty());
-        app.change_setting(Setting::SpellCheck, true);
+        app.change_setting(Setting::Pref("spellcheck"), true);
         assert!(app.misspelled().is_empty());
-        assert_eq!(app.setting_value(Setting::SpellCheck), "off");
+        assert_eq!(app.setting_value(Setting::Pref("spellcheck")), "off");
     }
 
     #[test]
     fn join_and_leave_messages_can_be_hidden() {
         let mut app = chat();
-        assert_eq!(app.setting_value(Setting::RoomEvents), "shown");
-        app.change_setting(Setting::RoomEvents, true);
+        assert_eq!(app.setting_value(Setting::Pref("room_events")), "shown");
+        app.change_setting(Setting::Pref("room_events"), true);
         assert!(!app.state.prefs.room_events);
     }
 }

@@ -671,6 +671,7 @@ async fn run(
     view.set_emoji_usage(mothrix_core::emoji::Usage::load());
     view.set_drafts(load_drafts());
     if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
+        view.on_desktop();
         view.follow_themes(followed_themes(mothrix_core::theme_files::all()));
         // Omarchy or a desktop's theming sets another theme: its colours
         // follow, as in the terminal.

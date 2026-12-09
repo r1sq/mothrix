@@ -32,10 +32,11 @@ use mothrix_core::{
         Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, RoomMember, SearchHit, VerifyState,
         Version,
     },
+    pref_rows::{self, FrontEnd, PrefRow},
     prefs::Prefs,
     room_list::Moved,
     room_settings::{RoleChoice, RoomSettings, Row as SettingsRow},
-    sections::OwnSections,
+    sections::{OwnSections, SectionRow},
     sidebar::{Folds, Line},
     theme::Palette,
     theme_choice::ThemeChoice,
@@ -338,8 +339,16 @@ impl Message {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Settings {
     pub prefs: Prefs,
-    /// The names of the user's own sections.
+    /// The preferences as rows to change them by, those of this front
+    /// end (core's `pref_rows`): what each is, means and may become. A
+    /// change is `set_pref` with the row's key and a value it offers.
+    pub rows: Vec<PrefRow>,
+    /// The names of the user's own sections (the classic screens').
     pub sections: Vec<String>,
+    /// The own sections as rows to change them by: how deep, whether the
+    /// unread view lists each (picked, with its parent, or not), which
+    /// way it moves among its siblings.
+    pub section_rows: Vec<SectionRow>,
     pub account_filter: Option<usize>,
     pub unread_only: bool,
     /// The colours in use, and the names of all themes to pick from.
@@ -351,12 +360,14 @@ pub struct Settings {
 }
 
 /// A shortcut of the desktop GUI: its name in `[keys]`, what it does, and
-/// its keys ("alt+s", "ctrl+k", "f2"; none where the config took them).
+/// its keys ("alt+s", "ctrl+k", "f2"; none where the config took them),
+/// and the same as they are shown ("Alt+S", "Ctrl+K", "F2").
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Shortcut {
     pub name: String,
     pub does: String,
     pub keys: Vec<String>,
+    pub labels: Vec<String>,
 }
 
 /// The terminal's keys that work everywhere which the desktop's screens
@@ -390,6 +401,10 @@ fn shortcuts(config: &Config) -> Vec<Shortcut> {
             Some(Shortcut {
                 name: (*name).to_owned(),
                 does: (*does).to_owned(),
+                labels: keys
+                    .iter()
+                    .map(|key| mothrix_core::keys::label(key))
+                    .collect(),
                 keys,
             })
         })
@@ -1092,6 +1107,8 @@ pub struct View {
     /// The open room was told that someone writes ([`Action::Typing`]).
     typing: bool,
     shortcuts: Vec<Shortcut>,
+    /// Which screens these are: their preferences' rows differ.
+    front_end: FrontEnd,
     /// The settings of the rooms whose details came, by room key: what
     /// a change of them is checked against.
     room_settings: HashMap<String, RoomSettings>,
@@ -1163,6 +1180,7 @@ impl View {
             typing: false,
             push_token: None,
             shortcuts: shortcuts(config),
+            front_end: FrontEnd::Iphone,
         };
         // The app gets these with the snapshot.
         view.told.accounts = view.state.accounts.clone();
@@ -1250,6 +1268,8 @@ impl View {
     fn settings(&self) -> Settings {
         Settings {
             prefs: self.state.prefs.clone(),
+            rows: pref_rows::rows(&self.state.prefs, &self.state.sections, self.front_end),
+            section_rows: self.state.sections.rows(&self.state.prefs),
             sections: self
                 .state
                 .sections
@@ -1499,6 +1519,12 @@ impl View {
     /// The emoji the user takes most.
     pub fn set_emoji_usage(&mut self, emoji: emoji::Usage) {
         self.emoji_usage = emoji;
+    }
+
+    /// These are the desktop GUI's screens, not the iPhone's: their
+    /// preferences' rows are the desktop's.
+    pub fn on_desktop(&mut self) {
+        self.front_end = FrontEnd::Desktop;
     }
 
     /// The drafts kept on disk.
@@ -5319,6 +5345,53 @@ mod tests {
         assert_eq!(names(&view), ["Family"]);
         assert!(view.shown().folded.is_empty());
         assert!(view.take_effects().contains(&Effect::SaveConfig));
+    }
+
+    #[test]
+    fn the_screens_get_their_preferences_and_sections_as_rows() {
+        let config: Config = toml::from_str(
+            r#"
+            unread_sections = ["School"]
+            [[sections]]
+            name = "School"
+            rooms = ["!a"]
+            [[sections]]
+            name = "School/Maths"
+            rooms = ["!m"]
+            "#,
+        )
+        .unwrap();
+        let mut view = view_with(&config);
+        let keys = |view: &View| -> Vec<&'static str> {
+            view.settings().rows.iter().map(|row| row.key).collect()
+        };
+        // The iPhone's: no updates (the App Store's), its pictures beside
+        // a chat; the desktop's: updates.
+        assert!(keys(&view).contains(&"avatars") && !keys(&view).contains(&"updates"));
+        view.on_desktop();
+        assert!(keys(&view).contains(&"updates"));
+        let json = serde_json::to_value(view.settings()).unwrap();
+        let receipts = json["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == "read_receipts")
+            .unwrap();
+        assert_eq!(receipts["kind"], "choice");
+        assert_eq!(receipts["value"], "names");
+        // A choice of the row goes back as it is, to set_pref.
+        act(
+            &mut view,
+            serde_json::json!({"type": "set_pref", "name": "read_receipts", "value": "count"}),
+        );
+        let prefs = &view.settings().prefs;
+        assert!(prefs.read_receipts && prefs.read_receipts_count);
+        // The subsection is in the unread view with its parent, and
+        // moves neither up nor down.
+        let maths = &view.settings().section_rows[1];
+        assert_eq!(maths.name, "School/Maths");
+        assert_eq!(maths.unread, mothrix_core::sections::Unread::Inherited);
+        assert!(!maths.up && !maths.down);
     }
 
     #[test]

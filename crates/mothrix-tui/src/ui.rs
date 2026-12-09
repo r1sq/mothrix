@@ -3599,7 +3599,8 @@ fn draw_room_menu(frame: &mut Frame, app: &mut App, area: Rect, menu: RoomMenu) 
 /// The dialog for renaming, reordering and removing sections.
 fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: SectionManager) {
     let theme = app.theme;
-    let sections = app.state.sections.clone();
+    // What each can do, by core's rules.
+    let sections = app.state.sections.rows(&app.state.prefs);
     let Some(inner) = dialog(
         frame,
         app,
@@ -3612,18 +3613,19 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
     };
     let dim = Style::new().fg(theme.dim);
     type MakeEdit = fn(usize) -> SectionEdit;
-    let buttons: [(&str, MakeEdit); 4] = [
-        (" ↑ ", SectionEdit::Up),
-        (" ↓ ", SectionEdit::Down),
-        (" rename ", SectionEdit::Rename),
-        (" delete ", SectionEdit::Delete),
+    type Offered = fn(&crate::sections::SectionRow) -> bool;
+    let buttons: [(&str, MakeEdit, Offered); 4] = [
+        (" ↑ ", SectionEdit::Up, |row| row.up),
+        (" ↓ ", SectionEdit::Down, |row| row.down),
+        (" rename ", SectionEdit::Rename, |_| true),
+        (" delete ", SectionEdit::Delete, |_| true),
     ];
     // Before them: whether the unread view lists the section too.
     let unread_width = " ○ in unread ".width();
     let buttons_width: usize = unread_width
         + buttons
             .iter()
-            .map(|(label, _)| label.width())
+            .map(|(label, _, _)| label.width())
             .sum::<usize>();
 
     let first = first_shown(inner, manager.cursor);
@@ -3655,11 +3657,11 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
         if index == manager.cursor {
             style = style.bg(theme.selection_bg).fg(theme.selection_fg);
         }
-        let count = format!("{} ", section.rooms.len());
+        let count = format!("{} ", section.rooms);
         let name_width = (row.width as usize).saturating_sub(buttons_width + count.width() + 1);
-        let label = match crate::sections::parent_name(&section.name) {
-            Some(_) => format!("  └ {}", crate::sections::label(&section.name)),
-            None => section.name.clone(),
+        let label = match section.depth {
+            0 => section.label.clone(),
+            _ => format!("  └ {}", section.label),
         };
         let name = fit(&label, name_width);
         let mut spans = vec![
@@ -3675,13 +3677,11 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
         // less their width.
         let before = 1 + name.width().max(name_width) + count.width();
         let mut x = row.x.saturating_add(before as u16);
-        let kept = app.state.prefs.unread_keeps_section(&section.name);
-        let picked = app.state.prefs.unread_sections.contains(&section.name);
         // A subsection is listed with its parent: shown, but not its own.
-        let (mark, mark_style) = match (picked, kept) {
-            (true, _) => (" ● in unread ", style.fg(theme.unread)),
-            (false, true) => (" ● in unread ", style.fg(theme.dim)),
-            (false, false) => (" ○ in unread ", style.fg(theme.dim)),
+        let (mark, mark_style) = match section.unread {
+            crate::sections::Unread::Picked => (" ● in unread ", style.fg(theme.unread)),
+            crate::sections::Unread::Inherited => (" ● in unread ", style.fg(theme.dim)),
+            crate::sections::Unread::No => (" ○ in unread ", style.fg(theme.dim)),
         };
         spans.push(Span::styled(mark, mark_style));
         // Only as far as the row goes: what is cut off is not clicked.
@@ -3700,10 +3700,15 @@ fn draw_section_manager(frame: &mut Frame, app: &mut App, area: Rect, manager: S
             HitAction::SectionEdit(SectionEdit::Unread(index)),
         );
         x = x.saturating_add(unread_width as u16);
-        for (label, edit) in buttons {
-            spans.push(Span::styled(label, style.fg(theme.accent)));
+        // A move it cannot make is drawn dim, and not clicked.
+        for (label, edit, offered) in buttons {
             let width = label.width() as u16;
-            button(x, width, HitAction::SectionEdit(edit(index)));
+            if offered(section) {
+                spans.push(Span::styled(label, style.fg(theme.accent)));
+                button(x, width, HitAction::SectionEdit(edit(index)));
+            } else {
+                spans.push(Span::styled(label, style.fg(theme.dim)));
+            }
             x = x.saturating_add(width);
         }
         put(frame, Paragraph::new(Line::from(spans)).style(style), row);
@@ -4755,6 +4760,43 @@ mod tests {
         assert!(screen.contains("▾ Work"), "{screen}");
         assert!(screen.contains("Dev Chat"), "{screen}");
         assert!(screen.contains("▾ UNREAD"), "{screen}");
+    }
+
+    #[test]
+    fn a_subsection_is_in_the_unread_view_with_its_parent_and_moves_among_its_siblings() {
+        let mut app = sample();
+        app.state.prefs.mixed_list = true;
+        app.assign_section("!dev", Some("Work"));
+        app.assign_section("!lunch", Some("Work/Clients"));
+        app.state.keep_section_unread("Work", true);
+        app.open_section_manager(1);
+        let screen = render_to_text(&mut app, 100, 24);
+        let clients = screen
+            .lines()
+            .find(|line| line.contains("└ Clients"))
+            .unwrap();
+        // Marked, as its parent is, and nothing to change by itself.
+        assert!(clients.contains("● in unread"), "{screen}");
+        app.edit_section(SectionEdit::Unread(1));
+        assert_eq!(app.state.prefs.unread_sections, ["Work"]);
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|it| it.contains("with its parent"))
+        );
+        // The only subsection moves neither way: its ↑ and ↓ are no
+        // buttons.
+        let moves = app
+            .hits
+            .iter()
+            .filter(|hit| {
+                matches!(
+                    hit.action,
+                    HitAction::SectionEdit(SectionEdit::Up(1) | SectionEdit::Down(1))
+                )
+            })
+            .count();
+        assert_eq!(moves, 0);
     }
 
     #[test]

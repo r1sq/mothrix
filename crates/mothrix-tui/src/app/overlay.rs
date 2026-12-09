@@ -378,7 +378,7 @@ mod tests {
     fn one_of_each() -> Vec<Overlay> {
         let all: Vec<Overlay> = vec![
             SettingsDialog {
-                cursor: Setting::LanguageToolServer.index(),
+                cursor: Setting::Pref("languagetool_url").index(),
                 edit: Some(Input::default()),
             }
             .into(),

@@ -214,7 +214,13 @@ export interface Settings {
      * there: Rust sends every preference, with its default. */
     long_messages: number;
   };
+  /** The preferences as rows of this front end, in Rust's words
+   * (pref_rows.rs). A change is `set_pref` with the row's key. */
+  rows: PrefRow[];
+  /** The own sections' names (the classic screens'). */
   sections: string[];
+  /** The own sections as rows to change them by (sections.rs). */
+  section_rows: SectionRow[];
   account_filter: number | null;
   unread_only: boolean;
   theme: Palette;
@@ -229,6 +235,49 @@ export interface Shortcut {
   does: string;
   /** "alt+s", "ctrl+k", "f2"; none where the config took them. */
   keys: string[];
+  /** The same as they are shown: "Alt+S", "Ctrl+K", "F2". */
+  labels: string[];
+}
+
+/** A value a preference's choice row may take. */
+export interface PrefChoice {
+  /** What `set_pref` sends. */
+  value: string | number | boolean;
+  label: string;
+  current: boolean;
+}
+
+/** One preference as a row: what it is, what to know before changing it
+ * (`note`), what it is now in words (`value`), and what it may become by
+ * its `kind`. Rust decides (pref_rows.rs); the screens draw it. */
+export type PrefRow = {
+  key: string;
+  label: string;
+  note: string | null;
+  /** The heading it goes under. */
+  group: string;
+  value: string;
+} & (
+  | { kind: "switch"; on: boolean }
+  | { kind: "choice"; choices: PrefChoice[] }
+  | { kind: "number"; number: number; step: number; least: number; most: number }
+  /** Typed: the field starts with `text` (empty for a secret); the typed
+   * text goes to Rust as it is, a list's too. */
+  | { kind: "text"; text: string; placeholder: string; secret: boolean; list: boolean }
+);
+
+/** One own section as a row: `unread` says whether the unread view lists
+ * it (picked itself, with its parent, or not); `up` and `down` whether it
+ * moves among its siblings. Renaming and removing are always offered. */
+export interface SectionRow {
+  /** Its whole name ("Parent/Name"), which a change names. */
+  name: string;
+  label: string;
+  depth: number;
+  unread: "picked" | "inherited" | "no";
+  up: boolean;
+  down: boolean;
+  rooms: number;
 }
 
 export interface SearchHit {

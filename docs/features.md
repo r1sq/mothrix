@@ -287,11 +287,18 @@ Everything the terminal client can do, by topic. Keys and commands are in
   notifications, spell checking, and the rest; it says which mothrix
   this is (the version, and the commit for a build that is not a
   release), as `mothrix --version` does
-- The iPhone app's nsh screens and the desktop GUI have the same
-  preferences in their settings: pictures in chats, long messages, spell
+- The iPhone app's nsh screens and the desktop GUI have the terminal's
+  preferences in their settings, with its words and notes (what a link
+  preview tells your server, what LanguageTool and GitHub get) and its
+  choices (long messages folded after 8, 15 or 30 lines or shown in
+  full; read receipts as names, how many, or hidden): room order, the
+  room list, pictures in chats, long messages, spell
   checking (on the desktop with the terminal's dictionaries and ignored
   words; the iPhone spells by itself), LanguageTool's server, languages
-  and account, the proxy, and on the desktop looking for updates. On the
+  and account, the proxy, and on the desktop looking for updates. Own
+  sections are listed as in the terminal's sections dialog: a
+  subsection in the unread view with its parent is marked so, and a
+  section moves only among its siblings. On the
   desktop the message box underlines misspelled words in red and
   LanguageTool's findings in amber, as the terminal does, and a bar
   above it offers their corrections and "Ignore" (the word at the

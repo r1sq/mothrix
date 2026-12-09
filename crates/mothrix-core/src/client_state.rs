@@ -248,8 +248,8 @@ impl ClientState {
         }
     }
 
-    /// Change one preference (see [`Prefs::with`]); what was typed by
-    /// hand is tidied (`dictionaries`: the spelling languages in use).
+    /// Change one preference, by a row's key or the config file's name
+    /// (see [`crate::pref_rows::change`]); what was typed by hand is tidied (`dictionaries`: the spelling languages in use).
     /// Returns what the front end is to do about it.
     pub fn set_pref(
         &mut self,
@@ -257,7 +257,7 @@ impl ClientState {
         value: serde_json::Value,
         dictionaries: &[String],
     ) -> Result<PrefsChanged, String> {
-        let prefs = self.prefs.with(name, value)?.tidied(dictionaries);
+        let prefs = crate::pref_rows::change(&self.prefs, name, value)?.tidied(dictionaries);
         let before = std::mem::replace(&mut self.prefs, prefs);
         Ok(self.prefs_changed(&before))
     }
