@@ -19,6 +19,7 @@ import {
   windowSize,
   keyboardFrame,
   untracked,
+  cleanup,
   type InputRef,
   type JSX,
   type ScrollEvent,
@@ -76,6 +77,16 @@ export type Subpage =
 
 /** An emoji picked for the message box: the box that asked takes it. */
 export const toInsert = signal<string | null>(null);
+
+/** The message boxes there are, the last made last (a thread's over its
+ * room's): the desktop's shortcuts for the format menu and the emoji
+ * picker are for it. */
+const boxes: { format: () => void; emoji: () => void }[] = [];
+
+/** The format menu or the emoji picker for the message box shown. */
+export function askBox(what: "format" | "emoji"): void {
+  boxes[boxes.length - 1]?.[what]();
+}
 
 /** How wide the conversation is (its pane on the desktop, the window on
  * the iPhone), for the bubbles' widths. */
@@ -690,6 +701,19 @@ function Composer(props: {
     askedFormat = true;
     act("format", { text: untracked(text) + untracked(composing), start: selection.start, end: selection.end, format: answer.action });
   };
+  // The shortcuts' way to this box while it is there.
+  const asks = {
+    format: () => void format(),
+    emoji: () => {
+      askedEmoji = true;
+      props.onPage({ name: "emoji" });
+    },
+  };
+  boxes.push(asks);
+  cleanup(() => {
+    const at = boxes.indexOf(asks);
+    if (at >= 0) boxes.splice(at, 1);
+  });
   // Who was completed with @: sent as mentioned while their name stays.
   let mentioned: Member[] = [];
   const recording = signal(false);

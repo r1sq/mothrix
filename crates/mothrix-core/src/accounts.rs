@@ -718,6 +718,7 @@ impl Accounts {
                 let all = self.slots.iter().flat_map(|slot| slot.rooms.clone());
                 app.on_update(Update::Rooms(all.collect()));
             }
+            Update::Pushers { pushers, .. } => app.on_update(Update::Pushers { account, pushers }),
             Update::SearchResults { query, mut hits } => {
                 if query != self.search {
                     return;

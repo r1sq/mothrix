@@ -3,12 +3,61 @@
 // Searching messages: in the open room or in all chats. A hit opens its
 // room, scrolled to it (Rust's `show_hit`, then `reveal`).
 
-import { List, signal, Text, View } from "nsh";
+import { computed, List, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { act, openRoom, room as roomOf, searchHits } from "./bridge";
+import { accounts, act, openRoom, room as roomOf, rooms, searchHits, type Room } from "./bridge";
 import { Page } from "./Page";
 import { when } from "./format";
 import { header } from "./theme";
+
+/** A room found by its name, as the terminal's Ctrl+K: Enter opens the
+ * first. */
+export function FindRoom(props: { onDone: () => void }) {
+  const query = signal("");
+  const found = computed(() => {
+    const words = query().trim().toLowerCase();
+    return rooms()
+      .filter((room) => !room.is_space && room.name.toLowerCase().includes(words))
+      .slice(0, 50);
+  });
+  const open = (room: Room | undefined) => {
+    if (!room) return;
+    props.onDone();
+    act("open", { room: room.id });
+  };
+  const several = () => accounts().length > 1;
+  return (
+    <Page headerStyle={header()} title="Find a room" headerBackTitle="">
+      <View class="flex-1 bg-background">
+        <View class="px-4 pt-3 pb-2">
+          <Input
+            testID="find"
+            autoFocus
+            placeholder="Its name"
+            submitBehavior="submit"
+            autoCapitalize="none"
+            onChange={({ value }: { value: string }) => query.set(value)}
+            onSubmit={() => open(found()[0])}
+            class="h-10 rounded-xl bg-muted px-3 text-[17px] text-foreground"
+          />
+        </View>
+        <List
+          each={found()}
+          class="flex-1"
+          estimatedItemSize={48}
+          keyExtractor={(room) => room.id}
+        >
+          {(room) => (
+            <View role="button" onPress={() => open(room())} class="flex-row items-center gap-2 px-4 py-3 border-b border-border/60 active:bg-accent hover:bg-accent">
+              <Text class="flex-1 text-[16px] text-foreground line-clamp-1">{room().name}</Text>
+              {several() ? <Text class="text-[13px] text-muted-foreground">{accounts()[room().account]?.label ?? ""}</Text> : null}
+            </View>
+          )}
+        </List>
+      </View>
+    </Page>
+  );
+}
 
 export function SearchPage(props: { everywhere: boolean }) {
   const everywhere = signal(props.everywhere || !openRoom());

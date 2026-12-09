@@ -11,8 +11,10 @@ import { effect, mount, Notifications, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
 import proc, { platform, spawn } from "process";
-import { accounts, notice, start, started, useTransport } from "../ui/src/bridge";
-import { RoomList } from "../ui/src/RoomList";
+import { accounts, act, lines, notice, openRoom, settings, start, started, useTransport } from "../ui/src/bridge";
+import { askBox } from "../ui/src/Conversation";
+import { chooseAccount, RoomList } from "../ui/src/RoomList";
+import { followShortcuts } from "./Shortcuts";
 import { Welcome } from "../ui/src/Settings";
 import { followOpened, lasting, Notice, type Page, page, showRecoveryKey, tellWentBack } from "../ui/src/Shell";
 import { followTheme } from "../ui/src/theme";
@@ -114,6 +116,36 @@ function Desktop() {
   };
   // A new recovery key shows in the settings, as on the iPhone.
   showRecoveryKey(detail, () => show({ name: "settings" }));
+
+  // The room above or below the open one in the list (the first without).
+  const step = (by: number) => {
+    const keys = untracked(lines).flatMap((line) => (line.target.type === "room" ? [line.target.key] : []));
+    if (!keys.length) return;
+    const at = keys.indexOf(untracked(openRoom) ?? "");
+    const next = at < 0 ? 0 : Math.min(keys.length - 1, Math.max(0, at + by));
+    if (keys[next] !== untracked(openRoom)) act("open", { room: keys[next] });
+  };
+  followShortcuts({
+    settings: () => show({ name: "settings" }),
+    search: () => show({ name: "search", everywhere: true }),
+    find_room: () => show({ name: "find" }),
+    accounts: () => void chooseAccount(),
+    unread: () => act("unread_only", { value: !(untracked(settings)?.unread_only ?? false) }),
+    emoji: () => askBox("emoji"),
+    format: () => askBox("format"),
+    room_info: () => {
+      const room = untracked(openRoom);
+      if (room) show({ name: "info", room });
+    },
+    theme: () => {
+      const now = untracked(settings);
+      if (!now?.themes.length) return;
+      const at = now.themes.findIndex((name) => name.toLowerCase() === now.theme.name.toLowerCase());
+      act("theme", { name: now.themes[(at + 1) % now.themes.length] });
+    },
+    previous_room: () => step(-1),
+    next_room: () => step(1),
+  });
 
   return (
     <View class="flex-1 bg-background">

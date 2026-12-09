@@ -218,7 +218,7 @@ async function moveToSection(room: string, name: string) {
 }
 
 /** With several accounts: one account's rooms, or all. */
-async function chooseAccount() {
+export async function chooseAccount() {
   const all = accounts();
   const shown = settings()?.account_filter ?? null;
   const answer = await AlertDialog.show({

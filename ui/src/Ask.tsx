@@ -3,7 +3,8 @@
 // A question answered with text (a name, an address, a key). On the
 // iPhone the system's alert with a text field; the desktop's alert (GTK,
 // Win32) has none, so there it is a dialog drawn here, which `<Asking />`
-// (in both shells, once) shows.
+// (in both shells, once) shows. A password or a key to hide while typed
+// is asked in that dialog everywhere: the alert's field cannot hide it.
 
 import { signal, Text, View } from "nsh";
 import { AlertDialog, Dialog, Input } from "nsh/base";
@@ -19,6 +20,8 @@ export interface Question {
   ok?: string;
   /** No answer without text. */
   required?: boolean;
+  /** What is typed is hidden (a password). */
+  secret?: boolean;
 }
 
 /** The question the desktop shows, and who waits for its answer. */
@@ -26,7 +29,7 @@ const asked = signal<{ question: Question; answer: (text: string | null) => void
 
 /** The text typed, trimmed; null when the question was cancelled. */
 export async function ask(question: Question): Promise<string | null> {
-  if (!onDesktop()) {
+  if (!onDesktop() && !question.secret) {
     const answer = await AlertDialog.show({
       title: question.title,
       description: question.description,
@@ -77,6 +80,7 @@ export function Asking() {
           autoFocus
           defaultValue={question.value ?? ""}
           placeholder={question.placeholder}
+          masked={question.secret}
           submitBehavior="submit"
           onChange={({ value }: { value: string }) => (typed = value)}
           onSubmit={answer}

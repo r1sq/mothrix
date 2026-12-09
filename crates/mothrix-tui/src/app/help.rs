@@ -266,7 +266,7 @@ mod tests {
     fn every_shortcut_command_and_message_action_is_in_the_help() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
         let help = text(&app);
-        for binding in crate::keys::BINDINGS {
+        for binding in crate::keys::BINDINGS.iter() {
             assert!(
                 help.contains(&format!("| {}\n", binding.does)),
                 "no help for the key {}",

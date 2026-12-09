@@ -59,6 +59,14 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   focuses it through niri's IPC (`$NIRI_SOCKET`: the window whose pid is
   its parent's, nsh's runner). Elsewhere nsh's `Notifications`, a press reported as `clicked
   <room>`.
+- Shortcuts (`desktop/Shortcuts.tsx`): the terminal's keys that work
+  everywhere which the screens have something for, with the keys the
+  config's `[keys]` gives them. The engine resolves them as the terminal
+  does (`mothrix_core::keys::resolve`) and sends them with the settings
+  (`shortcuts`); the window binds them in nsh's app-wide keymap, before
+  the focused message box and in text fields too, as in the terminal.
+  This needs `"application": true` in `nsh.json`. Ctrl+K opens a page
+  that finds a room by name (`FindRoom` in `ui/src/Search.tsx`).
 - Not on the desktop (yet): the camera, voice messages, the classic
   screens.
 
@@ -121,7 +129,12 @@ the bar above it, a correction), the message box as a rich editor
 (`ui/src/MessageBox.tsx`: Enter sends, Shift+Enter, a mention, Bold,
 an emoji, editing), a theme file followed while running, a text question
 (the dialog drawn by the screens, `ui/src/Ask.tsx`: GTK's alert has no
-text field), the new settings rows.
+text field), the new settings rows. Then: the shortcuts (Ctrl+K and a
+room found by name, `alt+s` given to search in `[keys]`, F2, Alt+M,
+Alt+E and Alt+↑ ↓ from the message box, Ctrl+T, their list in the
+settings), the account's push targets listed and one stopped, the
+identity reset with the password (a masked field) and the new recovery
+key shown.
 
 ## Open
 

@@ -36,7 +36,8 @@
     "clipboard": true,
     "openUrl": true,
     "windows": true,
-    "notifications": true
+    "notifications": true,
+    "application": true
   },
   "singleInstance": true
 }

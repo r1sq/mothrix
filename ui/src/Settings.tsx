@@ -3,9 +3,9 @@
 // Settings: the accounts (signing in and out), the theme, and the
 // switches. Rust keeps every preference; this page only shows and asks.
 
-import { Clipboard, effect, host, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Clipboard, effect, host, openUrl, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
-import { act, accounts, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type Problem } from "./bridge";
+import { act, accounts, avatars, installRelease, onDesktop, pickAvatar, problems, pushers, recoveryKey, release, settings, signIn, type Account, type Problem } from "./bridge";
 import { ask } from "./Ask";
 import { Page } from "./Page";
 import { colorOf, header } from "./theme";
@@ -53,9 +53,13 @@ async function accountActions(account: Account, index: number) {
       { id: "backup", label: "Set up key backup" },
       { id: "renew", label: "New recovery key" },
       { id: "recover", label: "Enter recovery key…" },
+      { id: "pushers", label: "Push notifications…" },
+      { id: "reset", label: "Reset identity…", role: "destructive" as const },
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
+  if (answer.action === "pushers") void pushTargets(index);
+  if (answer.action === "reset") void resetIdentity(index);
   if (answer.action === "picture") pickAvatar({ account: index });
   if (answer.action === "verify") act("verify_device", { account: index });
   if (answer.action === "backup") act("backup", { account: index, renew: false });
@@ -70,6 +74,88 @@ async function accountActions(account: Account, index: number) {
     });
     if (key) act("recover", { account: index, key });
   }
+}
+
+/** A key as the terminal shows it: "Alt+S", "Ctrl+K", "F2", "Alt+↑". */
+function keyLabel(key: string): string {
+  const arrows: Record<string, string> = { up: "↑", down: "↓", left: "←", right: "→" };
+  return key
+    .split(/\+(?=.)/)
+    .map((part) => arrows[part] ?? (part.length === 1 ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join("+");
+}
+
+/** Where the homeserver sends the account's push notifications: asked
+ * of it, listed, and one stopped (an old phone's). */
+async function pushTargets(account: number) {
+  pushers.set(null);
+  act("pushers", { account });
+  const told = await until(() => {
+    const now = pushers();
+    return now && now.account === account ? now.pushers : null;
+  });
+  if (!told) return;
+  const answer = await AlertDialog.show({
+    title: "Push notifications",
+    description: told.length
+      ? "The homeserver sends this account's notifications to these. Choose one to stop it."
+      : "The homeserver sends this account's notifications nowhere.",
+    presentation: "actionSheet",
+    actions: [
+      ...told.map((target, at) => ({
+        id: String(at),
+        label: `${target.device || target.app_id}${target.app ? ` (${target.app})` : ""}${target.this_device ? " · this phone" : ""}`,
+      })),
+      { id: "cancel", label: told.length ? "Cancel" : "OK", role: "cancel" as const },
+    ],
+  });
+  const chosen = answer.action && answer.action !== "cancel" ? told[Number(answer.action)] : undefined;
+  if (!chosen) return;
+  const sure = await AlertDialog.show({
+    title: `Stop notifications to ${chosen.device || chosen.app_id}?`,
+    description: chosen.this_device
+      ? "This phone then gets no notifications for this account until the app registers again (at its next start)."
+      : "It gets none for this account any more.",
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "stop", label: "Stop", role: "destructive" },
+    ],
+  });
+  if (sure.action === "stop") act("remove_pusher", { account, app_id: chosen.app_id, pushkey: chosen.pushkey });
+}
+
+/** What `read` gives once it is not null, or null after `ms`. */
+async function until<T>(read: () => T | null, ms = 15000): Promise<T | null> {
+  for (let waited = 0; waited < ms; waited += 100) {
+    const value = untracked(read);
+    if (value !== null) return value;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  return null;
+}
+
+/** A new cross-signing identity: asked first, since every other device
+ * and person has to verify again; the server wants the password. */
+async function resetIdentity(account: number) {
+  const sure = await AlertDialog.show({
+    title: "Reset your identity?",
+    description:
+      "Only when no verified device and no recovery key is left. Your other devices and the people who verified you have to verify again, and messages only an old device could read stay unreadable here.",
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "reset", label: "Reset", role: "destructive" },
+    ],
+  });
+  if (sure.action !== "reset") return;
+  const password = await ask({
+    title: "Your password",
+    description: "The homeserver asks for it to replace your identity.",
+    placeholder: "Password",
+    ok: "Reset",
+    required: true,
+    secret: true,
+  });
+  if (password) act("reset_identity", { account, password });
 }
 
 /** A recovery key just made: shown until the user says it is kept. */
@@ -261,6 +347,7 @@ function TextSetting(props: { name: string; label: string; placeholder: string; 
       description: props.description,
       placeholder: props.placeholder,
       value: props.secret ? "" : value(),
+      secret: props.secret,
     });
     if (typed === null) return;
     const given = props.list ? typed.split(/[\s,]+/).filter(Boolean) : typed;
@@ -466,6 +553,24 @@ export function SettingsPage() {
         <Group title="Connection" footer="For networks without a direct way out. None: the system's (HTTPS_PROXY and the others), else direct. Used from the next start.">
           <TextSetting name="proxy" label="Proxy" placeholder="http://proxy:3128 or socks5://…" last />
         </Group>
+        {() => {
+          const shortcuts = onDesktop() ? (settings()?.shortcuts ?? []) : [];
+          if (!shortcuts.length) return null;
+          return (
+            <Group
+              title="Shortcuts"
+              footer="The terminal's keys. Changed in its settings (Keys) or under [keys] in config.toml, for both; from the next start here."
+            >
+              {shortcuts.map((shortcut, at) => (
+                <Row
+                  label={shortcut.does}
+                  value={shortcut.keys.map(keyLabel).join("  ") || "none"}
+                  last={at === shortcuts.length - 1}
+                />
+              ))}
+            </Group>
+          );
+        }}
         {onDesktop() ? null : (
           <Group title="Look" footer="The SwiftUI screens of mothrix 0.4, in the terminal's style.">
             <Row label="Classic screens" onPress={() => host.post("classic")} last />

@@ -177,6 +177,16 @@ export interface Settings {
   unread_only: boolean;
   theme: Palette;
   themes: string[];
+  /** The desktop's shortcuts, with the keys `[keys]` gives them. */
+  shortcuts?: Shortcut[];
+}
+
+export interface Shortcut {
+  /** Its name in the config's `[keys]`. */
+  name: string;
+  does: string;
+  /** "alt+s", "ctrl+k", "f2"; none where the config took them. */
+  keys: string[];
 }
 
 export interface SearchHit {
@@ -277,6 +287,14 @@ export interface Version {
 }
 
 /** Something marked in the message box (Rust's `view::Mark`). */
+export interface PushTarget {
+  app_id: string;
+  pushkey: string;
+  app: string;
+  device: string;
+  this_device: boolean;
+}
+
 export interface Mark {
   /** Where it is (UTF-16 units). */
   start: number;
@@ -375,6 +393,9 @@ export function openMedia(eventId: string): void {
 }
 /** A new recovery key, shown until the user says it is kept. */
 export const recoveryKey = signal<string | null>(null);
+/** Where the homeserver sends an account's push notifications, as last
+ * told (`pushers`). */
+export const pushers = signal<{ account: number; pushers: PushTarget[] } | null>(null);
 /** A message to scroll to (a search hit, a reply's original). */
 export const reveal = signal<string | null>(null);
 /** A message that came back unsent, and where it was written. */
@@ -540,6 +561,9 @@ function handle(event: Event) {
       break;
     case "recovery_key":
       recoveryKey.set(event.key);
+      break;
+    case "pushers":
+      pushers.set({ account: event.account, pushers: event.pushers });
       break;
     case "reveal":
       reveal.set(event.event_id);

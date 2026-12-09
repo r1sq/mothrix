@@ -1455,6 +1455,8 @@ impl App {
             Update::EditHistory {
                 event_id, versions, ..
             } => self.on_edit_history(&event_id, versions),
+            // Asked by the app's screens only; `mothrix pushers` here.
+            Update::Pushers { .. } => {}
             Update::RecoveryKey(key) => {
                 self.notice = None;
                 self.settle();

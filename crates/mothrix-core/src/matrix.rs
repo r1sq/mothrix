@@ -1081,6 +1081,13 @@ pub enum Update {
     },
     /// A new recovery key, to show once so that it can be written down.
     RecoveryKey(String),
+    /// Where the homeserver sends this account's push notifications
+    /// (`Command::Pushers`, and after one was removed). `account` is
+    /// filled in by [`crate::accounts::Accounts`].
+    Pushers {
+        account: usize,
+        pushers: Vec<crate::push::Registered>,
+    },
     /// The answer to [`Command::RoomDetails`].
     RoomDetails(RoomDetails),
     /// The answer to [`Command::EditHistory`]: the first version, then
@@ -1241,6 +1248,7 @@ impl Command {
             | Self::SetSections { .. }
             | Self::SetPusher(_)
             | Self::RemovePusher { .. }
+            | Self::Pushers
             | Self::Backup { .. }
             | Self::OwnAvatar
             | Self::SetOwnAvatar { .. }
@@ -1274,6 +1282,7 @@ impl Update {
             | Self::PastedText(_)
             | Self::LinkPreview { .. }
             | Self::RecoveryKey(_)
+            | Self::Pushers { .. }
             | Self::Preview { .. }
             | Self::Sync(_)
             | Self::Paused
@@ -1575,6 +1584,8 @@ pub enum Command {
         app_id: String,
         pushkey: String,
     },
+    /// Tell the account's pushers (`Update::Pushers`).
+    Pushers,
     /// Say how key backup stands; set it up if there is none. With
     /// `renew`, make a new recovery key (the old one stops working).
     Backup {
@@ -3226,6 +3237,7 @@ impl Session {
             | Command::ResetIdentity { .. }
             | Command::SetPusher(_)
             | Command::RemovePusher { .. }
+            | Command::Pushers
             | Command::Recover(_)) => {
                 let _ = account.send(command);
             }
@@ -3568,9 +3580,23 @@ async fn account_command(
             }
         }
         Command::RemovePusher { app_id, pushkey } => {
-            if let Err(error) = crate::push::remove(client, &app_id, &pushkey).await {
-                tracing::warn!(%error, "could not remove a pusher");
-            }
+            crate::push::remove(client, &app_id, &pushkey)
+                .await
+                .context("the push target could not be removed")?;
+            let pushers = crate::push::list(client).await?;
+            let _ = tx.send(Update::Pushers {
+                account: 0,
+                pushers,
+            });
+        }
+        Command::Pushers => {
+            let pushers = crate::push::list(client)
+                .await
+                .context("the push targets could not be read")?;
+            let _ = tx.send(Update::Pushers {
+                account: 0,
+                pushers,
+            });
         }
         Command::Recover(key) => {
             client

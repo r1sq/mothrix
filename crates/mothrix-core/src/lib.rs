@@ -17,6 +17,7 @@ pub mod folders;
 pub mod format;
 pub mod forward;
 pub mod inline;
+pub mod keys;
 pub mod languagetool;
 pub mod matrix;
 pub mod message;

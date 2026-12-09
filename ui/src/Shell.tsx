@@ -13,7 +13,7 @@ import { toInsert } from "./Conversation";
 import { EditsPage, EmojiPage, ForwardPage, PollPage, TextPage } from "./Pages";
 import { RoomInfo } from "./RoomInfo";
 import { type Page, pagesFor, wentBack } from "./routes";
-import { SearchPage } from "./Search";
+import { FindRoom, SearchPage } from "./Search";
 import { SettingsPage } from "./Settings";
 
 export type { Page };
@@ -73,6 +73,8 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
       return <SearchPage everywhere={route.everywhere} />;
     case "settings":
       return <SettingsPage />;
+    case "find":
+      return <FindRoom onDone={back} />;
     case "forward":
       return <ForwardPage event_id={route.event_id} onDone={back} />;
     case "emoji":

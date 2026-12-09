@@ -189,7 +189,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   but `Esc`: nothing is confirmed unseen
 - Key backup from inside mothrix: `/backup` sets it up and shows the
   recovery key once; `/reset-identity` starts over when no device and no
-  key is left
+  key is left (in the iPhone app's and the desktop GUI's settings: the
+  account's menu, **Reset identity…**, with the account's password)
 - An account's keys and what it has read are encrypted on disk, with a
   passphrase kept in the system's keyring (GNOME Keyring or KWallet, the
   macOS Keychain, the Windows Credential Manager; on the iPhone its
@@ -201,6 +202,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   its own line in the room list, or one at a time through the tabs above
   it (see [usage.md](usage.md#several-accounts))
 - Sign-in through the browser (single sign-on) or with a password
+- Where the homeserver sends an account's push notifications (phones,
+  old installations): listed and stopped from the account's menu in the
+  iPhone app's and the desktop GUI's settings (**Push notifications…**),
+  or with `mothrix pushers`
 
 ## Notifications
 
@@ -233,7 +238,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Your own keys: any shortcut, and the letters of the room list, the
   conversation and the selected message, get other keys or none, in the
   settings (**Keys**: press the new key) or the config file; a key given
-  to one is taken from what had it
+  to one is taken from what had it. The desktop GUI has the shortcuts
+  that work everywhere with the same keys (Ctrl+K finds a room by name,
+  Alt+↑ ↓ go through the rooms, Alt+M and Alt+E format and pick an emoji
+  from the message box, …), listed in its settings
 - A settings dialog (`Alt+S`) for theme, room order, pictures,
   notifications, spell checking, and the rest; it says which mothrix
   this is (the version, and the commit for a build that is not a

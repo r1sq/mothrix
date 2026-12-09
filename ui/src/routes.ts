@@ -13,6 +13,8 @@ export type Page =
   | { name: "info"; room: string }
   | { name: "search"; everywhere: boolean }
   | { name: "settings" }
+  // Find a room by its name (the desktop's Ctrl+K).
+  | { name: "find" }
   | Subpage;
 
 type Named = { name: string };

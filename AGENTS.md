@@ -66,6 +66,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which answers a vote sends, what a new poll needs, which mentions go out, what is a command and no text (`is_command`), which reaction counts as an emoji taken (`takes_emoji`), and other people's words made fit for printing past the drawn screen (`for_terminal`) |
 | `forward.rs` | forwarding: what the copy of a message says (who wrote it, without the HTML it came with), and taking its file along to the homeserver of the account that sends the copy (`carry`) |
 | `prefs.rs` | `Prefs`: the preferences, with their defaults |
+| `keys.rs` | the keys the user can change: each one's name, where it works (`Place`), built-in keys and words (`BINDINGS`); keys by their canonical names (`canonical`), which may not be given (`refused`), and the config's `[keys]` resolved (`resolve`) for the terminal and the desktop GUI alike |
 | `config.rs` | the config file; `Shown` is what of the UI it keeps; the proxy rules (`proxy_rules`: the config's proxy or the environment's, each for what it is for, `NO_PROXY`) and the HTTP clients that go by them (`http_client_at` for what is not Matrix, `matrix_http_client` for the SDK) |
 | `omarchy.rs` | the colours of Omarchy's current theme (its `colors.toml`, Omarchy 4 and 3) as the theme `omarchy` (followed through `theme_files.rs`) |
 | `theme_files.rs` | the themes other programs keep, followed while running: Omarchy's, and each file in the themes folder (`~/.config/mothrix/themes/NAME.toml`, a `[[themes]]` entry without its name; Noctalia's template for it is in `packaging/noctalia/mothrix/`); `stamp` says when to read them again |
@@ -118,7 +119,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `ui.rs` | drawing; records the clickable regions (`app.hits`) while drawing |
 | `ui/conversation.rs` | the conversation's layout: messages as rows at a width, with click targets and picture rows (`Layout::of`, tested without a screen); `can_expand` |
 | `input.rs` | the text field |
-| `keys.rs` | what each key does and where (`BINDINGS`: name, `Place`, built-in keys, words); `Keymap`, the keys as the config's `[keys]` leaves them (a key named there replaces the built-in ones, and is taken from others where both work); `bind`, a change from the keys dialog |
+| `keys.rs` | core's keys as the terminal's key presses: each binding's `Act` (`act_named`), `BINDINGS`; `Keymap`, the keys as the config's `[keys]` leaves them (a key named there replaces the built-in ones, and is taken from others where both work); `bind`, a change from the keys dialog |
 | `theme.rs` | the core's themes (and the config's own) in ratatui colours |
 | `pictures.rs` | `Pictures`: the pictures on the terminal, which way they are drawn (`Graphics`), their rows in a layout (`drawn`), what to write to the terminal for them (kitty copies, the Sixel repaint) |
 | `kitty.rs`, `sixel.rs` | the two picture protocols' escape sequences |
@@ -194,8 +195,9 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   asked for (`Update::GoTo`) opens without asking, and so does one the
   front end asked about itself (`ClientState::accept`, the iPhone's
   "join").
-- **A new key** is a `keys::BINDINGS` entry with its `Act` (where it
-  works, its built-in keys, its words), handled by matching the `Act`
+- **A new key** is an entry of core's `keys::BINDINGS` (where it
+  works, its built-in keys, its words) and its `Act` in the terminal's
+  `keys::act_named`, handled by matching the `Act`
   (`keymap.act(place, &key)`), never the key itself: then the keys
   dialog, the config and the help have it by themselves, and a test
   checks that no built-in key meets another where both work. Keys that

@@ -671,6 +671,97 @@
       "updates": true
     },
     "sections": [],
+    "shortcuts": [
+      {
+        "does": "Quit",
+        "keys": [
+          "ctrl+q"
+        ],
+        "name": "quit"
+      },
+      {
+        "does": "Find a room by name",
+        "keys": [
+          "ctrl+k"
+        ],
+        "name": "find_room"
+      },
+      {
+        "does": "Search messages",
+        "keys": [
+          "ctrl+f"
+        ],
+        "name": "search"
+      },
+      {
+        "does": "Settings",
+        "keys": [
+          "alt+s",
+          "f2"
+        ],
+        "name": "settings"
+      },
+      {
+        "does": "With several accounts: all of them, or one",
+        "keys": [
+          "alt+a",
+          "f3"
+        ],
+        "name": "accounts"
+      },
+      {
+        "does": "Only unread chats, or all",
+        "keys": [
+          "alt+u",
+          "f4"
+        ],
+        "name": "unread"
+      },
+      {
+        "does": "The emoji picker, for the message box",
+        "keys": [
+          "alt+e",
+          "f5"
+        ],
+        "name": "emoji"
+      },
+      {
+        "does": "The format menu, for the message box",
+        "keys": [
+          "alt+m",
+          "f6"
+        ],
+        "name": "format"
+      },
+      {
+        "does": "The open room's info",
+        "keys": [
+          "alt+i"
+        ],
+        "name": "room_info"
+      },
+      {
+        "does": "The next theme",
+        "keys": [
+          "ctrl+t"
+        ],
+        "name": "theme"
+      },
+      {
+        "does": "The room above",
+        "keys": [
+          "alt+up"
+        ],
+        "name": "previous_room"
+      },
+      {
+        "does": "The room below",
+        "keys": [
+          "alt+down"
+        ],
+        "name": "next_room"
+      }
+    ],
     "theme": {
       "accent": "#f2c46d",
       "background": "#140a1e",
@@ -961,5 +1052,18 @@
     ],
     "text": "He go hom",
     "type": "checked"
+  },
+  {
+    "account": 0,
+    "pushers": [
+      {
+        "app": "mothrix",
+        "app_id": "de.tmrk.mothrix",
+        "device": "iPhone",
+        "pushkey": "a1b2c3",
+        "this_device": true
+      }
+    ],
+    "type": "pushers"
   }
 ]

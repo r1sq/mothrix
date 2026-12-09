@@ -120,6 +120,12 @@ pub enum Event {
     RecoveryKey {
         key: String,
     },
+    /// Where the homeserver sends an account's push notifications
+    /// (answering `pushers`, and after one was removed).
+    Pushers {
+        account: usize,
+        pushers: Vec<PushTarget>,
+    },
     RoomDetails {
         details: RoomDetails,
         /// What may be changed of the room and its members, in words.
@@ -322,6 +328,54 @@ pub struct Settings {
     /// The colours in use, and the names of all themes to pick from.
     pub theme: Palette,
     pub themes: Vec<String>,
+    /// The desktop's shortcuts, with the keys the config's `[keys]` gives
+    /// them (as the terminal has them).
+    pub shortcuts: Vec<Shortcut>,
+}
+
+/// A shortcut of the desktop GUI: its name in `[keys]`, what it does, and
+/// its keys ("alt+s", "ctrl+k", "f2"; none where the config took them).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Shortcut {
+    pub name: String,
+    pub does: String,
+    pub keys: Vec<String>,
+}
+
+/// The terminal's keys that work everywhere which the desktop's screens
+/// have something for, with what they do there.
+const DESKTOP_SHORTCUTS: [(&str, &str); 12] = [
+    ("find_room", "Find a room by name"),
+    ("search", "Search messages"),
+    ("settings", "Settings"),
+    ("accounts", "With several accounts: all of them, or one"),
+    ("unread", "Only unread chats, or all"),
+    ("emoji", "The emoji picker, for the message box"),
+    ("format", "The format menu, for the message box"),
+    ("room_info", "The open room's info"),
+    ("theme", "The next theme"),
+    ("previous_room", "The room above"),
+    ("next_room", "The room below"),
+    ("quit", "Quit"),
+];
+
+/// The desktop's shortcuts as `config` leaves them.
+fn shortcuts(config: &Config) -> Vec<Shortcut> {
+    let (keys, _) = mothrix_core::keys::resolve(&config.keys);
+    mothrix_core::keys::BINDINGS
+        .iter()
+        .zip(keys)
+        .filter_map(|(binding, keys)| {
+            let (name, does) = DESKTOP_SHORTCUTS
+                .iter()
+                .find(|(name, _)| *name == binding.name)?;
+            Some(Shortcut {
+                name: (*name).to_owned(),
+                does: (*does).to_owned(),
+                keys,
+            })
+        })
+        .collect()
 }
 
 /// How a sign-in from the app goes.
@@ -631,6 +685,22 @@ pub enum Action {
         account: usize,
         renew: bool,
     },
+    /// Throw away the account's cross-signing identity and make a new
+    /// one (other devices then verify again), with its password.
+    ResetIdentity {
+        account: usize,
+        password: String,
+    },
+    /// Tell the account's push targets (`pushers`).
+    Pushers {
+        account: usize,
+    },
+    /// The homeserver stops sending push notifications there.
+    RemovePusher {
+        account: usize,
+        app_id: String,
+        pushkey: String,
+    },
 
     // Accounts and settings.
     SignIn {
@@ -790,6 +860,9 @@ impl Action {
             | Self::VerifyClose { .. }
             | Self::Recover { .. }
             | Self::Backup { .. }
+            | Self::ResetIdentity { .. }
+            | Self::Pushers { .. }
+            | Self::RemovePusher { .. }
             | Self::SignIn { .. }
             | Self::RegisterPush { .. }
             | Self::SignOut { .. }
@@ -851,6 +924,20 @@ pub enum Effect {
     CheckGrammar(String),
     /// Add this word to the file of words never marked (`words.txt`).
     IgnoreWord(String),
+}
+
+/// A phone (or another app) the homeserver sends an account's push
+/// notifications to.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PushTarget {
+    pub app_id: String,
+    pub pushkey: String,
+    /// The app's name, as it registered.
+    pub app: String,
+    /// The device's name, as it registered.
+    pub device: String,
+    /// This phone's own (the token this app registered).
+    pub this_device: bool,
 }
 
 /// Something marked in the message box: a word misspelled, or what
@@ -932,6 +1019,9 @@ pub struct View {
     /// The spelling languages, for tidying what is typed for LanguageTool.
     dictionaries: Vec<String>,
     checking: Checking,
+    /// The push token this app registered (its pusher's key).
+    push_token: Option<String>,
+    shortcuts: Vec<Shortcut>,
     /// The settings of the rooms whose details came, by room key: what
     /// a change of them is checked against.
     room_settings: HashMap<String, RoomSettings>,
@@ -994,6 +1084,8 @@ impl View {
             emoji_usage: emoji::Usage::default(),
             room_settings: HashMap::new(),
             checking: Checking::default(),
+            push_token: None,
+            shortcuts: shortcuts(config),
         };
         // The app gets these with the snapshot.
         view.told.accounts = view.state.accounts.clone();
@@ -1085,6 +1177,7 @@ impl View {
                 .collect(),
             account_filter: self.state.account_filter,
             unread_only: self.state.unread_only,
+            shortcuts: self.shortcuts.clone(),
             theme: self.theme.clone(),
             themes: self
                 .themes
@@ -1949,6 +2042,7 @@ impl View {
                 device,
                 lang,
             } if self.has_account(account) => {
+                self.push_token = Some(token.clone());
                 let profile = self.state.accounts[account].profile.clone();
                 return vec![to(
                     account,
@@ -1962,9 +2056,30 @@ impl View {
                     }),
                 )];
             }
+            Action::ResetIdentity { account, password } if self.has_account(account) => {
+                if password.is_empty() {
+                    self.notice("Your account's password is needed for that.");
+                } else {
+                    self.notice("Resetting your identity…");
+                    return vec![to(account, Command::ResetIdentity { password })];
+                }
+            }
+            Action::Pushers { account } if self.has_account(account) => {
+                return vec![to(account, Command::Pushers)];
+            }
+            Action::RemovePusher {
+                account,
+                app_id,
+                pushkey,
+            } if self.has_account(account) => {
+                return vec![to(account, Command::RemovePusher { app_id, pushkey })];
+            }
             Action::VerifyDevice { .. }
             | Action::Recover { .. }
             | Action::Backup { .. }
+            | Action::ResetIdentity { .. }
+            | Action::Pushers { .. }
+            | Action::RemovePusher { .. }
             | Action::RegisterPush { .. } => {}
 
             Action::SignIn {
@@ -2328,6 +2443,19 @@ impl Frontend for View {
                 self.events.push(Event::Verify { state });
             }
             Update::RecoveryKey(key) => self.events.push(Event::RecoveryKey { key }),
+            Update::Pushers { account, pushers } => {
+                let pushers = pushers
+                    .into_iter()
+                    .map(|pusher| PushTarget {
+                        this_device: self.push_token.as_deref() == Some(pusher.pushkey.as_str()),
+                        app: shown(&pusher.app_name),
+                        device: shown(&pusher.device_name),
+                        app_id: pusher.app_id,
+                        pushkey: pusher.pushkey,
+                    })
+                    .collect();
+                self.events.push(Event::Pushers { account, pushers });
+            }
             // Who is banned is for the terminal's room info, which can let
             // them back; these screens list the room's people.
             Update::RoomDetails(mut details) => {
@@ -3156,6 +3284,99 @@ mod tests {
     }
 
     #[test]
+    fn the_identity_is_reset_with_a_password_and_push_targets_are_listed_and_removed() {
+        let mut view = view();
+        // No password: nothing goes out, and the user is told.
+        assert!(
+            act(
+                &mut view,
+                serde_json::json!({"type": "reset_identity", "account": 1, "password": ""})
+            )
+            .is_empty()
+        );
+        assert!(matches!(
+            &act(&mut view, serde_json::json!({"type": "reset_identity", "account": 1, "password": "pw"}))[..],
+            [Command::To { account: 1, command }]
+                if matches!(&**command, Command::ResetIdentity { password } if password == "pw")
+        ));
+        assert!(matches!(
+            &act(&mut view, serde_json::json!({"type": "pushers", "account": 1}))[..],
+            [Command::To { account: 1, command }] if matches!(**command, Command::Pushers)
+        ));
+        assert!(matches!(
+            &act(&mut view, serde_json::json!({
+                "type": "remove_pusher", "account": 1, "app_id": "app", "pushkey": "old"
+            }))[..],
+            [Command::To { account: 1, command }]
+                if matches!(&**command, Command::RemovePusher { pushkey, .. } if pushkey == "old")
+        ));
+        // This phone's own is marked: the token it registered.
+        view.act(Action::RegisterPush {
+            account: 1,
+            token: "mine".into(),
+            app_id: "app".into(),
+            gateway: "https://push.example.org".into(),
+            device: "iPhone".into(),
+            lang: "en".into(),
+        });
+        view.take_events();
+        let pusher = |pushkey: &str| mothrix_core::push::Registered {
+            app_id: "app".into(),
+            pushkey: pushkey.into(),
+            app_name: "mothrix".into(),
+            device_name: "iPhone\u{202e}".into(),
+            gateway: String::new(),
+            event_id_only: true,
+        };
+        view.on_update(Update::Pushers {
+            account: 1,
+            pushers: vec![pusher("mine"), pusher("old")],
+        });
+        let told = view
+            .take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Pushers {
+                    account: 1,
+                    pushers,
+                } => Some(pushers),
+                _ => None,
+            });
+        let told = told.unwrap();
+        assert_eq!(
+            told.iter()
+                .map(|p| (p.pushkey.as_str(), p.this_device))
+                .collect::<Vec<_>>(),
+            [("mine", true), ("old", false)]
+        );
+        // Their names as the screens may show them.
+        assert_eq!(told[0].device, "iPhone");
+    }
+
+    #[test]
+    fn the_desktops_shortcuts_have_the_keys_the_config_gives() {
+        let mut config = Config::default();
+        config.keys.insert(
+            "search".into(),
+            mothrix_core::config::Keys::One("alt+s".into()),
+        );
+        let view = view_with(&config);
+        let keys = |name: &str| {
+            view.settings()
+                .shortcuts
+                .into_iter()
+                .find(|shortcut| shortcut.name == name)
+                .map(|shortcut| shortcut.keys)
+        };
+        assert_eq!(keys("search").unwrap(), ["alt+s"]);
+        // Taken from settings, as in the terminal.
+        assert_eq!(keys("settings").unwrap(), ["f2"]);
+        assert_eq!(keys("find_room").unwrap(), ["ctrl+k"]);
+        // Only those the screens have something for.
+        assert!(keys("reply").is_none());
+    }
+
+    #[test]
     fn account_commands_go_to_the_account_named() {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
@@ -3449,12 +3670,22 @@ mod tests {
                     },
                 ],
             },
+            Event::Pushers {
+                account: 0,
+                pushers: vec![PushTarget {
+                    app_id: "de.tmrk.mothrix".into(),
+                    pushkey: "a1b2c3".into(),
+                    app: "mothrix".into(),
+                    device: "iPhone".into(),
+                    this_device: true,
+                }],
+            },
         ]);
         // Every kind of event has to be among them. A new variant does
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its decoding in
         // `ios/App/Models.swift`).
-        const KINDS: usize = 28;
+        const KINDS: usize = 29;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -3484,6 +3715,7 @@ mod tests {
             Event::EditHistory { .. } => 25,
             Event::Formatted { .. } => 26,
             Event::Checked { .. } => 27,
+            Event::Pushers { .. } => 28,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(

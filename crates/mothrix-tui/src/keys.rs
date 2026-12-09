@@ -8,44 +8,12 @@
 //! dialog (`Keys` in the settings) changes them through [`bind`].
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mothrix_core::config::Keys;
-
-/// Where a key does what it does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place {
-    /// Wherever no dialog takes it first.
-    Everywhere,
-    RoomList,
-    /// The conversation, also without a message selected.
-    Conversation,
-    /// The selected message.
-    Message,
-}
-
-impl Place {
-    pub fn heading(self) -> &'static str {
-        match self {
-            Self::Everywhere => "Everywhere",
-            Self::RoomList => "In the room list",
-            Self::Conversation => "In the conversation",
-            Self::Message => "On the selected message",
-        }
-    }
-
-    /// Whether a key of one place can be pressed where a key of the other
-    /// is meant: everywhere is everywhere; the conversation and its
-    /// selected message are one.
-    pub fn meets(self, other: Self) -> bool {
-        let scope = |place| match place {
-            Self::Everywhere => 0,
-            Self::RoomList => 1,
-            Self::Conversation | Self::Message => 2,
-        };
-        self == Self::Everywhere || other == Self::Everywhere || scope(self) == scope(other)
-    }
-}
+pub use mothrix_core::keys::Place;
+use mothrix_core::keys::{canonical, refused as refused_in_core};
 
 /// Everything a key can be given to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -107,92 +75,92 @@ pub enum Act {
     Edits,
 }
 
-/// One thing a key can do: its name in the config, where, its built-in
-/// keys, and what it does in words.
+/// One thing a key can do (core's [`mothrix_core::keys::BINDINGS`]) and
+/// what it is here.
 pub struct Binding {
     pub act: Act,
     pub name: &'static str,
     pub place: Place,
     pub defaults: &'static [&'static str],
     pub does: &'static str,
-}
-
-const fn b(
-    act: Act,
-    name: &'static str,
-    place: Place,
-    defaults: &'static [&'static str],
-    does: &'static str,
-) -> Binding {
-    Binding {
-        act,
-        name,
-        place,
-        defaults,
-        does,
-    }
+    core: &'static mothrix_core::keys::Binding,
 }
 
 use Act as A;
-use Place::{Conversation as C, Everywhere as E, Message as M, RoomList as R};
 
-/// Every key that can be given to something else, in the order the help
-/// and the keys dialog show them.
-#[rustfmt::skip]
-pub const BINDINGS: &[Binding] = &[
-    b(A::Help, "help", E, &["alt+h", "f1"], "this help (? too, where nothing is typed)"),
-    b(A::Quit, "quit", E, &["ctrl+q"], "quit (Ctrl+C too)"),
-    b(A::FindRoom, "find_room", E, &["ctrl+k"], "find a room by name"),
-    b(A::Search, "search", E, &["ctrl+f"], "search messages"),
-    b(A::Settings, "settings", E, &["alt+s", "f2"], "settings"),
-    b(A::Accounts, "accounts", E, &["alt+a", "f3"], "with several accounts: all of them, or one at a time"),
-    b(A::Unread, "unread", E, &["alt+u", "f4"], "only unread chats, or all"),
-    b(A::Emoji, "emoji", E, &["alt+e", "f5"], "the emoji picker, for the message box"),
-    b(A::Format, "format", E, &["alt+m", "f6"], "the format menu: bold, code, headings, lists … at the cursor"),
-    b(A::RoomInfo, "room_info", E, &["alt+i"], "the room's info beside the conversation, or not"),
-    b(A::Theme, "theme", E, &["ctrl+t"], "the next theme"),
-    b(A::Paste, "paste", E, &["ctrl+v"], "paste a picture or text from the clipboard"),
-    b(A::PreviousRoom, "previous_room", E, &["alt+up"], "the room above"),
-    b(A::NextRoom, "next_room", E, &["alt+down"], "the room below"),
-    b(A::SwitchPane, "switch_pane", E, &["tab"], "between the room list, the message box and the room info beside the conversation (with Shift the other way)"),
-    b(A::ScrollUp, "scroll_up", E, &["pageup"], "scroll the conversation up"),
-    b(A::ScrollDown, "scroll_down", E, &["pagedown"], "scroll the conversation down"),
-    b(A::BorderLeft, "border_left", E, &["alt+shift+left"], "the room list's border to the left (the room info's, while it has the keys)"),
-    b(A::BorderRight, "border_right", E, &["alt+shift+right"], "the room list's border to the right (the room info's, while it has the keys)"),
-    b(A::Filter, "filter", R, &["/"], "find a room by name, among all chats (also in the unread view)"),
-    b(A::Pin, "pin", R, &["p"], "pin to the top, or unpin"),
-    b(A::LowPriority, "low_priority", R, &["l"], "low priority, or normal"),
-    b(A::Info, "info", R, &["i"], "the room's info (beside the conversation where it is open)"),
-    b(A::Notifications, "notifications", R, &["M"], "change its notifications"),
-    b(A::UnreadView, "unread_view", R, &["U"], "only unread chats, or all"),
-    b(A::Sort, "sort", R, &["s"], "sort: recent, name, unread first, your own order"),
-    b(A::MoveUp, "move_up", R, &["<"], "move the room up in its section (your own sections, in your own order; Shift+↑ too)"),
-    b(A::MoveDown, "move_down", R, &[">"], "move the room down in its section (Shift+↓ too)"),
-    b(A::NextAccount, "next_account", R, &["a"], "go through the accounts"),
-    b(A::Mix, "mix", R, &["m"], "rooms and people in one list, or two"),
-    b(A::ToSection, "to_section", R, &["g"], "put the room into one of your sections"),
-    b(A::Sections, "sections", R, &["G"], "rename, reorder or remove your sections, or keep one in the unread view"),
-    b(A::NextSection, "next_section", R, &["J"], "to the next section's header"),
-    b(A::PreviousSection, "previous_section", R, &["K"], "to the previous section's header"),
-    b(A::Fold, "fold", R, &["z"], "fold the section the cursor is in; on its header (Enter too): unfold it again"),
-    b(A::UnfoldAll, "unfold_all", R, &["Z"], "unfold all"),
-    b(A::Newest, "newest", C, &["G", "end"], "back to the newest, nothing selected"),
-    b(A::FirstUnread, "first_unread", C, &["u"], "the first new message"),
-    b(A::ToMessageBox, "to_message_box", C, &["i"], "back to the message box"),
-    b(A::Reply, "reply", M, &["r"], "reply (Enter too)"),
-    b(A::React, "react", M, &["a"], "react: then 1-9 your favourites, 0 all emoji"),
-    b(A::Edit, "edit", M, &["e"], "edit (your own)"),
-    b(A::Delete, "delete", M, &["d"], "delete (asks first)"),
-    b(A::Open, "open", M, &["o"], "open the attachment or the link"),
-    b(A::Copy, "copy", M, &["c"], "copy the text"),
-    b(A::SelectText, "select_text", M, &["v"], "copy part of it: arrows (Ctrl by words) with Shift mark, Enter copies (the word at the cursor where nothing is marked)"),
-    b(A::CopyCode, "copy_code", M, &["y"], "copy a code block (the text where there is none)"),
-    b(A::Expand, "expand", M, &["x"], "show a long message in full, or fold it; who reacted or read it"),
-    b(A::PinMessage, "pin_message", M, &["p"], "pin for everyone, or unpin"),
-    b(A::Forward, "forward", M, &["f"], "forward"),
-    b(A::Thread, "thread", M, &["t"], "open its thread, or start one"),
-    b(A::Edits, "edits", M, &["h"], "its earlier versions, where it was edited"),
-];
+/// What each of core's bindings is in the terminal.
+fn act_named(name: &str) -> Act {
+    match name {
+        "help" => A::Help,
+        "quit" => A::Quit,
+        "find_room" => A::FindRoom,
+        "search" => A::Search,
+        "settings" => A::Settings,
+        "accounts" => A::Accounts,
+        "unread" => A::Unread,
+        "emoji" => A::Emoji,
+        "format" => A::Format,
+        "room_info" => A::RoomInfo,
+        "theme" => A::Theme,
+        "paste" => A::Paste,
+        "previous_room" => A::PreviousRoom,
+        "next_room" => A::NextRoom,
+        "switch_pane" => A::SwitchPane,
+        "scroll_up" => A::ScrollUp,
+        "scroll_down" => A::ScrollDown,
+        "border_left" => A::BorderLeft,
+        "border_right" => A::BorderRight,
+        "filter" => A::Filter,
+        "pin" => A::Pin,
+        "low_priority" => A::LowPriority,
+        "info" => A::Info,
+        "notifications" => A::Notifications,
+        "unread_view" => A::UnreadView,
+        "sort" => A::Sort,
+        "move_up" => A::MoveUp,
+        "move_down" => A::MoveDown,
+        "next_account" => A::NextAccount,
+        "mix" => A::Mix,
+        "to_section" => A::ToSection,
+        "sections" => A::Sections,
+        "next_section" => A::NextSection,
+        "previous_section" => A::PreviousSection,
+        "fold" => A::Fold,
+        "unfold_all" => A::UnfoldAll,
+        "newest" => A::Newest,
+        "first_unread" => A::FirstUnread,
+        "to_message_box" => A::ToMessageBox,
+        "reply" => A::Reply,
+        "react" => A::React,
+        "edit" => A::Edit,
+        "delete" => A::Delete,
+        "open" => A::Open,
+        "copy" => A::Copy,
+        "select_text" => A::SelectText,
+        "copy_code" => A::CopyCode,
+        "expand" => A::Expand,
+        "pin_message" => A::PinMessage,
+        "forward" => A::Forward,
+        "thread" => A::Thread,
+        "edits" => A::Edits,
+        other => panic!("no act for the key binding {other}"),
+    }
+}
+
+/// Every binding, in core's order, with its act.
+pub static BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
+    mothrix_core::keys::BINDINGS
+        .iter()
+        .map(|core| Binding {
+            act: act_named(core.name),
+            name: core.name,
+            place: core.place,
+            defaults: core.defaults,
+            does: core.does,
+            core,
+        })
+        .collect()
+});
 
 /// The binding of `act`.
 pub fn binding(act: Act) -> &'static Binding {
@@ -200,59 +168,6 @@ pub fn binding(act: Act) -> &'static Binding {
         .iter()
         .find(|binding| binding.act == act)
         .expect("every act has a binding")
-}
-
-/// Keys that keep what they do, wherever: (the key, what it does).
-const FIXED: [(&str, &str); 4] = [
-    ("ctrl+c", "quits"),
-    ("alt+enter", "starts a new line"),
-    ("backtab", "goes round the other way"),
-    // Kitty reports a clicked notification with keys that begin with
-    // this one; it is held back until the next key says which it was.
-    ("alt+]", "is how a clicked notification is reported"),
-];
-
-/// Keys of the text field, which a key that works everywhere would take
-/// from it.
-const EDITING: [&str; 13] = [
-    "ctrl+a",
-    "ctrl+e",
-    "ctrl+u",
-    "ctrl+w",
-    "ctrl+v",
-    "ctrl+h",
-    "ctrl+left",
-    "ctrl+right",
-    "alt+left",
-    "alt+right",
-    // A word back, a word on, the word after deleted.
-    "alt+b",
-    "alt+f",
-    "alt+d",
-];
-
-/// Keys without Ctrl or Alt that may work everywhere: they type nothing.
-const UNTYPED: [&str; 3] = ["tab", "pageup", "pagedown"];
-
-/// The keys that move and open in a place, which stay as they are.
-fn fixed_in(place: Place) -> &'static [&'static str] {
-    match place {
-        Place::Everywhere => &[],
-        Place::RoomList => &[
-            "up",
-            "down",
-            "j",
-            "k",
-            "enter",
-            "esc",
-            "shift+up",
-            "shift+down",
-        ],
-        Place::Conversation | Place::Message => &[
-            "up", "down", "j", "k", "enter", "esc", "0", "1", "2", "3", "4", "5", "6", "7", "8",
-            "9",
-        ],
-    }
 }
 
 /// A key as the keyboard meant it. Windows sends AltGr as Ctrl+Alt with
@@ -276,53 +191,46 @@ pub fn as_meant(mut key: KeyEvent) -> KeyEvent {
 }
 
 /// A key as written in the config: `ctrl+k`, `alt+up`, `f5`, `G`,
-/// `shift+g` (the same), `ctrl+shift+p`, `+`.
+/// `shift+g` (the same), `ctrl+shift+p`, `+` (read by core's
+/// [`canonical`]).
 pub fn parse_key(spec: &str) -> Option<KeyEvent> {
-    let spec = spec.trim();
-    // `+` alone, or at the end after another `+`: the key itself.
-    let (rest, plus) = match spec.strip_suffix("++") {
-        Some(rest) => (rest, true),
-        None if spec == "+" => ("", true),
-        None => (spec, false),
-    };
+    let canonical = canonical(spec)?;
+    let mut rest = canonical.as_str();
     let mut modifiers = KeyModifiers::NONE;
-    let mut code = plus.then_some(KeyCode::Char('+'));
-    for part in rest
-        .split('+')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-    {
-        match part.to_lowercase().as_str() {
-            "ctrl" | "control" => modifiers |= KeyModifiers::CONTROL,
-            "alt" | "meta" => modifiers |= KeyModifiers::ALT,
-            "shift" => modifiers |= KeyModifiers::SHIFT,
-            "up" => code = Some(KeyCode::Up),
-            "down" => code = Some(KeyCode::Down),
-            "left" => code = Some(KeyCode::Left),
-            "right" => code = Some(KeyCode::Right),
-            "tab" => code = Some(KeyCode::Tab),
-            "backtab" => code = Some(KeyCode::BackTab),
-            "enter" => code = Some(KeyCode::Enter),
-            "esc" => code = Some(KeyCode::Esc),
-            "space" => code = Some(KeyCode::Char(' ')),
-            "backspace" => code = Some(KeyCode::Backspace),
-            "delete" => code = Some(KeyCode::Delete),
-            "insert" => code = Some(KeyCode::Insert),
-            "pageup" => code = Some(KeyCode::PageUp),
-            "pagedown" => code = Some(KeyCode::PageDown),
-            "home" => code = Some(KeyCode::Home),
-            "end" => code = Some(KeyCode::End),
-            lower if lower.len() > 1 && lower.starts_with('f') => {
-                code = Some(KeyCode::F(
-                    lower[1..].parse().ok().filter(|n| (1..=12).contains(n))?,
-                ));
-            }
-            // A letter keeps its case: `g` and `G` are two keys.
-            _ if part.chars().count() == 1 => code = part.chars().next().map(KeyCode::Char),
-            _ => return None,
+    for (prefix, modifier) in [
+        ("ctrl+", KeyModifiers::CONTROL),
+        ("alt+", KeyModifiers::ALT),
+        ("shift+", KeyModifiers::SHIFT),
+    ] {
+        if rest.len() > prefix.len()
+            && let Some(after) = rest.strip_prefix(prefix)
+        {
+            rest = after;
+            modifiers |= modifier;
         }
     }
-    Some(normal(KeyEvent::new(code?, modifiers)))
+    let code = match rest {
+        "space" => KeyCode::Char(' '),
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "tab" => KeyCode::Tab,
+        "backtab" => KeyCode::BackTab,
+        "enter" => KeyCode::Enter,
+        "esc" => KeyCode::Esc,
+        "backspace" => KeyCode::Backspace,
+        "delete" => KeyCode::Delete,
+        "insert" => KeyCode::Insert,
+        "pageup" => KeyCode::PageUp,
+        "pagedown" => KeyCode::PageDown,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        f if f.len() > 1 && f.starts_with('f') => KeyCode::F(f[1..].parse().ok()?),
+        c if c.chars().count() == 1 => KeyCode::Char(c.chars().next()?),
+        _ => return None,
+    };
+    Some(normal(KeyEvent::new(code, modifiers)))
 }
 
 /// A character carries its own Shift: `shift+g` is `G`. With Ctrl or Alt
@@ -404,34 +312,9 @@ pub fn label(key: &KeyEvent) -> String {
     label
 }
 
-/// Why `key` cannot be given to `binding`, if it cannot.
+/// Why `key` cannot be given to `binding`, if it cannot (core's rule).
 fn refused(binding: &Binding, key: &KeyEvent) -> Option<String> {
-    let is = |spec: &str| parse_key(spec).is_some_and(|fixed| same(&fixed, key));
-    if let Some((_, does)) = FIXED.iter().find(|(fixed, _)| is(fixed)) {
-        return Some((*does).to_owned());
-    }
-    if fixed_in(binding.place).iter().any(|fixed| is(fixed)) {
-        return Some(format!(
-            "moves or opens {}",
-            binding.place.heading().to_lowercase()
-        ));
-    }
-    if binding.place != Place::Everywhere || binding.defaults.iter().any(|own| is(own)) {
-        return None;
-    }
-    // Everywhere a key that types would no longer type.
-    let shortcut = key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        || matches!(key.code, KeyCode::F(_))
-        || UNTYPED.iter().any(|untyped| is(untyped));
-    if !shortcut {
-        return Some("needs Ctrl or Alt, or is an F key".to_owned());
-    }
-    if EDITING.iter().any(|editing| is(editing)) {
-        return Some("edits the text being written".to_owned());
-    }
-    None
+    refused_in_core(binding.core, &spec(key))
 }
 
 /// The keys of everything: the built-in ones where the config says
@@ -453,65 +336,10 @@ impl Keymap {
     /// there is taken from the built-in keys of anything it meets; one
     /// named twice where both work stays with the first.
     pub fn of(config: &BTreeMap<String, Keys>) -> (Self, Vec<String>) {
-        let mut problems = Vec::new();
-        for name in config.keys() {
-            if !BINDINGS.iter().any(|binding| binding.name == name) {
-                problems.push(format!(
-                    "[keys] {name}: there is no such key (the settings' Keys name them)"
-                ));
-            }
-        }
-        // What the config names, where it names something.
-        let mut chosen: Vec<Option<Vec<KeyEvent>>> = vec![None; BINDINGS.len()];
-        let holder = |chosen: &[Option<Vec<KeyEvent>>], place: Place, key: &KeyEvent| {
-            BINDINGS
-                .iter()
-                .zip(chosen)
-                .find(|(other, keys)| {
-                    other.place.meets(place)
-                        && keys
-                            .as_ref()
-                            .is_some_and(|keys| keys.iter().any(|k| same(k, key)))
-                })
-                .map(|(other, _)| other.name)
-        };
-        for (index, binding) in BINDINGS.iter().enumerate() {
-            let Some(specs) = config.get(binding.name) else {
-                continue;
-            };
-            let mut keys: Vec<KeyEvent> = Vec::new();
-            for spec in specs.specs() {
-                let Some(key) = parse_key(spec) else {
-                    problems.push(format!(
-                        "[keys] {}: '{spec}' is not a key (like ctrl+k, alt+up, f5, g)",
-                        binding.name
-                    ));
-                    continue;
-                };
-                let why = refused(binding, &key).or_else(|| {
-                    holder(&chosen, binding.place, &key)
-                        .map(|name| format!("is chosen for {name} already"))
-                });
-                match why {
-                    Some(why) => problems.push(format!("[keys] {}: '{spec}' {why}", binding.name)),
-                    None if keys.iter().any(|k| same(k, &key)) => {}
-                    None => keys.push(key),
-                }
-            }
-            chosen[index] = Some(keys);
-        }
-        let keys = BINDINGS
+        let (keys, problems) = mothrix_core::keys::resolve(config);
+        let keys = keys
             .iter()
-            .zip(&chosen)
-            .map(|(binding, own)| match own {
-                Some(keys) => keys.clone(),
-                None => binding
-                    .defaults
-                    .iter()
-                    .filter_map(|spec| parse_key(spec))
-                    .filter(|key| holder(&chosen, binding.place, key).is_none())
-                    .collect(),
-            })
+            .map(|keys| keys.iter().filter_map(|key| parse_key(key)).collect())
             .collect();
         (Self { keys }, problems)
     }
@@ -577,7 +405,7 @@ pub fn bind(
     let (before, _) = Keymap::of(config);
     let mut config = config.clone();
     // Taken from whatever the config gave it to.
-    for other in BINDINGS {
+    for other in BINDINGS.iter() {
         if other.act == act || !other.place.meets(binding.place) {
             continue;
         }

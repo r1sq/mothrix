@@ -159,7 +159,8 @@ with a template of their own that writes a file there.
 ## Your own keys
 
 Every key in the help's lists of keys that are not fixed can get other
-keys, or none: in the settings (`Alt+S`, **Keys**: `Enter` and then the
+keys, or none (the desktop GUI takes those that work everywhere from
+here too, from its next start): in the settings (`Alt+S`, **Keys**: `Enter` and then the
 new key, `+` adds one, `Backspace` leaves it without, `d` gives it its
 built-in keys back), or here:
 
