@@ -669,6 +669,7 @@ async fn run(
     let (mut accounts, list) = accounts::spawn(clients);
     let mut view = View::new(list, problems, &config);
     view.set_emoji_usage(mothrix_core::emoji::Usage::load());
+    view.set_drafts(load_drafts());
     if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
         view.follow_themes(followed_themes());
         tokio::spawn(watch_themes(requests.clone()));
@@ -860,6 +861,7 @@ fn carry_out(
             }
         },
         Effect::UsedEmoji(emoji) => mothrix_core::emoji::Usage::store(&emoji),
+        Effect::Drafts(drafts) => store_drafts(&drafts),
         // The iPhone has its own spelling, and no dictionaries.
         Effect::LoadSpelling(languages) => {
             if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1012,6 +1014,33 @@ async fn restore_accounts(
         })
         .collect();
     (clients, problems)
+}
+
+/// Where the screens' drafts are kept (the terminal keeps its own with
+/// its state): private, as what is not sent is.
+fn drafts_file() -> Option<std::path::PathBuf> {
+    Some(folders::data()?.join("screens-drafts.json"))
+}
+
+fn load_drafts() -> std::collections::BTreeMap<String, String> {
+    drafts_file()
+        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn store_drafts(drafts: &std::collections::BTreeMap<String, String>) {
+    let Some(file) = drafts_file() else { return };
+    let saved = (|| {
+        if let Some(dir) = file.parent() {
+            folders::private_dir(dir)?;
+        }
+        let json = serde_json::to_vec(drafts).map_err(std::io::Error::other)?;
+        folders::write_private(&file, &json)
+    })();
+    if let Err(error) = saved {
+        tracing::warn!(%error, "could not keep the drafts");
+    }
 }
 
 #[cfg(test)]

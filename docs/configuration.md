@@ -193,7 +193,7 @@ do):
 - in the conversation: `newest`, `first_unread`, `to_message_box`
 - on the selected message: `reply`, `react`, `edit`, `delete`, `open`,
   `copy`, `select_text`, `copy_code`, `expand`, `pin_message`, `forward`,
-  `thread`, `edits`
+  `thread`, `edits`, `vote`, `end_poll`
 
 Keys are written like `ctrl+k`, `alt+up`, `alt+shift+left`, `f5`,
 `pageup`, `tab`, `g`, `G` (or `shift+g`), `<`, `space`. One that works

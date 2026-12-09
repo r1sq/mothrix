@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod accounts_tests;
 mod app;
+mod backend;
 mod config;
 mod input;
 mod keys;
@@ -85,7 +86,7 @@ use crossterm::{
 use futures_util::StreamExt;
 use matrix_sdk::Client;
 use mothrix_core::accounts::SignInEvent;
-use ratatui::{Terminal, backend::CrosstermBackend};
+use ratatui::Terminal;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -155,7 +156,8 @@ Inside mothrix (Alt+H or ? shows every key and command):
   messages     Up from the message box selects one; then r reply, a react,
                c copy, v copy a part, e edit, d delete, o open, t thread,
                p pin, f forward, u first new message, x more (long text,
-               all who reacted); drag or double-click to copy a part;
+               all who reacted), b vote in a poll (then 1-9), E end yours;
+               drag or double-click to copy a part;
                after a: 1-9 your favourites, 0 all emoji
   typing       @name suggests members, :name emoji; Alt+Enter starts a new line;
                Ctrl+Left/Right by words, Ctrl+Backspace/Delete delete one
@@ -952,7 +954,7 @@ fn write_terminal(sequence: &str) -> std::io::Result<()> {
 /// Draw a frame. Returns the Sixel pictures that can be painted over it:
 /// those whose cells nothing else (a popup, say) was drawn into.
 fn paint_frame(
-    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    terminal: &mut Terminal<backend::Screen<std::io::Stdout>>,
     app: &mut App,
 ) -> Result<Vec<pictures::Placement>> {
     let frame = terminal.draw(|frame| ui::draw(frame, app))?;
@@ -1353,7 +1355,7 @@ async fn run_tui(
             tracing::error!("a background task panicked: {info}");
         }
     }));
-    let mut terminal = match Terminal::new(CrosstermBackend::new(stdout())) {
+    let mut terminal = match Terminal::new(backend::Screen::new(stdout())) {
         Ok(terminal) => terminal,
         Err(error) => {
             restore_terminal();

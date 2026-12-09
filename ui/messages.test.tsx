@@ -96,3 +96,20 @@ test("a marked word in the box is corrected with a tap", async () => {
   // What was marked in another text is not shown.
   expect(app.shows("text:help")).toBe(false);
 });
+
+test("what is typed is kept as the chat's draft, and is back in the box at the next start", async () => {
+  const app = await started();
+  await app.type("id:composer", "half a thought");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "draft"));
+  const told = sent(app).filter((action) => action.type === "draft").pop();
+  expect(told.text).toBe("half a thought");
+  expect(told.in_room).toBe(snapshot.snapshot.open_room);
+
+  // iOS ended the app; Rust read the draft back from disk.
+  const again = JSON.parse(JSON.stringify(snapshot));
+  again.snapshot.drafts = { [snapshot.snapshot.open_room as string]: "half a thought" };
+  const next = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await next.host.send("event", JSON.stringify(again));
+  await next.waitFor("text:Yes!");
+  await next.waitUntil(() => next.value("id:composer") === "half a thought");
+});

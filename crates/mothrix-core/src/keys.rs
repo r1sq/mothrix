@@ -128,6 +128,8 @@ pub const BINDINGS: &[Binding] = &[
     b("forward", M, &["f"], "forward"),
     b("thread", M, &["t"], "open its thread, or start one"),
     b("edits", M, &["h"], "its earlier versions, where it was edited"),
+    b("vote", M, &["b"], "vote in a poll: then 1-9 its answers"),
+    b("end_poll", M, &["E"], "end your poll for everyone (asks first)"),
 ];
 
 /// The binding named `name`.

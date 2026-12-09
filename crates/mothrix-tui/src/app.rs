@@ -178,6 +178,8 @@ pub enum Compose {
 pub enum Bar {
     Actions,
     Emoji,
+    /// The answers of the selected poll, to vote with.
+    Vote,
     ConfirmDelete,
     ConfirmEndPoll,
 }
@@ -209,6 +211,13 @@ pub enum BarAction {
     Emoji(String),
     /// Open the emoji picker to react with any emoji.
     MoreEmoji,
+    /// Show the poll's answers to vote with.
+    Vote,
+    /// Vote for this answer (by its id), or take the vote back where
+    /// several may be chosen.
+    VoteFor(String),
+    /// Ask whether to end one's own poll.
+    EndPoll,
     ConfirmDelete,
     ConfirmEndPoll,
     /// Back out of a confirmation or the emoji row; closes the strip otherwise.
@@ -1159,6 +1168,7 @@ impl App {
         let message_action = !matches!(
             action,
             BarAction::Emoji(_)
+                | BarAction::VoteFor(_)
                 | BarAction::MoreEmoji
                 | BarAction::ConfirmDelete
                 | BarAction::ConfirmEndPoll
@@ -1188,6 +1198,25 @@ impl App {
                 self.focus = Focus::Composer;
             }
             BarAction::React => self.bar = Bar::Emoji,
+            BarAction::Vote => self.bar = Bar::Vote,
+            BarAction::EndPoll => self.bar = Bar::ConfirmEndPoll,
+            BarAction::VoteFor(answer_id) if self.bar == Bar::Vote => {
+                let ItemKind::Poll(poll) = &item.kind else {
+                    return;
+                };
+                if let Some(answers) = crate::message::vote(poll, &answer_id) {
+                    commands.push(Command::Vote {
+                        poll_event_id: item.event_id.clone(),
+                        answers,
+                        format: poll.format,
+                    });
+                }
+                // Where several may be chosen, the answers stay for the
+                // next one.
+                if poll.max_selections <= 1 {
+                    self.done_with_message();
+                }
+            }
             BarAction::MoreEmoji => self.open_emoji_picker(PickFor::React(item.event_id)),
             BarAction::Emoji(key) => {
                 commands.push(Command::React {
@@ -1863,6 +1892,14 @@ impl App {
         }
         if self.bar == Bar::Emoji && key.code == KeyCode::Char('0') {
             return self.on_bar(BarAction::MoreEmoji, commands);
+        }
+        if self.bar == Bar::Vote
+            && let KeyCode::Char(c @ '1'..='9') = key.code
+            && let Some(ItemKind::Poll(poll)) = self.selected_item().map(|item| &item.kind)
+            && let Some(answer) = poll.answers.get(c as usize - '1' as usize)
+        {
+            let id = answer.id.clone();
+            return self.on_bar(BarAction::VoteFor(id), commands);
         }
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1, commands),

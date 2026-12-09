@@ -19,6 +19,7 @@
       }
     ],
     "avatars": {},
+    "drafts": {},
     "emoji": [
       {
         "emoji": [
@@ -7881,7 +7882,8 @@
           "pin": true,
           "react": true,
           "reply": true,
-          "thread": true
+          "thread": true,
+          "vote": false
         },
         "can_delete": false,
         "can_edit": false,
@@ -7944,7 +7946,8 @@
           "pin": true,
           "react": true,
           "reply": true,
-          "thread": true
+          "thread": true,
+          "vote": false
         },
         "can_delete": false,
         "can_edit": false,
@@ -7998,7 +8001,8 @@
           "pin": true,
           "react": true,
           "reply": true,
-          "thread": true
+          "thread": true,
+          "vote": false
         },
         "can_delete": false,
         "can_edit": false,
@@ -8043,7 +8047,8 @@
           "pin": true,
           "react": true,
           "reply": true,
-          "thread": true
+          "thread": true,
+          "vote": true
         },
         "can_delete": false,
         "can_edit": false,
@@ -8113,7 +8118,8 @@
           "pin": false,
           "react": false,
           "reply": false,
-          "thread": false
+          "thread": false,
+          "vote": false
         },
         "can_delete": false,
         "can_edit": false,

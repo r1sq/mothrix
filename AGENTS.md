@@ -116,6 +116,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/edit_history.rs` | the versions of an edited message (`h`), asked from the server (`Command::EditHistory`) |
 | `app/updates.rs` | new releases as the app sees them: telling once, `/update`, the settings row (the main loop looks, installs and restarts) |
 | `accounts_tests.rs` | `Accounts` serving `App`, against stand-in backends |
+| `backend.rs` | crossterm's backend, writing wide characters so that every terminal puts them where ratatui did (emoji with VS16 are two columns in some terminals and one in others) |
 | `ui.rs` | drawing; records the clickable regions (`app.hits`) while drawing |
 | `ui/conversation.rs` | the conversation's layout: messages as rows at a width, with click targets and picture rows (`Layout::of`, tested without a screen); `can_expand` |
 | `input.rs` | the text field |

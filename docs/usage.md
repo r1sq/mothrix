@@ -52,7 +52,9 @@ message, `↑` `↓` move the selection, then `r` reply, `a` react (then
 pin, `f` forward, `u` first new message, `t` open its thread (or start
 one), `y` copy code, `x` unfold or fold a long message and the names of
 who reacted or read it, `d` delete, `o` open attachment, `h` the earlier
-versions of an edited message, `Esc` back.
+versions of an edited message, `b` vote in a poll (then `1`-`9` its
+answers; in a poll of several answers each one is ticked or unticked,
+`Esc` when done), `E` end your own poll, `Esc` back.
 
 **Beside the conversation** (`Alt+I`, or a click on the room's name
 above it): the open room's info, changing with the room you open, and its

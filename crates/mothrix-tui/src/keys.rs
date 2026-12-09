@@ -73,6 +73,8 @@ pub enum Act {
     Forward,
     Thread,
     Edits,
+    Vote,
+    EndPoll,
 }
 
 /// One thing a key can do (core's [`mothrix_core::keys::BINDINGS`]) and
@@ -143,6 +145,8 @@ fn act_named(name: &str) -> Act {
         "forward" => A::Forward,
         "thread" => A::Thread,
         "edits" => A::Edits,
+        "vote" => A::Vote,
+        "end_poll" => A::EndPoll,
         other => panic!("no act for the key binding {other}"),
     }
 }

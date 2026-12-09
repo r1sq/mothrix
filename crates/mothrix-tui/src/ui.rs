@@ -616,6 +616,28 @@ fn bar_buttons(app: &App) -> (Option<&'static str>, Vec<(String, BarAction)>) {
             buttons.push(("Esc Back".to_owned(), BarAction::Cancel));
             (None, buttons)
         }
+        Bar::Vote => {
+            let ItemKind::Poll(poll) = &item.kind else {
+                return (None, Vec::new());
+            };
+            // The first nine, by number; a mark on what one chose.
+            let mut buttons: Vec<(String, BarAction)> = poll
+                .answers
+                .iter()
+                .take(9)
+                .enumerate()
+                .map(|(index, answer)| {
+                    let mark = if answer.self_voted { "●" } else { "○" };
+                    let text = fit(&answer.text, 24);
+                    (
+                        format!("{} {mark} {text}", index + 1),
+                        BarAction::VoteFor(answer.id.clone()),
+                    )
+                })
+                .collect();
+            buttons.push(("Esc Back".to_owned(), BarAction::Cancel));
+            (None, buttons)
+        }
         Bar::ConfirmDelete => (
             Some("Delete this message?"),
             vec![
@@ -5229,6 +5251,49 @@ mod tests {
             "{commands:?}"
         );
         assert!(app.selected.is_none(), "voting must not select the poll");
+    }
+
+    #[test]
+    fn a_poll_is_voted_and_ended_with_the_keyboard() {
+        use crossterm::event::{Event, KeyCode, KeyEvent};
+        let mut app = sample();
+        open_lunch(&mut app);
+        app.state.items[2].is_own = true;
+        app.selected = Some("$poll".into());
+        app.focus = Focus::Timeline;
+        let screen = render_to_text(&mut app, 110, 34);
+        assert!(
+            screen.contains("b Vote") && screen.contains("E End poll"),
+            "{screen}"
+        );
+
+        // b shows the answers by number, with a mark on what was chosen.
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('b'))));
+        let screen = render_to_text(&mut app, 110, 34);
+        assert!(
+            screen.contains("1 ○ Pizza") && screen.contains("2 ● Sushi"),
+            "{screen}"
+        );
+        let commands = app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('1'))));
+        assert!(
+            matches!(&commands[..], [Command::Vote { poll_event_id, answers, .. }]
+                if poll_event_id == "$poll" && answers == &["a".to_owned()]),
+            "{commands:?}"
+        );
+        // One answer to choose: done.
+        assert!(app.selected.is_none());
+
+        // E asks first, Enter ends it.
+        app.selected = Some("$poll".into());
+        app.focus = Focus::Timeline;
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('E'))));
+        let screen = render_to_text(&mut app, 110, 34);
+        assert!(screen.contains("End this poll for everyone?"), "{screen}");
+        let commands = app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        assert!(
+            matches!(&commands[..], [Command::EndPoll { .. }]),
+            "{commands:?}"
+        );
     }
 
     #[test]

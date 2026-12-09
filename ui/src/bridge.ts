@@ -453,6 +453,10 @@ function handle(event: Event) {
         emojiGroups.set(s.emoji ?? []);
         formats.set(s.formats ?? []);
         verify.set(s.verify ?? null);
+        // Kept on disk by Rust; from here on this app holds them, newer.
+        for (const [key, text] of Object.entries((s.drafts ?? {}) as Record<string, string>)) {
+          if (!(key in drafts)) drafts[key] = text;
+        }
       });
       break;
     }
@@ -678,6 +682,36 @@ export function place(): Place {
  * the conversation is not sent into another it opened meanwhile. `where`:
  * the conversation this was begun in, for what takes its time (a page
  * filled in); without, the one shown now. */
+/** The message box's unsent text by conversation: what was typed last,
+ * so that a box made again (the app back from the background, the page
+ * drawn anew) starts with it. Rust keeps it on disk. */
+const drafts: Record<string, string> = {};
+const draftTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+
+function draftKey(room: string, thread: string | null | undefined): string {
+  return thread ? `${room}|${thread}` : room;
+}
+
+/** What was written in `room` (and `thread`) and not sent. */
+export function draftOf(room: string, thread: string | null): string {
+  return drafts[draftKey(room, thread)] ?? "";
+}
+
+/** The box's text now: Rust is told once typing pauses, at once when it
+ * is emptied (sent). */
+export function keepDraft(room: string, thread: string | null, text: string) {
+  const key = draftKey(room, thread);
+  if ((drafts[key] ?? "") === text) return;
+  drafts[key] = text;
+  if (draftTimers[key]) clearTimeout(draftTimers[key]);
+  const tell = () => {
+    delete draftTimers[key];
+    act("draft", { text }, { room, thread });
+  };
+  if (text) draftTimers[key] = setTimeout(tell, 500);
+  else tell();
+}
+
 export function act(type: string, fields: Record<string, unknown> = {}, where: Place = place()) {
   const action: Record<string, unknown> = { ...fields, type };
   if (where.room) {

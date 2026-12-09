@@ -27,6 +27,8 @@ pub struct Offered {
     pub forward: bool,
     /// Its thread can be opened (not from inside a thread).
     pub thread: bool,
+    /// It is a poll that still runs: it can be voted in.
+    pub vote: bool,
     /// It is a poll of one's own that still runs.
     pub end_poll: bool,
     /// It was edited: its versions can be shown.
@@ -60,6 +62,7 @@ pub fn offered(item: &Item, in_thread: bool) -> Offered {
             ItemKind::Text | ItemKind::Notice | ItemKind::Emote | ItemKind::Media
         ),
         thread: alive && !in_thread,
+        vote: matches!(&item.kind, ItemKind::Poll(poll) if !poll.is_ended),
         end_poll: matches!(&item.kind, ItemKind::Poll(poll) if item.is_own && !poll.is_ended),
         history: item.edited && alive && !item.event_id.is_empty(),
     }

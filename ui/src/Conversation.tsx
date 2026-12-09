@@ -53,6 +53,8 @@ import {
   type Message,
   type Poll,
   type Reaction,
+  draftOf,
+  keepDraft,
 } from "./bridge";
 import { ItemMenu } from "./Menu";
 import { type Box, EditorBox, inputBox } from "./MessageBox";
@@ -769,16 +771,42 @@ function Composer(props: {
     unsent();
     takeBack();
   });
+  // What is written here and not sent is this conversation's draft:
+  // kept as it is typed (not a message being edited), and the box starts
+  // with it.
+  const editing = () => {
+    const mode = untracked(props.mode);
+    return !!mode && "edit" in mode;
+  };
+  const remember = (value: string) => {
+    if (!editing()) keepDraft(props.room, props.thread, value + untracked(composing));
+  };
+  // The desktop's editor is there a moment after the box.
+  const fill = (value: string, tries = 20) => {
+    if (onDesktop() && !box) {
+      if (tries > 0) setTimeout(() => fill(value, tries - 1), 50);
+      return;
+    }
+    give(value);
+  };
+  const draft = draftOf(props.room, props.thread);
+  if (draft) fill(draft);
   // Editing starts with the message's words in the box (once, as the
-  // mode changes).
+  // mode changes); after it, the draft is back.
+  let wasEditing = false;
   effect(() => {
     const mode = props.mode();
     untracked(() => {
     if (mode && "edit" in mode) {
+      wasEditing = true;
       replaceText(mode.edit.body);
       box?.focus();
-    } else if (mode && "reply" in mode) {
-      box?.focus();
+    } else {
+      if (wasEditing) {
+        wasEditing = false;
+        fill(draftOf(props.room, props.thread));
+      }
+      if (mode && "reply" in mode) box?.focus();
     }
     });
   });
@@ -803,6 +831,8 @@ function Composer(props: {
     if (mode && "reply" in mode) act("reply", { event_id: mode.reply.event_id, text: body, mentions });
     else if (mode && "edit" in mode) act("edit", { event_id: mode.edit.event_id, text: body, mentions });
     else act("send", { text: body, mentions });
+    // Sent: no draft (an edit leaves the draft as it was).
+    if (!(mode && "edit" in mode)) keepDraft(props.room, props.thread, "");
     replaceText("");
     text.set("");
     composing.set("");
@@ -934,6 +964,7 @@ function Composer(props: {
               text.set(value);
               tellWriting(value.length > 0);
               askCheck();
+              remember(value);
             }}
             onSelection={(at) => {
               selection = at;
@@ -957,6 +988,7 @@ function Composer(props: {
               text.set(value);
               tellWriting(value.length > 0);
               askCheck();
+              remember(value);
             }}
             autoCorrect={settings()?.prefs.spellcheck !== false}
             onSelectionChange={(at: { start: number; end: number }) => {

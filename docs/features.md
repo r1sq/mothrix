@@ -105,7 +105,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 
 - Create them with `/poll` or the `+ poll` button: single or multiple
   choice, results open or hidden until the end; end your own
-- Bars, counts and who voted for what; click an answer to vote
+- Bars, counts and who voted for what; click an answer to vote, or `b`
+  and its number on the selected poll (`E` ends your own)
 - All three formats in use: the older `org.matrix.msc3381.poll.*`
   (Element), the standard `m.poll.*`, and the mix the IServ messenger
   sends; votes go out in the poll's own format, and answers count
@@ -132,6 +133,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   a message's menu has "Select text" (a page to select part of it and
   copy), "Copy code", "Open link" and "Earlier versions"; long messages
   fold as the setting says, with "Show more"
+- What is written and not sent stays as each room's (and thread's) draft,
+  across restarts: in the terminal, and in the nsh screens of the iPhone
+  and the desktop, where it is there again after iOS ended the app in
+  the background
 - A double-click on a file or picture opens it
 - Spell checking while you type, several languages at once, offline
   (Hunspell); the languages chosen in the settings, where missing
