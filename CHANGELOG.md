@@ -3,6 +3,21 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.13.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **matrix-sdk 0.20**, the Matrix library under all of mothrix. With it SQLite gets the fix for RUSTSEC-2026-0459. Where a server has the reset of your identity approved in the browser, the approval now has to come within two minutes (it was ten).
+- **The logo, fixed**, everywhere it is shown: the terminal's start screen and notifications, the menu entries, the iPhone app, and the desktop app, which now has it as its icon.
+- **The newer emoji** (Unicode 18) in the picker and the `:` search; a few names lost a repeated word ("trumpet").
+
+### Fixed
+
+- **The buttons of a selected message wrap** onto more rows where the window is too narrow for one. Before, the ones that did not fit were left out: on a narrow terminal the reaction bar lost `0 More…`, so no emoji but the nine favourites could be picked there.
+- **What is done to a message closes its buttons**: reacting, pinning, opening, forwarding, selecting text and earlier versions now go back to the message box, as copying, deleting, replying and editing did.
+
 ## 0.12.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
