@@ -92,7 +92,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     app::{App, Effect},
     config::{Config, ConfigExt},
-    matrix::{Command, LoginOptions, Paths, Update},
+    matrix::{
+        Command, Update,
+        account::{LoginOptions, Paths},
+    },
 };
 
 const HELP: &str = "\
@@ -478,7 +481,7 @@ async fn run() -> Result<()> {
 
     match args.mode {
         Mode::Logout => {
-            let left = matrix::logout(&paths).await?;
+            let left = matrix::account::logout(&paths).await?;
             forget_profile_files(&paths, &primary);
             match left {
                 None => println!("Signed out; local data for profile '{primary}' removed."),
@@ -487,19 +490,19 @@ async fn run() -> Result<()> {
             Ok(())
         }
         Mode::Accounts => {
-            let profiles = matrix::signed_in_profiles();
+            let profiles = matrix::account::signed_in_profiles();
             if profiles.is_empty() {
                 println!("No account yet; sign in with `mothrix login`.");
             }
             for profile in profiles {
-                let user = matrix::signed_in_as(&Paths::for_profile(&profile)?);
+                let user = matrix::account::signed_in_as(&Paths::for_profile(&profile)?);
                 println!("{profile:<12} {}", plain(user.unwrap_or_default()));
             }
             println!("Add one with `mothrix login SERVER --profile NAME`.");
             Ok(())
         }
         Mode::Login(options) => {
-            if let Some(user) = matrix::signed_in_as(&paths) {
+            if let Some(user) = matrix::account::signed_in_as(&paths) {
                 bail!(
                     "profile '{primary}' is already signed in as {user}. Add another account \
                      with `mothrix login SERVER --profile NAME`, or sign this one out first \
@@ -510,7 +513,7 @@ async fn run() -> Result<()> {
                         .unwrap_or_default()
                 );
             }
-            let client = matrix::login(&paths, options).await?;
+            let client = matrix::account::login(&paths, options).await?;
             forget_profile_files(&paths, &primary);
             println!(
                 "Signed in as {}. Start mothrix to chat.",
@@ -521,13 +524,13 @@ async fn run() -> Result<()> {
         Mode::Dictionary { language } => dictionary_command(&paths, language).await,
         Mode::Update => update_command(&paths).await,
         Mode::Events { room, limit } => {
-            let client = matrix::restore(&paths)
+            let client = matrix::account::restore(&paths)
                 .await?
                 .context("not signed in; run `mothrix login` first")?;
             matrix::print_events(&client, room.as_deref(), limit).await
         }
         Mode::Pushers(action) => {
-            let client = matrix::restore(&paths)
+            let client = matrix::account::restore(&paths)
                 .await?
                 .context("not signed in; run `mothrix login` first")?;
             pushers_command(&client, action).await
@@ -536,7 +539,7 @@ async fn run() -> Result<()> {
             let (mut clients, left_out) = restore_accounts(&args.profile).await?;
             if clients.is_empty() {
                 println!("Not signed in yet.");
-                let client = matrix::login(
+                let client = matrix::account::login(
                     &paths,
                     LoginOptions {
                         server: None,
@@ -606,7 +609,7 @@ async fn restore_accounts(
         Some(profile) => vec![profile.clone()],
         None => {
             // In the order chosen in the accounts dialog; new ones last.
-            let mut profiles = matrix::signed_in_profiles();
+            let mut profiles = matrix::account::signed_in_profiles();
             if let Ok(paths) = Paths::for_profile("default") {
                 Config::load(&paths.config_file).order_profiles(&mut profiles);
             }

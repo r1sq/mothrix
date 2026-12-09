@@ -8,7 +8,7 @@
 //! on plain data; the Swift side draws and asks.
 //!
 //! The notification extension calls [`notification`]: a process of its
-//! own that shares the app's store (`matrix::share_stores`).
+//! own that shares the app's store (`matrix::account::share_stores`).
 
 use std::{
     path::{Path, PathBuf},
@@ -22,7 +22,7 @@ use mothrix_core::{
     composed::Composed,
     config::Config,
     folders,
-    matrix::{self, Command, Paths},
+    matrix::{self, Command, account::Paths},
 };
 use tokio::sync::mpsc;
 use view::{Action, Effect, View};
@@ -399,7 +399,8 @@ pub fn respond(
     let _alone = alone;
     let runtime = start(Path::new(&folder), "action")?;
     let done: anyhow::Result<()> = runtime.block_on(within(TURN, async {
-        let (profile, room_id) = accounts::split_by_profile(&matrix::signed_in_profiles(), &room);
+        let (profile, room_id) =
+            accounts::split_by_profile(&matrix::account::signed_in_profiles(), &room);
         let client = signed_in(&profile).await?;
         answer_in(&client, room_id, text, thread).await
     }));
@@ -474,7 +475,8 @@ pub fn share(
     let _alone = one_client();
     let runtime = start(Path::new(&folder), "share")?;
     let done: anyhow::Result<()> = runtime.block_on(within(SHARING, async {
-        let (profile, room_id) = accounts::split_by_profile(&matrix::signed_in_profiles(), &room);
+        let (profile, room_id) =
+            accounts::split_by_profile(&matrix::account::signed_in_profiles(), &room);
         let client = signed_in(&profile).await?;
         let text = text.filter(|text| !text.trim().is_empty());
         if files.is_empty() {
@@ -493,7 +495,7 @@ pub fn share(
 
 async fn signed_in(profile: &str) -> anyhow::Result<matrix_sdk::Client> {
     let paths = Paths::for_profile(profile)?;
-    matrix::restore(&paths)
+    matrix::account::restore(&paths)
         .await?
         .ok_or_else(|| anyhow::anyhow!("account '{profile}' is not signed in"))
 }
@@ -504,8 +506,8 @@ fn start(folder: &Path, holder: &str) -> anyhow::Result<tokio::runtime::Runtime>
     if !folders::set_root(folder) {
         anyhow::bail!("mothrix already keeps its files elsewhere");
     }
-    matrix::share_stores(holder);
-    matrix::hand_media_over();
+    matrix::account::share_stores(holder);
+    matrix::media::hand_media_over();
     init_logging(folder, holder);
     Ok(tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -989,7 +991,7 @@ fn finish_sign_in(
 async fn restore_accounts(
     config: &Config,
 ) -> (Vec<(String, matrix_sdk::Client)>, Vec<view::Problem>) {
-    let mut profiles = matrix::signed_in_profiles();
+    let mut profiles = matrix::account::signed_in_profiles();
     config.order_profiles(&mut profiles);
     let (clients, problems) = mothrix_core::accounts::restore_all(profiles).await;
     let problems = problems

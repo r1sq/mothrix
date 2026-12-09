@@ -156,7 +156,7 @@ pub struct Notification {
 
 /// Fetch and decrypt the event a push was about, in a process of its own
 /// (the iOS notification extension, which shares the store with the app:
-/// [`crate::matrix::share_stores`]). `None`: nothing to show (filtered
+/// [`crate::matrix::account::share_stores`]). `None`: nothing to show (filtered
 /// out by push rules, redacted, or not found).
 pub async fn notification(
     client: &Client,

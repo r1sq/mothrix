@@ -307,7 +307,8 @@ pub fn start_sign_in(
         // The name typed is the label; without one the profile was made
         // from the server.
         let free = free_profile(&profile, !label.is_empty(), |name| {
-            matrix::Paths::for_profile(name).is_ok_and(|paths| matrix::has_session(&paths))
+            matrix::account::Paths::for_profile(name)
+                .is_ok_and(|paths| matrix::account::has_session(&paths))
         });
         let (profile, result) = match free {
             Ok(profile) => {
@@ -333,14 +334,14 @@ async fn sign_in(
     browser: bool,
     tell: impl Fn(SignInEvent) + Clone + Send + Sync + 'static,
 ) -> anyhow::Result<Client> {
-    let paths = matrix::Paths::for_profile(profile)?;
+    let paths = matrix::account::Paths::for_profile(profile)?;
     // Before anything is written: what is there is that account's, also
-    // when its session file cannot be read (`matrix::sign_in` refuses).
-    if matrix::has_session(&paths) {
+    // when its session file cannot be read (`matrix::account::sign_in` refuses).
+    if matrix::account::has_session(&paths) {
         anyhow::bail!("there is already an account called '{profile}'");
     }
     let password_login = !browser || !password.is_empty();
-    matrix::sign_in(
+    matrix::account::sign_in(
         &paths,
         server,
         password_login,
@@ -364,8 +365,8 @@ pub async fn restore_all(
     let mut clients = Vec::new();
     let mut problems = Vec::new();
     for profile in profiles {
-        let restored = match matrix::Paths::for_profile(&profile) {
-            Ok(paths) => matrix::restore(&paths).await,
+        let restored = match matrix::account::Paths::for_profile(&profile) {
+            Ok(paths) => matrix::account::restore(&paths).await,
             Err(error) => Err(error),
         };
         match restored {
@@ -488,7 +489,7 @@ impl Accounts {
     /// (with its session's token alone where its store does not open),
     /// and deleted here; its name is then free for a new sign-in. `Some`
     /// says that the server still has the device signed in, and what to
-    /// do about it ([`matrix::logout`]). An error says why it was not
+    /// do about it ([`matrix::account::logout`]). An error says why it was not
     /// removed (another mothrix runs with it), for the user to read.
     pub fn remove_left_out(
         &self,
@@ -503,7 +504,7 @@ impl Accounts {
             if !valid_profile(&profile) {
                 anyhow::bail!("'{profile}' is no account's name");
             }
-            matrix::logout(&matrix::Paths::for_profile(&profile)?).await
+            matrix::account::logout(&matrix::account::Paths::for_profile(&profile)?).await
         }
     }
 
@@ -550,9 +551,9 @@ impl Accounts {
         }
         let (profile, client) = self.remove(app, account)?;
         if let Some(client) = client
-            && let Ok(paths) = matrix::Paths::for_profile(&profile)
+            && let Ok(paths) = matrix::account::Paths::for_profile(&profile)
         {
-            tokio::spawn(matrix::sign_out(client, paths));
+            tokio::spawn(matrix::account::sign_out(client, paths));
         }
         Some(profile)
     }

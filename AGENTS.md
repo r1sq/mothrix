@@ -60,7 +60,9 @@ the TUI they are `crate::matrix` and so on, like its own.
 |------|---------------|
 | `accounts.rs` | several accounts at once: merges their updates, routes commands; restoring, signing in (`SignIn::from_form`, `start_sign_in`) and signing out; `deliver` routes each `Update`: the accounts' own (sections, a message to forward, sync status, own name, verified, paused) stays here, the rest goes through `Frontend::tell` (`ClientState::take`) to `Frontend::on_update`; `Frontend` is what it needs of a UI (its `ClientState`, `on_update` with a `ForFrontEnd`, two small hooks) |
 | `client_state.rs` | `ClientState`: what both front ends know about the accounts and rooms (each holds one as `state`), and what is decided on it alike: when to notify, which account a command goes to, swapping and signing out accounts, opening rooms and threads (`Opening`), closing, leaving a room (`leave`, `Left`: its drafts go), a search hit opened and looked for only where its room opened (`open_hit`), what of an account goes when it is signed out (`forget_profile`: sections, fold state, drafts), the drafts (`drafts`, `drafts_dirty`), what an update changes of the rooms and the conversation shown, and what is left of it for a front end (`take`, `ForFrontEnd`: every variant a front end matches; the accounts' own updates have none), goto, what the config file keeps (`shown`, `config_dirty`), who an @-word in the open room is for (`mention_matches`), where a message can be forwarded (`forward_targets`) |
-| `matrix.rs` | the backend of one account: login, sync, timelines, every `Command` |
+| `matrix.rs` | the backend of one account: sync, timelines, every `Command` |
+| `matrix/account.rs` | an account's files and getting a client for them: a profile's folder (`Paths`), the session file, the lock that keeps a second process out (`hold`) or the stores shared (`share_stores`), `restore`, `sign_in` (and `login`, the terminal's prompts), `sign_out` and `logout`, deleting the files (`forget`); the client it gives is what `matrix::spawn` runs |
+| `matrix/media.rs` | attachments on this computer: downloaded and saved under a safe name (`open_media`), then opened by the desktop, played with mpv (`stop_audio`), handed to the app (`hand_media_over`) or only kept, by what they are; `open_with_desktop` for files and addresses |
 | `convert.rs` | timeline items of the SDK to `model::Item` |
 | `room_watch.rs` | decisions about the open room: read receipts, polls to read, pictures to fetch |
 | `stable_polls.rs` | polls in the event formats the SDK does not tally |
@@ -248,10 +250,10 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   terminal's answer to a click comes in as keys (Alt+`]` …); the
   `ClickReader` takes it out of the input before `App` sees it.
 - **One account, one process.** The SDK's store (and its encryption
-  keys) must not be opened by two programs at once. `matrix::restore`
+  keys) must not be opened by two programs at once. `matrix::account::restore`
   and signing in take a lock on the profile's folder (`hold`), so a
   second mothrix leaves that account out and says why. The iOS app and its
-  notification extension do share a store: `matrix::share_stores` turns
+  notification extension do share a store: `matrix::account::share_stores` turns
   that lock off and the SDK's cross-process locks on.
   So the app must hold nothing of it while iOS suspends it (iOS kills it,
   `0xdead10cc`): in the background the app calls `Mothrix::pause`, which
@@ -324,12 +326,12 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   all) into a `folders::private_dir`. It writes through a link (a
   `config.toml` kept with one's dotfiles), and in place where no file
   can be made beside the target. Deleting an account's files is
-  `matrix::forget`, which leaves the lock file: the lock is on that
-  file. Whether a profile holds an account is `matrix::has_session`
+  `matrix::account::forget`, which leaves the lock file: the lock is on that
+  file. Whether a profile holds an account is `account::has_session`
   (the file is there), not whether the session can be read: a damaged
   one still has a store with keys beside it. An account that is on disk
   but did not start is removed with `Accounts::remove_left_out` (the
-  iPhone) or `mothrix logout`; both end in `matrix::logout`, which signs
+  iPhone) or `mothrix logout`; both end in `account::logout`, which signs
   the device out with the session file's token alone where the store
   does not open, and says when the server could not be told.
   `Config::read` tells a missing config from a broken one; who
