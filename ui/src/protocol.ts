@@ -1,0 +1,718 @@
+// SPDX-License-Identifier: MPL-2.0
+//
+// What Rust tells the screens (mothrix-ffi's `view.rs`, and the desktop
+// engine's own lines), as types, and what each event does to what the
+// screens know: `reduce`, a plain function of the state and an event. No
+// transport, no platform, no signals here: `bridge.ts` keeps the state as
+// signals and carries out the effects through the platform
+// (`platform.ts`); `protocol.test.tsx` feeds it the samples Rust writes.
+
+// -- What Rust sends ---------------------------------------------------------
+
+export interface Account {
+  label: string;
+  profile: string;
+  user_id: string;
+  own_name: string | null;
+  sync: string | { Error: string };
+  verified: boolean | null;
+}
+
+export interface Room {
+  id: string;
+  account: number;
+  name: string;
+  topic: string;
+  is_dm: boolean;
+  is_space: boolean;
+  is_invite: boolean;
+  favourite: boolean;
+  low_priority: boolean;
+  unread: number;
+  mentions: number;
+  marked_unread: boolean;
+  notify: string;
+  space: string;
+  /** The newest message. */
+  latest: { sender: string; own: boolean; text: string; ts_ms: number } | null;
+  /** The room's picture (`mxc://`); its `data:` address comes as `avatars`. */
+  avatar?: string | null;
+}
+
+export type Row =
+  | { type: "account"; index: number }
+  | { type: "header"; title: string }
+  | { type: "folded"; title: string; rooms: number; unread: number; mentions: number }
+  | { type: "room"; index: number };
+
+export interface Line {
+  row: Row;
+  label: string;
+  indent: boolean;
+  unread: number;
+  mentions: number;
+  folded: boolean;
+  /** A header that folds: none does in the unread view. */
+  foldable: boolean;
+  /** A room in an own section, which keeps an order of its rooms. */
+  own: boolean;
+  target: { type: "fold"; key: string } | { type: "room"; key: string };
+}
+
+export interface Run {
+  text: string;
+  styles: string[];
+  link: string | null;
+}
+
+export type Block =
+  | { type: "text"; runs: Run[] }
+  | { type: "code"; content: string; language: string };
+
+export interface Reaction {
+  key: string;
+  count: number;
+  mine: boolean;
+  senders: string[];
+}
+
+export interface PollAnswer {
+  id: string;
+  text: string;
+  /** Who voted for it (only ourselves while results are hidden). */
+  voters: string[];
+  self_voted: boolean;
+  is_winner: boolean;
+}
+
+export interface Poll {
+  question: string;
+  max_selections: number;
+  is_ended: boolean;
+  results_visible: boolean;
+  voter_count: number;
+  answers: PollAnswer[];
+}
+
+export type Kind =
+  | "Text"
+  | "Emote"
+  | "Notice"
+  | "Media"
+  | "State"
+  | "Redacted"
+  | "Undecryptable"
+  | "DateDivider"
+  | "ReadMarker"
+  | { Poll: Poll };
+
+export interface Message {
+  key: string;
+  event_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_color: string;
+  ts_ms: number;
+  kind: Kind;
+  body: string;
+  /** What Copy takes: the text as Rust made it fit for a clipboard. */
+  copy: string;
+  /** What Copy code takes: its code blocks; empty where it has none. */
+  code: string;
+  /** What Open link opens (Rust's `message::link`; a mail address too). */
+  link: string | null;
+  /** The link whose preview is shown under it, and asked for. */
+  preview_link: string | null;
+  /** It goes on under the name above it: sender and time are not shown again. */
+  continues: boolean;
+  /** A voice message. */
+  voice: boolean;
+  blocks: Block[];
+  caption: string;
+  image: boolean;
+  is_own: boolean;
+  edited: boolean;
+  /** Why it is not to be trusted like the room's others ("not encrypted"); empty where nothing is wrong. */
+  warning?: string;
+  pending: boolean;
+  failed: boolean;
+  pinned: boolean;
+  reactions: Reaction[];
+  reply: [string, string] | null;
+  reply_to: string;
+  read_by: string[];
+  thread: [number, [string, string] | null] | null;
+  can: Record<string, boolean>;
+  /** Its picture, once Rust sent it (set by the conversation, not by Rust). */
+  picture?: string;
+}
+
+export interface Palette {
+  name: string;
+  background: string;
+  fg: string;
+  dim: string;
+  accent: string;
+  border: string;
+  error: string;
+  success: string;
+  mention: string;
+  unread: string;
+  selection_bg: string;
+  selection_fg: string;
+  senders: string[];
+}
+
+export interface Settings {
+  prefs: Record<string, unknown> & {
+    unread_pinned: boolean;
+    unread_sections: string[];
+    /** Beside a room in the list: "pictures", "initials" or "off". */
+    avatars?: "pictures" | "initials" | "off";
+    spellcheck?: boolean;
+    languagetool_url?: string;
+    /** Messages longer than this many lines are folded; 0: none. Always
+     * there: Rust sends every preference, with its default. */
+    long_messages: number;
+  };
+  sections: string[];
+  account_filter: number | null;
+  unread_only: boolean;
+  theme: Palette;
+  themes: string[];
+  /** The desktop's shortcuts, with the keys `[keys]` gives them. */
+  shortcuts?: Shortcut[];
+}
+
+export interface Shortcut {
+  /** Its name in the config's `[keys]`. */
+  name: string;
+  does: string;
+  /** "alt+s", "ctrl+k", "f2"; none where the config took them. */
+  keys: string[];
+}
+
+export interface SearchHit {
+  room_id: string;
+  room_name: string;
+  event_id: string;
+  sender: string;
+  text: string;
+  ts_ms: number;
+}
+
+export interface RoomMember {
+  user_id: string;
+  name: string;
+  /** "admin", "moderator" or "". */
+  role: string;
+  invited: boolean;
+}
+
+/** A value a row of a room's settings may take. */
+export interface Choice {
+  value: string;
+  label: string;
+  /** The value the row has now: choosing it changes nothing. */
+  current: boolean;
+  /** What setting it would mean, where its words do not say. */
+  warning: string | null;
+  /** Ask once more before setting it: it cannot be undone. */
+  ask: boolean;
+}
+
+/** A row of a room's settings: what it is, and what it may become (none
+ * where it may not be changed). Rust decides (room_settings.rs). */
+export interface SettingsRow {
+  key: string;
+  label: string;
+  value: string;
+  choices: Choice[];
+  /** Said of the row as a whole: why it may not be changed (where that
+   * is not the role), or what any change of it means. */
+  note: string | null;
+}
+
+export interface RoleChoice {
+  level: number;
+  label: string;
+  /** Why it cannot be taken back, where it cannot. */
+  warning: string | null;
+}
+
+/** A member's role, and what we may make them (none: we may not). */
+export interface MemberRole {
+  user_id: string;
+  role: string;
+  roles: RoleChoice[];
+}
+
+/** What may be done in a room beyond talking. */
+export interface Admin {
+  settings: SettingsRow[];
+  roles: MemberRole[];
+  /** Who is banned, to let back in. */
+  banned: RoomMember[];
+}
+
+export interface RoomDetails {
+  room_id: string;
+  name: string;
+  topic: string;
+  alias: string;
+  encrypted: boolean;
+  members: RoomMember[];
+  can_invite: boolean;
+  can_kick: boolean;
+  can_ban: boolean;
+  can_rename: boolean;
+  can_set_topic: boolean;
+  can_set_avatar: boolean;
+}
+
+/** An account that is on this phone but did not start. */
+export interface Problem {
+  profile: string;
+  text: string;
+}
+
+/** Someone in the open room, for @-mentions. */
+export interface Member {
+  user_id: string;
+  name: string;
+}
+
+/** A format of the message box's menu (Rust's `format::Format`). */
+export interface FormatEntry {
+  format: string;
+  label: string;
+  /** What it looks like as Markdown. */
+  example: string;
+}
+
+/** A version of an edited message: the first as sent, then each edit. */
+export interface Version {
+  ts_ms: number;
+  body: string;
+}
+
+/** Where the homeserver sends an account's push notifications. */
+export interface PushTarget {
+  app_id: string;
+  pushkey: string;
+  app: string;
+  device: string;
+  this_device: boolean;
+}
+
+/** Something marked in the message box (Rust's `view::Mark`). */
+export interface Mark {
+  /** Where it is (UTF-16 units). */
+  start: number;
+  end: number;
+  word: string;
+  /** What LanguageTool says is wrong; null for a misspelled word. */
+  message: string | null;
+  suggestions: string[];
+  /** A misspelled word: it can be ignored for good. */
+  spelling: boolean;
+}
+
+/** The message box's text after a format, and what is selected then
+ * (UTF-16 units). */
+export interface Formatted {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface EmojiGroup {
+  title: string;
+  /** The emoji and the words it is found by. */
+  emoji: [string, string][];
+}
+
+/** Emoji verification as Rust tells it. */
+export type Verify =
+  | { Incoming: { device: string } }
+  | "Waiting"
+  | { Emojis: [string, string][] }
+  | "Confirming"
+  | "Done"
+  | { Failed: string };
+
+export interface SignIn {
+  busy: boolean;
+  error: string | null;
+  lines: string[];
+}
+
+/** A newer release of the desktop GUI, from its engine (only there):
+ * crates/mothrix-gui/src/updates.rs, over core's watcher, which decides
+ * what is told once; its event carries what to say now (`say`). */
+export interface Release {
+  version: string;
+  page: string;
+  /** This build can install it itself. */
+  installable: boolean;
+  /** What installing does now, in words. */
+  step: string | null;
+  error: string | null;
+  /** Installed: it runs from the next start. */
+  installed: boolean;
+}
+
+/** Everything there is to show, at the start and when asked again. */
+export interface Snapshot {
+  accounts: Account[];
+  rooms: Room[];
+  lines: Line[];
+  open_room: string | null;
+  thread: string | null;
+  pinned: boolean;
+  items: Message[];
+  pictures: Record<string, string>;
+  avatars: Record<string, string>;
+  link_previews: Record<string, [string, string]>;
+  settings: Settings;
+  verify: Verify | null;
+  sign_in: SignIn;
+  problems: Problem[];
+  /** For the classic screens; these ask Rust per @-word (`mention`). */
+  members: Member[];
+  favourites: string[];
+  emoji: EmojiGroup[];
+  formats: FormatEntry[];
+  draft: string;
+}
+
+/** Every event, by its `type` (Rust's `view::Event`, and the desktop
+ * engine's `release` and `raise`). */
+export type Event =
+  | { type: "snapshot"; snapshot: Snapshot }
+  | { type: "notify"; room: string; title: string; body: string }
+  | { type: "accounts"; accounts: Account[] }
+  | { type: "rooms"; rooms: Room[] }
+  | { type: "sidebar"; lines: Line[] }
+  | { type: "opened"; room: string | null; thread: string | null; pinned: boolean; draft: string }
+  | { type: "timeline"; room: string; thread: string | null; items: Message[] }
+  | { type: "picture"; event_id: string; url: string }
+  | { type: "avatar"; room: string; url: string }
+  | { type: "link_preview"; url: string; title: string; description: string }
+  | { type: "typing"; room: string; names: string[] }
+  | { type: "notice"; text: string }
+  | ({ type: "settings" } & Settings)
+  | { type: "verify"; state: Verify | null }
+  | { type: "recovery_key"; key: string }
+  | { type: "pushers"; account: number; pushers: PushTarget[] }
+  | { type: "room_details"; details: RoomDetails; admin: Admin }
+  | ({ type: "sign_in" } & SignIn)
+  | { type: "members"; room: string; members: Member[] }
+  | { type: "search_results"; query: string; hits: SearchHit[] }
+  | { type: "reveal"; event_id: string }
+  | { type: "media"; event_id: string; path: string }
+  | { type: "media_kept"; event_id: string; path: string; name: string }
+  | { type: "not_sent"; room: string; thread: string | null; text: string }
+  | { type: "checked"; text: string; marks: Mark[] }
+  | { type: "edit_history"; event_id: string; versions: Version[] }
+  | { type: "formatted"; text: string; start: number; end: number }
+  | { type: "favourites"; emoji: string[] }
+  | { type: "problems"; problems: Problem[] }
+  | { type: "mentions"; text: string; cursor: number; start: number; members: Member[] }
+  | { type: "forward_targets"; query: string; rooms: string[] }
+  // The desktop engine's own (crates/mothrix-gui).
+  | ({ type: "release"; say: string | null } & Release)
+  | { type: "raise" };
+
+// -- What the screens know ---------------------------------------------------
+
+/** A message that came back unsent, and where it was written. */
+export interface Unsent {
+  room: string;
+  thread: string | null;
+  text: string;
+}
+
+/** Who the @-word at the message box's cursor may be for, as Rust
+ * answered `mention` for that text and cursor: a pick replaces `start`
+ * (its `@`) to `cursor` (UTF-16 units). */
+export interface Mentions {
+  text: string;
+  cursor: number;
+  start: number;
+  members: Member[];
+}
+
+/** Everything the events told, as the screens show it. */
+export interface State {
+  /** The first snapshot came. */
+  started: boolean;
+  /** Counts what Rust opened (a room, a thread, back to the room): a new
+   * conversation starts at its newest message. */
+  opened: number;
+  accounts: Account[];
+  rooms: Room[];
+  lines: Line[];
+  openRoom: string | null;
+  openThread: string | null;
+  /** The thread shown is the room's pinned messages: nothing is written there. */
+  openPinned: boolean;
+  /** What was written in the conversation shown and not sent, as Rust
+   * keeps it and tells it with that conversation (`opened`, the
+   * snapshot). The message box of that conversation starts with it;
+   * Rust is told the box's text (the `draft` action) and keeps every
+   * conversation's. */
+  draft: { room: string | null; thread: string | null; text: string };
+  items: Message[];
+  /** Pictures by event id, as `data:` URLs. */
+  pictures: Record<string, string>;
+  /** The rooms' pictures by room key (an account's own by its user id),
+   * as `data:` addresses. */
+  avatars: Record<string, string>;
+  typing: string[];
+  settings: Settings | null;
+  signIn: SignIn;
+  favourites: string[];
+  notice: string | null;
+  release: Release | null;
+  searchHits: { query: string; hits: SearchHit[] } | null;
+  roomDetails: RoomDetails | null;
+  /** What may be changed of the room in `roomDetails`. */
+  roomAdmin: Admin | null;
+  /** A new recovery key, shown until the user says it is kept. */
+  recoveryKey: string | null;
+  /** A message to scroll to (a search hit, a reply's original). */
+  reveal: string | null;
+  /** The messages that came back unsent, each until the message box of
+   * its conversation took its text. */
+  unsent: Unsent[];
+  problems: Problem[];
+  mentions: Mentions | null;
+  /** The rooms to forward to (their keys, in Rust's order), as answered for `query`. */
+  forwardTargets: { query: string; rooms: string[] } | null;
+  /** Link previews by address: (title, description). */
+  linkPreviews: Record<string, [string, string]>;
+  emojiGroups: EmojiGroup[];
+  /** The message box's formats, in the menu's order. */
+  formats: FormatEntry[];
+  /** The versions of the message whose edits were asked for last. */
+  editHistory: { event_id: string; versions: Version[] } | null;
+  /** What is marked in the text last checked. */
+  checked: { text: string; marks: Mark[] } | null;
+  /** The answer to the last `format`: the message box that asked takes it. */
+  formatted: Formatted | null;
+  verify: Verify | null;
+  /** The message whose file the user asked to open (`open_media`), until
+   * it came: a file asked for in another conversation is not opened over
+   * this one. */
+  mediaAsked: string | null;
+}
+
+export function initialState(): State {
+  return {
+    started: false,
+    opened: 0,
+    accounts: [],
+    rooms: [],
+    lines: [],
+    openRoom: null,
+    openThread: null,
+    openPinned: false,
+    draft: { room: null, thread: null, text: "" },
+    items: [],
+    pictures: {},
+    avatars: {},
+    typing: [],
+    settings: null,
+    signIn: { busy: false, error: null, lines: [] },
+    favourites: [],
+    notice: null,
+    release: null,
+    searchHits: null,
+    roomDetails: null,
+    roomAdmin: null,
+    recoveryKey: null,
+    reveal: null,
+    unsent: [],
+    problems: [],
+    mentions: null,
+    forwardTargets: null,
+    linkPreviews: {},
+    emojiGroups: [],
+    formats: [],
+    editHistory: null,
+    checked: null,
+    formatted: null,
+    verify: null,
+    mediaAsked: null,
+  };
+}
+
+/** What an event asks of the platform, beyond the state. */
+export type Effect =
+  /** A room has news to notify (Rust decided: not the one being read). */
+  | { type: "notify"; room: string; title: string; body: string }
+  /** Bring the window to the front (a notification of the engine's was clicked). */
+  | { type: "raise" }
+  /** The file the user asked to open is on disk, to be shown. */
+  | { type: "show_file"; path: string }
+  /** A file that is saved and not opened (a kind not shown), to be offered. */
+  | { type: "kept_file"; path: string }
+  /** An account's push targets, for whoever waits for them. */
+  | { type: "pushers"; account: number; targets: PushTarget[] };
+
+/** What an event made of the state, and what it asks of the platform. */
+export interface Step {
+  state: State;
+  effects: Effect[];
+}
+
+/** What `event` does to `state` (which stays as it is). */
+export function reduce(state: State, event: Event): Step {
+  const effects: Effect[] = [];
+  const next = (changes: Partial<State>): Step => ({ state: { ...state, ...changes }, effects });
+  switch (event.type) {
+    case "snapshot": {
+      const s = event.snapshot;
+      return next({
+        started: true,
+        accounts: s.accounts,
+        rooms: s.rooms,
+        lines: s.lines,
+        openRoom: s.open_room,
+        openThread: s.thread ?? null,
+        openPinned: !!s.pinned,
+        items: s.items,
+        pictures: s.pictures ?? {},
+        avatars: s.avatars ?? {},
+        settings: s.settings,
+        signIn: s.sign_in,
+        favourites: s.favourites,
+        problems: s.problems ?? [],
+        linkPreviews: s.link_previews ?? {},
+        emojiGroups: s.emoji ?? [],
+        formats: s.formats ?? [],
+        verify: s.verify ?? null,
+        draft: { room: s.open_room, thread: s.thread ?? null, text: s.draft ?? "" },
+      });
+    }
+    case "accounts":
+      return next({ accounts: event.accounts });
+    case "rooms":
+      return next({ rooms: event.rooms });
+    case "sidebar":
+      return next({ lines: event.lines });
+    case "opened": {
+      const thread = event.thread ?? null;
+      const room = event.room !== state.openRoom;
+      return next({
+        // Another room: its pictures go (Rust's View forgets them too, and
+        // tells the new room's as they come).
+        ...(room ? { pictures: {} } : {}),
+        // A file asked for in the conversation shown before would open
+        // over this one.
+        ...(room || thread !== state.openThread ? { mediaAsked: null } : {}),
+        openRoom: event.room,
+        openThread: thread,
+        openPinned: !!event.pinned,
+        draft: { room: event.room, thread, text: event.draft ?? "" },
+        typing: [],
+        opened: state.opened + 1,
+      });
+    }
+    case "timeline":
+      // Only the conversation shown: one Rust told before `opened` is gone.
+      if (event.room !== state.openRoom || (event.thread ?? null) !== state.openThread) return next({});
+      return next({ items: event.items });
+    case "avatar": {
+      // A room's picture, or under a user id an account's own; empty: none.
+      const avatars = { ...state.avatars };
+      if (event.url) avatars[event.room] = event.url;
+      else delete avatars[event.room];
+      return next({ avatars });
+    }
+    case "picture":
+      return next({ pictures: { ...state.pictures, [event.event_id]: event.url } });
+    case "typing":
+      return event.room === state.openRoom ? next({ typing: event.names }) : next({});
+    case "settings": {
+      const { type: _, ...settings } = event;
+      // Pictures switched off: the ones loaded are not shown any more
+      // (Rust's View forgets them too).
+      return next({ settings, ...(settings.prefs?.images === "off" ? { pictures: {} } : {}) });
+    }
+    case "sign_in": {
+      const { type: _, ...signIn } = event;
+      return next({ signIn });
+    }
+    case "favourites":
+      return next({ favourites: event.emoji });
+    case "edit_history":
+      return next({ editHistory: { event_id: event.event_id, versions: event.versions } });
+    case "checked":
+      return next({ checked: { text: event.text, marks: event.marks } });
+    case "formatted":
+      return next({ formatted: { text: event.text, start: event.start, end: event.end } });
+    case "notice":
+      return next({ notice: event.text });
+    case "release": {
+      const { type: _, say, ...release } = event;
+      return next({ release, ...(say ? { notice: say } : {}) });
+    }
+    case "not_sent": {
+      // Back into the message box it was written in, if that conversation
+      // is on the screen (the room's box stays under an open thread);
+      // else it is said, so that the words are not lost unseen.
+      const thread = event.thread ?? null;
+      if (event.room === state.openRoom && (thread === null || thread === state.openThread)) {
+        return next({ unsent: [...state.unsent, { room: event.room, thread, text: event.text }] });
+      }
+      return next({ notice: `Not sent: ${event.text}` });
+    }
+    case "search_results":
+      return next({ searchHits: { query: event.query, hits: event.hits } });
+    case "room_details":
+      return next({ roomDetails: event.details, roomAdmin: event.admin ?? null });
+    case "recovery_key":
+      return next({ recoveryKey: event.key });
+    case "pushers":
+      effects.push({ type: "pushers", account: event.account, targets: event.pushers });
+      return next({});
+    case "reveal":
+      return next({ reveal: event.event_id });
+    case "problems":
+      return next({ problems: event.problems });
+    case "members":
+      // For the classic screens: these ask Rust per @-word (`mention`).
+      return next({});
+    case "mentions":
+      return next({
+        mentions: { text: event.text, cursor: event.cursor, start: event.start, members: event.members },
+      });
+    case "forward_targets":
+      return next({ forwardTargets: { query: event.query, rooms: event.rooms } });
+    case "link_preview":
+      return next({ linkPreviews: { ...state.linkPreviews, [event.url]: [event.title, event.description] } });
+    case "verify":
+      return next({ verify: event.state ?? null });
+    case "notify":
+      effects.push({ type: "notify", room: event.room, title: event.title, body: event.body });
+      return next({});
+    case "raise":
+      effects.push({ type: "raise" });
+      return next({});
+    case "media":
+      // Only the file the user asked to open (in this conversation).
+      if (state.mediaAsked !== event.event_id) return next({});
+      effects.push({ type: "show_file", path: event.path });
+      return next({ mediaAsked: null });
+    case "media_kept":
+      effects.push({ type: "kept_file", path: event.path });
+      return next(state.mediaAsked === event.event_id ? { mediaAsked: null } : {});
+    default: {
+      // A kind the screens do not know: Rust and the screens went apart.
+      const unknown: never = event;
+      throw new Error(`unknown event ${JSON.stringify((unknown as { type: unknown }).type)}`);
+    }
+  }
+}

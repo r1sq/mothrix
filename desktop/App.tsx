@@ -2,77 +2,25 @@
 //
 // mothrix on the desktop (Linux, Windows): the iPhone's nsh screens
 // (ui/src) in one window, the room list beside the conversation. The
-// accounts run in mothrix-engine (crates/mothrix-gui), started here as a
-// child: actions go to its stdin, its events come back on stdout, both
-// as JSON lines, the same JSON as the iPhone app's. It ends with the
-// window (its stdin closes).
+// accounts run in mothrix-engine (crates/mothrix-gui), the transport of
+// `engine.ts`.
 
-import { effect, mount, Notifications, Text, untracked, View } from "nsh";
+import { effect, mount, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
-import proc, { platform, spawn } from "process";
-import { accounts, act, notice, openRoom, settings, start, started, useTransport } from "../ui/src/bridge";
+import { accounts, act, openRoom, settings, start, started, useTransport } from "../ui/src/bridge";
+import { engineTransport, onRaise, tellEngine } from "./engine";
 import { askBox, toNewestMessage } from "../ui/src/Conversation";
 import { chooseAccount, RoomList } from "../ui/src/RoomList";
 import { followShortcuts } from "./Shortcuts";
 import { Welcome } from "../ui/src/Settings";
-import { followOpened, lasting, Notice, type Page, page, showRecoveryKey, tellWentBack } from "../ui/src/Shell";
+import { followOpened, Notice, type Page, page, showRecoveryKey, tellWentBack } from "../ui/src/Shell";
 import { followTheme } from "../ui/src/theme";
 import { Asking } from "../ui/src/Ask";
 import { desktopBack } from "../ui/src/Page";
 import { VerifySheet } from "../ui/src/Verify";
 
-// The engine, and its events: a line starting with "=" ends one, lines
-// starting with "+" are the pieces of a long one before it.
-useTransport({
-  platform: "desktop",
-  send: (json) => engine?.write(`${json}\n`),
-  start(handle) {
-    let pieces = "";
-    engine = spawn("mothrix-engine", [], { stdin: "pipe", lines: true });
-    engine.on("stdout", (line) => {
-      if (line.startsWith("+")) {
-        pieces += line.slice(1);
-      } else if (line.startsWith("=")) {
-        const json = pieces + line.slice(1);
-        pieces = "";
-        handle(json);
-      }
-    });
-    engine.on("stderr", (line) => console.warn(`mothrix-engine: ${line}`));
-    engine.on("exit", (result) => {
-      engine = null;
-      const ended = `mothrix-engine ended (${result.error ?? result.signal ?? `code ${result.code}`}).`;
-      lasting.set(ended);
-      notice.set(ended);
-    });
-    // The first snapshot comes by itself; this one is for a reload.
-    engine.write("refresh\n");
-    // A notification pressed opens its room (the window comes to the front).
-    if (!engineNotifies) {
-      // As JSON: a room's key is a server's word, and a line break in it
-      // would start a line of its own.
-      Notifications.on("press", ({ id }) => engine?.write(`clicked ${JSON.stringify(id)}\n`));
-      void Notifications.requestPermission().catch(() => {});
-    }
-  },
-  // A room's news, with what Rust says of it. On Linux the engine shows
-  // it itself and this is never called (a click on one of nsh's does not
-  // activate the GTK app, whose host opened an empty window for that).
-  notify(room, title, body) {
-    void Notifications.show({ id: room, title, body }).catch(() => {});
-  },
-  raise: () => raise?.(),
-});
-let engine: ReturnType<typeof spawn> | null = null;
-/** Whether the engine shows the notifications (Linux), not nsh: a click on
- * one of nsh's presents its host's hidden placeholder window, empty, beside
- * ours (nsh 0.8's notifications.rs `invoked`). The engine's cannot bring
- * the window forward on Wayland, though (the click's activation token goes
- * to the engine). MOTHRIX_NSH_NOTIFICATIONS=1: nsh's after all. */
-const engineNotifies = platform === "linux" && proc.env.MOTHRIX_NSH_NOTIFICATIONS !== "1";
-/** Brings the main window forward (set once it is there). */
-let raise: (() => void) | null = null;
+useTransport(engineTransport);
 
 type Detail = { name: "none" } | Page;
 
@@ -85,13 +33,14 @@ function Desktop() {
   // The system asks the app to show itself (a notification pressed): this
   // window comes to the front. Without a listener nsh's host opened an
   // empty window of its own for it.
-  raise = () => {
+  const raise = () => {
     window.show();
     window.focus();
   };
+  onRaise(raise);
   Application.on("reopen", raise);
   // Whether the room shown is being read: news of it is not notified then.
-  window.on("focusChange", ({ focused }) => engine?.write(`focus ${focused}\n`));
+  window.on("focusChange", ({ focused }) => tellEngine(`focus ${focused}`));
   const none: Detail = { name: "none" };
   const detail = createNavStack<Detail>([none]);
   const rooms = createNavStack<{ name: "rooms" }>([{ name: "rooms" }]);

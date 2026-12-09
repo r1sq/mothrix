@@ -34,8 +34,9 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   app's (`mothrix-ffi`'s `view.rs`); a long event comes in pieces
   (`+…` lines, then `=…`). The engine's own lines (`refresh`, `focus`,
   `clicked`, `pick` in; `notice`, `raise` out) are read and
-  written in `crates/mothrix-gui/src/lines.rs`. It ends when the window
-  closes (stdin ends).
+  written in `crates/mothrix-gui/src/lines.rs`; the window's side is
+  `desktop/engine.ts`, the screens' transport there. It ends when the
+  window closes (stdin ends).
 - `Mothrix::desktop` (`mothrix-ffi`) starts the core the terminal's way:
   its folders, config, keyring and account locks. So the GUI and the
   terminal client share accounts and settings, but not at the same time
@@ -86,7 +87,7 @@ updates itself (Settings, Update; [updates.md](updates.md)).
 - Updates (`crates/mothrix-gui/src/updates.rs`) run in the engine, as
   the terminal client's do (core's watcher, `mothrix_core::update::watch`,
   with `Program::Gui`): it tells the screens `{"type": "release", …}`
-  with what to say now in `say` (`ui/src/bridge.ts`, `release`, shows it
+  with what to say now in `say` (`ui/src/protocol.ts`, `release`, shows it
   as it is), and installs on `{"type": "update"}`.
 
 ## Building it

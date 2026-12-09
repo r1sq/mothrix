@@ -9,7 +9,6 @@ import {
   Clipboard,
   computed,
   effect,
-  host,
   Image,
   openUrl,
   Scroll,
@@ -56,6 +55,7 @@ import {
   type Reaction,
   draft,
 } from "./bridge";
+import { platform } from "./platform";
 import { ItemMenu } from "./Menu";
 import { type Box, EditorBox, inputBox } from "./MessageBox";
 import { Page } from "./Page";
@@ -552,7 +552,7 @@ function VoiceBar(props: { onDone: () => void }) {
   const timer = setInterval(() => seconds.set(Math.floor((Date.now() - started) / 1000)), 250);
   const end = (send: boolean) => {
     clearInterval(timer);
-    void host.call(send ? "voiceSend" : "voiceCancel").catch(() => {});
+    platform().voiceEnd?.(send);
     props.onDone();
   };
   return (
@@ -885,15 +885,12 @@ function Composer(props: {
   const attach = async () => {
     const answer = await AlertDialog.show({
       presentation: "actionSheet",
-      // No camera or voice messages on the desktop (yet).
+      // A camera and voice messages where the platform has them (not
+      // the desktop, yet).
       actions: [
         { id: "photo", label: "Photo or video" },
-        ...(onDesktop()
-          ? []
-          : [
-              { id: "camera", label: "Take a photo" },
-              { id: "voice", label: "Voice message" },
-            ]),
+        ...(platform().camera ? [{ id: "camera", label: "Take a photo" }] : []),
+        ...(platform().voiceStart ? [{ id: "voice", label: "Voice message" }] : []),
         { id: "file", label: "File" },
         { id: "poll", label: "Poll" },
         { id: "emoji", label: "Emoji" },
@@ -901,7 +898,7 @@ function Composer(props: {
       ],
     });
     if (answer.action === "photo") pickToSend("photo");
-    if (answer.action === "camera") void host.call("camera").catch(() => {});
+    if (answer.action === "camera") platform().camera?.();
     if (answer.action === "file") pickToSend("file");
     if (answer.action === "poll") props.onPage({ name: "poll" });
     if (answer.action === "emoji") {
@@ -910,7 +907,7 @@ function Composer(props: {
     }
     if (answer.action === "voice") {
       // The host answers once the microphone records (or says why not).
-      const started = await host.call<boolean>("voiceStart").catch(() => false);
+      const started = (await platform().voiceStart?.()) ?? false;
       if (started) recording.set(true);
     }
   };

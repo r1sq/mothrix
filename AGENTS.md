@@ -318,7 +318,14 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   the screens send carries the conversation they showed (`in_room`,
   `in_thread`: `view::Place`); `Action::writes_into_conversation` (it
   lists every action) says which are refused where that is no longer the
-  one open, so a new action has to say.
+  one open, so a new action has to say. On the nsh screens the events'
+  types and what each does to the screens' state are `ui/src/protocol.ts`
+  (`reduce`: state and event in, state and effects out, nothing else);
+  `bridge.ts` keeps that state as signals and sends the actions (written
+  by hand), through the platform's transport (`platform.ts`: the Swift
+  host; `desktop/engine.ts`: the engine). A new event needs its case
+  there and in `ui/protocol.test.tsx`, which feeds every sample through
+  `reduce` and fails on a kind it does not know or a field renamed.
 - **Two sync loops.** The SDK's `SyncService` runs the room list and
   encryption on separate connections. Answers the crypto layer queues
   after a message that arrived in a room (verification with another

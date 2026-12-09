@@ -3,10 +3,11 @@
 // Settings: the accounts (signing in and out), the theme, and the
 // switches. Rust keeps every preference; this page only shows and asks.
 
-import { Clipboard, effect, host, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Clipboard, effect, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
 import { act, accounts, askPushers, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type Problem } from "./bridge";
 import { ask } from "./Ask";
+import { platform } from "./platform";
 import { Page } from "./Page";
 import { colorOf, header } from "./theme";
 
@@ -556,7 +557,7 @@ export function SettingsPage() {
         }}
         {onDesktop() ? null : (
           <Group title="Look" footer="The SwiftUI screens of mothrix 0.4, in the terminal's style.">
-            <Row label="Classic screens" onPress={() => host.post("classic")} last />
+            <Row label="Classic screens" onPress={() => platform().classic?.()} last />
           </Group>
         )}
       </Scroll>

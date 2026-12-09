@@ -9,7 +9,10 @@ longbridge/nsh: TSX screens drawn with UIKit, Android views, AppKit, GTK
 
 - `ui/` is an nsh app in TSX: `App.tsx` (the navigation stack), and in
   `ui/src/` the room list, conversation, room info, search and settings.
-  `bridge.ts` keeps what Rust's events say as signals and sends actions.
+  `protocol.ts` has Rust's events and what each does to the screens'
+  state (`reduce`); `bridge.ts` keeps that state as signals and sends
+  actions, through `platform.ts` (the Swift host; the desktop's engine
+  is `desktop/engine.ts`).
 - The Swift app stays the host (`ios/App/NshHost.swift`): an
   `NshAppView` gets every event of Rust as the JSON Rust wrote
   (`NshBridge.forward`), and hands the screens' actions back
