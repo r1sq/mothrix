@@ -1257,8 +1257,8 @@ fn draw_composer(frame: &mut Frame, app: &mut App, area: Rect) {
             .add_modifier(Modifier::UNDERLINED),
         _ => normal,
     };
-    let mut misspelled = Marks::new(&app.misspelled);
-    let mut grammar = Marks::new(&app.grammar_marks);
+    let mut misspelled = Marks::new(&app.misspelled());
+    let mut grammar = Marks::new(&app.grammar_marks());
     let mut kind_at = |index: usize| {
         // Both are asked, each character in turn (see `Marks`).
         let (misspelled, grammar) = (misspelled.at(index), grammar.at(index));

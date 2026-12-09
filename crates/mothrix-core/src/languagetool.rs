@@ -254,7 +254,7 @@ fn form_encode(pairs: &[(&str, &str)]) -> String {
 }
 
 /// Where to check, and as whom.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Access {
     pub url: String,
     /// Account e-mail and API key of the paid service; both empty for a

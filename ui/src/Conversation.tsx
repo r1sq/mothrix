@@ -644,17 +644,13 @@ function Composer(props: {
     });
   });
   // What is marked in the text (misspelled words, LanguageTool's
-  // findings): asked once typing pauses, where something checks it (the
-  // desktop's dictionaries, a LanguageTool server; the iPhone spells by
-  // itself).
+  // findings): asked once typing pauses (the 700 ms of Rust's
+  // `checking::PAUSE`). Rust decides what checks it (the desktop's
+  // dictionaries, a LanguageTool server; the iPhone spells by itself) and
+  // answers with what is marked (no marks where nothing checks).
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
-  const checks = () => {
-    const prefs = settings()?.prefs;
-    return !!prefs?.spellcheck && (onDesktop() || !!prefs?.languagetool_url);
-  };
   const askCheck = () => {
     if (checkTimer) clearTimeout(checkTimer);
-    if (!untracked(checks)) return;
     checkTimer = setTimeout(() => {
       const now = untracked(text) + untracked(composing);
       act("check", { text: now });
@@ -663,7 +659,7 @@ function Composer(props: {
   // Only what is marked in the text as it is now.
   const marks = computed(() => {
     const told = checked();
-    return told && told.text === text() + composing() && checks() ? told.marks : [];
+    return told && told.text === text() + composing() ? told.marks : [];
   });
   // For the bar: the one at the caret first (a click into an underlined
   // word brings its corrections to the front).

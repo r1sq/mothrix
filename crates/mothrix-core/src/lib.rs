@@ -8,6 +8,7 @@
 
 pub mod accounts;
 pub mod art;
+pub mod checking;
 pub mod client_state;
 pub mod codeblock;
 pub mod config;

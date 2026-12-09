@@ -28,11 +28,12 @@ pub enum Effect {
     RoomOpened(String),
     /// Put text on the clipboard.
     Copy(String),
-    /// Check the text in the message box for grammar, after a pause.
-    CheckGrammar(String),
+    /// Ask LanguageTool about the text in the message box (typing
+    /// paused); the answer goes to [`App::set_grammar`].
+    CheckGrammar(crate::checking::Request),
     /// The message box's text changed: call [`App::spelling_paused`] once
-    /// it stays as it is for a moment (each of these starts the wait
-    /// again).
+    /// it stays as it is for [`crate::checking::PAUSE`] (each of these
+    /// starts the wait again).
     SpellingPause,
     /// Load the dictionaries of these languages (the ones chosen changed,
     /// or one of them was downloaded).
@@ -60,10 +61,10 @@ impl App {
     /// Everything to be done outside since the last call, in order.
     pub fn take_effects(&mut self) -> Vec<Effect> {
         let mut effects = std::mem::take(&mut self.effects);
-        if let Some(text) = self.grammar_request() {
-            effects.push(Effect::CheckGrammar(text));
+        if let Some(request) = self.checking.take_request(&self.state.prefs) {
+            effects.push(Effect::CheckGrammar(request));
         }
-        if std::mem::take(&mut self.spell_wait) {
+        if self.checking.take_wait() {
             effects.push(Effect::SpellingPause);
         }
         if std::mem::take(&mut self.state_dirty) {
@@ -119,8 +120,12 @@ impl App {
         taken
     }
 
+    /// The text LanguageTool is asked about, typing having paused.
     pub fn take_grammar_request(&mut self) -> Option<String> {
-        self.grammar_request()
+        self.spelling_paused();
+        self.checking
+            .take_request(&self.state.prefs)
+            .map(|request| request.text)
     }
 
     pub fn take_graphics(&mut self) -> Vec<String> {

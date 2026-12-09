@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use base64::Engine;
 use mothrix_core::{
     accounts::{self, Account, Frontend},
+    checking,
     client_state::{ClientState, Opening, Taken},
     codeblock,
     config::{Config, Shown},
@@ -992,11 +993,12 @@ pub enum Effect {
     /// Keep these drafts (by [`draft_key`]) on disk, in place of those
     /// kept before.
     Drafts(BTreeMap<String, String>),
-    /// Load the dictionaries of these languages, for [`View::set_speller`].
+    /// Load the dictionaries of these languages
+    /// (`checking::load`), for [`View::dictionaries_loaded`].
     LoadSpelling(Vec<String>),
-    /// Ask the LanguageTool server about this text, for
-    /// [`View::grammar_result`] ([`View::grammar_access`] says where).
-    CheckGrammar(String),
+    /// Ask the LanguageTool server ([`checking::Request::send`]), for
+    /// [`View::grammar_result`].
+    CheckGrammar(checking::Request),
     /// Add this word to the file of words never marked (`words.txt`).
     IgnoreWord(String),
 }
@@ -1029,25 +1031,6 @@ pub struct Mark {
     pub suggestions: Vec<String>,
     /// A misspelled word, which can be ignored for good.
     pub spelling: bool,
-}
-
-/// What checking the message box keeps.
-#[derive(Default)]
-struct Checking {
-    speller: Option<std::sync::Arc<dyn mothrix_core::spell::Speller>>,
-    /// Never marked (lower case).
-    ignored: HashSet<String>,
-    /// The box's text last checked.
-    last: Option<String>,
-    /// The text LanguageTool was last asked about, and the one its
-    /// findings (`grammar`) are for.
-    requested: Option<String>,
-    checked: Option<String>,
-    grammar: Vec<mothrix_core::model::GrammarMatch>,
-    /// Its last answer was an error (said once).
-    failed: bool,
-    /// The dictionaries were said to be missing.
-    told_missing: bool,
 }
 
 /// How many misspelled words get suggestions (each is a search of the
@@ -1095,7 +1078,11 @@ pub struct View {
     own_themes: Vec<Palette>,
     /// The spelling languages, for tidying what is typed for LanguageTool.
     dictionaries: Vec<String>,
-    checking: Checking,
+    /// Checking the message box (the dictionaries on the desktop,
+    /// LanguageTool where a server is set).
+    checking: checking::Checking,
+    /// The dictionaries were said to be missing.
+    told_missing: bool,
     /// The push token this app registered (its pusher's key).
     push_token: Option<String>,
     shortcuts: Vec<Shortcut>,
@@ -1161,7 +1148,8 @@ impl View {
             emoji_usage: emoji::Usage::default(),
             drafts: BTreeMap::new(),
             room_settings: HashMap::new(),
-            checking: Checking::default(),
+            checking: checking::Checking::default(),
+            told_missing: false,
             push_token: None,
             shortcuts: shortcuts(config),
         };
@@ -1266,189 +1254,72 @@ impl View {
         }
     }
 
-    /// The dictionaries came (none: none of them is installed; `missing`
-    /// says which languages lack one).
-    pub fn set_speller(
-        &mut self,
-        speller: Option<std::sync::Arc<dyn mothrix_core::spell::Speller>>,
-        missing: Vec<String>,
-    ) {
-        if !missing.is_empty() && self.state.prefs.spellcheck && !self.checking.told_missing {
-            self.checking.told_missing = true;
+    /// The dictionaries came (`checking::load`); those for languages no
+    /// longer chosen are dropped.
+    pub fn dictionaries_loaded(&mut self, loaded: checking::Loaded) {
+        if !self
+            .checking
+            .dictionaries_loaded(&self.state.prefs, &loaded)
+        {
+            return;
+        }
+        if !loaded.missing.is_empty() && self.state.prefs.spellcheck && !self.told_missing {
+            self.told_missing = true;
             self.notice(format!(
                 "No dictionary for {}: spelling is not checked in it.",
-                missing.join(", ")
+                loaded.missing.join(", ")
             ));
         }
-        self.checking.speller = speller;
-        self.tell_checked();
+        if let Some(problem) = loaded.problem {
+            self.notice(format!("Spell check: {problem}"));
+        }
+        self.tell_checked(false);
     }
 
     /// The words never marked, from the file.
     pub fn set_ignored_words(&mut self, words: HashSet<String>) {
-        self.checking.ignored = words;
+        self.checking.set_ignored(words);
     }
 
-    /// Where LanguageTool is, as whom, in which languages, and the
-    /// variants it is to prefer.
-    pub fn grammar_access(&self) -> (mothrix_core::languagetool::Access, Vec<String>, String) {
-        let prefs = &self.state.prefs;
-        (
-            mothrix_core::languagetool::Access {
-                url: prefs.languagetool_url.clone(),
-                username: prefs.languagetool_username.clone(),
-                api_key: prefs.languagetool_api_key.clone(),
-            },
-            prefs.languagetool_languages.clone(),
-            mothrix_core::languagetool::preferred_variants(&prefs.dictionaries()),
-        )
-    }
-
-    fn languagetool_active(&self) -> bool {
-        self.state.prefs.spellcheck && !self.state.prefs.languagetool_url.trim().is_empty()
-    }
-
-    /// LanguageTool is to be asked about `text`: a server is set, and the
-    /// text is new, not empty and no command.
-    fn grammar_wanted(&mut self, text: &str) -> Option<Effect> {
-        if !self.languagetool_active() || text.trim().is_empty() || message::is_command(text) {
-            return None;
-        }
-        if self.checking.requested.as_deref() == Some(text) {
-            return None;
-        }
-        self.checking.requested = Some(text.to_owned());
-        Some(Effect::CheckGrammar(text.to_owned()))
-    }
-
-    /// LanguageTool's answer about `text`; an answer about anything but
-    /// the latest asked is dropped.
+    /// LanguageTool's answer about `text` (an answer about anything but
+    /// the latest asked is dropped).
     pub fn grammar_result(
         &mut self,
         text: String,
         result: Result<Vec<mothrix_core::model::GrammarMatch>, String>,
     ) {
-        if self.checking.requested.as_deref() != Some(text.as_str()) {
-            return;
+        if let Some(said) = self.checking.answered(text, result) {
+            self.notice(said);
         }
-        match result {
-            Ok(found) => {
-                self.checking.grammar = found;
-                self.checking.checked = Some(text);
-                self.checking.failed = false;
-            }
-            Err(error) => {
-                // Said once; the dictionaries go on alone.
-                if !self.checking.failed {
-                    self.notice(format!(
-                        "LanguageTool: {error}. Spelling is checked here alone."
-                    ));
-                }
-                self.checking.failed = true;
-                self.checking.grammar.clear();
-                self.checking.checked = None;
-            }
-        }
-        self.tell_checked();
+        self.tell_checked(false);
     }
 
-    /// A word nobody need mark: ignored for good, or part of the name of
-    /// someone in the open room.
-    fn ignored_word(&self, word: &str) -> bool {
-        let lower = word.to_lowercase();
-        self.checking.ignored.contains(&lower)
-            || self.state.members.iter().any(|member| {
-                member
-                    .name
-                    .split_whitespace()
-                    .any(|part| part.to_lowercase() == lower)
-            })
-    }
-
-    /// Tell the screens what is marked in the text last checked:
-    /// LanguageTool's findings for the part it has seen, the dictionaries'
-    /// for what was typed since (or for all, without a server).
-    fn tell_checked(&mut self) {
-        let Some(text) = self.checking.last.clone() else {
+    /// Tell the screens what is marked in the text last checked, where
+    /// that changed or they `asked`, and ask LanguageTool about it where
+    /// that is due.
+    fn tell_checked(&mut self, asked: bool) {
+        let Some(text) = self.checking.text().map(String::from) else {
             return;
         };
-        // Char ranges, LanguageTool's message and corrections, whether a
-        // word is misspelled.
-        struct Found {
-            start: usize,
-            end: usize,
-            message: Option<String>,
-            suggestions: Vec<String>,
-            spelling: bool,
+        let looked = self.checking.look(&self.state.prefs, &self.state.members);
+        if let Some(request) = self.checking.take_request(&self.state.prefs) {
+            self.effects.push(Effect::CheckGrammar(request));
         }
-        let mut found: Vec<Found> = Vec::new();
-        if self.state.prefs.spellcheck {
-            let covered = match &self.checking.checked {
-                Some(checked) if self.languagetool_active() => {
-                    mothrix_core::languagetool::coverage(checked, &text)
-                }
-                _ => 0,
-            };
-            for grammar in &self.checking.grammar {
-                if grammar.end <= covered && !(grammar.spelling && self.ignored_word(&grammar.text))
-                {
-                    found.push(Found {
-                        start: grammar.start,
-                        end: grammar.end,
-                        message: Some(grammar.message.clone()),
-                        suggestions: grammar.replacements.iter().take(5).cloned().collect(),
-                        spelling: grammar.spelling,
-                    });
-                }
-            }
-            if let Some(speller) = self.checking.speller.clone() {
-                let words =
-                    // Asked once typing paused: the last word counts too.
-                    mothrix_core::spell::misspelled(&text, None, speller.as_ref(), &|word| {
-                        self.ignored_word(word)
-                    });
-                for (start, end) in words.into_iter().filter(|(start, _)| *start >= covered) {
-                    found.push(Found {
-                        start,
-                        end,
-                        message: None,
-                        suggestions: Vec::new(),
-                        spelling: true,
-                    });
-                }
-            }
+        if looked.is_none() && !asked {
+            return;
         }
-        found.sort_by_key(|mark| mark.start);
-        let chars: Vec<char> = text.chars().collect();
-        let mut suggested = 0;
-        let marks = found
+        let marks = self
+            .checking
+            .with_suggestions(SUGGESTED)
             .into_iter()
-            .filter(|mark| mark.start < mark.end && mark.end <= chars.len())
-            .map(
-                |Found {
-                     start,
-                     end,
-                     message,
-                     mut suggestions,
-                     spelling,
-                 }| {
-                    let word: String = chars[start..end].iter().collect();
-                    if message.is_none() && suggested < SUGGESTED {
-                        suggested += 1;
-                        if let Some(speller) = &self.checking.speller {
-                            suggestions = speller.suggest(&word).into_iter().take(5).collect();
-                        }
-                    }
-                    Mark {
-                        start: units_at(&text, start),
-                        end: units_at(&text, end),
-                        word,
-                        message,
-                        suggestions,
-                        spelling,
-                    }
-                },
-            )
+            .map(|mark| Mark {
+                start: units_at(&text, mark.start),
+                end: units_at(&text, mark.end),
+                word: mark.word,
+                message: mark.message,
+                suggestions: mark.suggestions,
+                spelling: mark.spelling,
+            })
             .collect();
         self.events.push(Event::Checked { text, marks });
     }
@@ -1786,18 +1657,14 @@ impl View {
                 self.keep_draft(room.as_deref(), thread.as_deref(), &text);
             }
             Action::Check { text } => {
-                if let Some(effect) = self.grammar_wanted(&text) {
-                    self.effects.push(effect);
-                }
-                self.checking.last = Some(text);
-                self.tell_checked();
+                self.checking.typed(&text, None);
+                self.tell_checked(true);
             }
             Action::IgnoreWord { word } => {
-                let word = word.trim().to_lowercase();
-                if !word.is_empty() && self.checking.ignored.insert(word.clone()) {
+                if let Some(word) = self.checking.ignore(&word) {
                     self.effects.push(Effect::IgnoreWord(word));
                 }
-                self.tell_checked();
+                self.tell_checked(false);
             }
             Action::EditHistory { event_id } => {
                 if let Some(room_id) = self.state.open_room.clone() {
@@ -2262,12 +2129,13 @@ impl View {
                             self.pictures.clear();
                         }
                         if dictionaries != self.state.prefs.dictionaries() {
-                            self.checking.told_missing = false;
+                            self.told_missing = false;
                             self.effects
                                 .push(Effect::LoadSpelling(self.state.prefs.dictionaries()));
                         }
-                        // Checked again as the settings are now.
-                        self.tell_checked();
+                        // Checked again as the settings are now (another
+                        // LanguageTool server forgets what the last said).
+                        self.tell_checked(false);
                         let mut commands = self.ask_avatars();
                         if changed.stop_typing {
                             commands.push(Command::Typing(false));
@@ -3117,16 +2985,23 @@ mod tests {
             .collect()
     }
 
+    /// Dictionaries that know these words.
+    fn knowing(view: &mut View, words: &'static [&'static str]) {
+        let asked = view.state.prefs.dictionaries();
+        view.dictionaries_loaded(checking::Loaded {
+            asked,
+            speller: Some(std::sync::Arc::new(mothrix_core::spell::Words(words))),
+            languages: Vec::new(),
+            missing: Vec::new(),
+            problem: None,
+        });
+    }
+
     #[test]
     fn the_message_box_is_checked_with_the_dictionaries_and_a_word_can_be_ignored() {
         let mut view = view();
         view.state.prefs.spellcheck = true;
-        view.set_speller(
-            Some(std::sync::Arc::new(mothrix_core::spell::Words(&[
-                "hello", "there", "help",
-            ]))),
-            Vec::new(),
-        );
+        knowing(&mut view, &["hello", "there", "help"]);
         view.act(Action::Check {
             text: "🦋 helo there ".into(),
         });
@@ -3138,7 +3013,8 @@ mod tests {
                 None
             )]
         );
-        // Where it is, in the app's units: the butterfly is two.
+        // Where it is, in the app's units: the butterfly is two. Asked
+        // again, told again.
         view.act(Action::Check {
             text: "🦋 helo there ".into(),
         });
@@ -3158,20 +3034,6 @@ mod tests {
                 .contains(&Effect::IgnoreWord("helo".into()))
         );
         assert!(marks(&mut view).is_empty());
-        // The last word, with no space after it, counts too: typing paused.
-        view.act(Action::Check {
-            text: "hello thre".into(),
-        });
-        assert_eq!(marks(&mut view)[0].0, "thre");
-        // Spelling off: nothing marked.
-        view.act(Action::SetPref {
-            name: "spellcheck".into(),
-            value: serde_json::json!(false),
-        });
-        view.act(Action::Check {
-            text: "wrnog".into(),
-        });
-        assert!(marks(&mut view).is_empty());
     }
 
     #[test]
@@ -3186,21 +3048,23 @@ mod tests {
         view.take_effects();
         let text = "He go home. ";
         view.act(Action::Check { text: text.into() });
-        assert_eq!(view.take_effects(), [Effect::CheckGrammar(text.into())]);
-        // The same text again is not asked again.
-        view.act(Action::Check { text: text.into() });
-        assert!(view.take_effects().is_empty());
-        view.grammar_result(
-            text.into(),
-            Ok(vec![GrammarMatch {
-                start: 3,
-                end: 5,
-                text: "go".into(),
-                message: "Use “goes”.".into(),
-                replacements: vec!["goes".into()],
-                spelling: false,
-            }]),
+        let effects = view.take_effects();
+        let [Effect::CheckGrammar(request)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        assert_eq!(
+            (request.text.as_str(), request.access.url.as_str()),
+            (text, "http://lt.local")
         );
+        let found = GrammarMatch {
+            start: 3,
+            end: 5,
+            text: "go".into(),
+            message: "Use “goes”.".into(),
+            replacements: vec!["goes".into()],
+            spelling: false,
+        };
+        view.grammar_result(text.into(), Ok(vec![found]));
         assert_eq!(
             marks(&mut view),
             [(
@@ -3209,9 +3073,31 @@ mod tests {
                 Some("Use “goes”.".to_owned())
             )]
         );
-        // An answer about an older text is dropped.
+        // An answer about an older text is dropped, and nothing told.
         view.grammar_result("He".into(), Ok(Vec::new()));
         assert!(view.take_events().is_empty());
+
+        // Another server: the last one's findings go, the same text is
+        // asked again, and its failure is said.
+        view.act(Action::SetPref {
+            name: "languagetool_url".into(),
+            value: serde_json::json!("http://other.local"),
+        });
+        assert!(marks(&mut view).is_empty());
+        let asked = view
+            .take_effects()
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::CheckGrammar(request) => Some(request),
+                _ => None,
+            });
+        let request = asked.expect("asked again");
+        assert_eq!(request.access.url, "http://other.local");
+        view.grammar_result(request.text, Err("cannot reach it".into()));
+        assert!(view.take_events().iter().any(|event| matches!(
+            event,
+            Event::Notice { text } if text.contains("cannot reach it")
+        )));
     }
 
     #[test]

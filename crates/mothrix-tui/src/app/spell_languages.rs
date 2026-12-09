@@ -204,24 +204,20 @@ impl App {
         }
     }
 
-    /// Dictionaries loaded for `asked` (in the background): those that
-    /// loaded, and the languages that have none installed. An answer for
-    /// languages that are no longer the ones chosen is dropped.
-    pub fn spelling_loaded(
-        &mut self,
-        asked: &[String],
-        speller: Option<Arc<dyn Speller>>,
-        languages: Vec<String>,
-        missing: Vec<String>,
-    ) {
-        if asked != self.state.prefs.dictionaries() {
+    /// Dictionaries loaded (in the background, `checking::load`): those
+    /// that loaded, the languages that have none installed, what is
+    /// wrong with one. An answer for languages that are no longer the
+    /// ones chosen is dropped.
+    pub fn spelling_loaded(&mut self, loaded: crate::checking::Loaded) {
+        if !self
+            .checking
+            .dictionaries_loaded(&self.state.prefs, &loaded)
+        {
             return;
         }
-        let news = missing != self.spell_missing;
-        self.spell_missing = missing;
-        self.speller = speller;
-        self.spell_languages = languages;
-        self.spell_key = None;
+        let news = loaded.missing != self.spell_missing;
+        self.spell_missing = loaded.missing;
+        self.spell_languages = loaded.languages;
         self.refresh_spelling();
         if news && !self.spell_missing.is_empty() && !self.overlays.is_open::<SpellLanguages>() {
             self.notice = Some(format!(
@@ -229,12 +225,16 @@ impl App {
                 self.spell_missing.join(", ")
             ));
         }
+        if let Some(problem) = loaded.problem {
+            self.notice = Some(format!("Spell check: {problem}"));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checking::Loaded;
     use crossterm::event::KeyModifiers;
 
     fn key(code: KeyCode) -> Event {
@@ -336,8 +336,15 @@ mod tests {
     #[test]
     fn a_missing_dictionary_is_said_once_and_old_answers_are_dropped() {
         let mut app = app_with(&["en_US"], &["en_US", "de_DE"]);
+        let loaded = |asked: Vec<String>, languages: &[&str], missing: &[&str]| Loaded {
+            asked,
+            speller: None,
+            languages: strings(languages),
+            missing: strings(missing),
+            problem: None,
+        };
         let asked = app.state.prefs.dictionaries();
-        app.spelling_loaded(&asked, None, strings(&["en_US"]), strings(&["de_DE"]));
+        app.spelling_loaded(loaded(asked.clone(), &["en_US"], &["de_DE"]));
         assert_eq!(app.spell_missing, ["de_DE"]);
         assert!(
             app.notice
@@ -347,10 +354,10 @@ mod tests {
         );
         assert!(app.setting_value(Setting::SpellLanguages).contains("de_DE"));
         app.notice = None;
-        app.spelling_loaded(&asked, None, strings(&["en_US"]), strings(&["de_DE"]));
+        app.spelling_loaded(loaded(asked, &["en_US"], &["de_DE"]));
         assert_eq!(app.notice, None);
         // The answer for what was chosen before is too late.
-        app.spelling_loaded(&strings(&["en_US"]), None, Vec::new(), Vec::new());
+        app.spelling_loaded(loaded(strings(&["en_US"]), &[], &[]));
         assert_eq!(app.spell_missing, ["de_DE"]);
     }
 }

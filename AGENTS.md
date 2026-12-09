@@ -85,6 +85,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `art.rs` | the text moth (the start screen when pictures are off or there is no room), and which part of it takes which colour |
 | `sections.rs` | own sections: `OwnSections`, every change to them and their rules; in each account's account data (`de.tmrk.mothrix.sections`): an account's share, merging, `Sync` (used by `Accounts`), `Watch` (what of the store's content is news), `Said` (what an account says it stores) |
 | `update.rs` | updates of the terminal client from GitHub releases: looking, checking the signed `release.json` against the built-in key (`release_key.pub`), downloading, putting the new program in place; `Build` says what a build may do |
+| `checking.rs` | checking the message box, alike in both front ends: `Checking` keeps the text and cursor, when typing counts as paused (`PAUSE`), what LanguageTool was asked (`Request`, built from the preferences as they are; another server forgets what the last said) and answered (stale answers dropped, a failure said once), the words never marked and the room's names, the dictionaries; its `marks` (char ranges, with corrections) are what the front ends draw. Also `words.txt` (`read_words`, `remember_word`) and loading the dictionaries (`load`, `Loaded`) |
 | `search.rs`, `spell.rs`, `languagetool.rs` | what their names say |
 
 `crates/mothrix-tui/src/`:
@@ -106,7 +107,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/format_menu.rs` | the format menu (`Alt+M`, `+ format`), and double-clicks opening files and pictures (tests) |
 | `app/help.rs` | the help dialog (`Alt+H`, `?`, `/help`): the keys that can be given elsewhere (with the user's) and slash commands from their tables, the rest written there |
 | `app/keys_dialog.rs` | the keys dialog (settings, Keys): a key pressed is given to the row's binding (`keys::bind`), saved as the config's `[keys]` (`App::key_config`) |
-| `app/dialogs.rs` | search, spelling, sections, the room menu |
+| `app/dialogs.rs` | search, the corrections popup of the message box (over core's `checking`), sections, the room menu |
 | `app/effects.rs` | `Effect`: what `App` asks of the world outside |
 | `app/viewport.rs` | which lines of the conversation are in view |
 | `app/accounts.rs` | the accounts dialog, and `App` as the accounts' `Frontend` |

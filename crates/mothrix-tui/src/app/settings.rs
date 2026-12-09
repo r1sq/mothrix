@@ -389,7 +389,6 @@ impl App {
             }
             Setting::SpellCheck => {
                 self.state.prefs.spellcheck = !self.state.prefs.spellcheck;
-                self.spell_key = None;
                 self.refresh_spelling();
             }
             Setting::RoomEvents => self.state.prefs.room_events = !self.state.prefs.room_events,

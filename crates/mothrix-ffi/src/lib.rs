@@ -562,9 +562,8 @@ enum Request {
     },
     /// The themes other programs keep changed (the desktop's only).
     Themes(Vec<mothrix_core::theme::Palette>),
-    /// The dictionaries loaded (none: none installed), and the languages
-    /// that have none.
-    Speller(Option<Arc<dyn mothrix_core::spell::Speller>>, Vec<String>),
+    /// The dictionaries loaded.
+    Speller(mothrix_core::checking::Loaded),
     /// LanguageTool's answer about a text.
     Grammar {
         text: String,
@@ -674,7 +673,10 @@ async fn run(
         view.follow_themes(followed_themes());
         tokio::spawn(watch_themes(requests.clone()));
         // Spelling as in the terminal: its dictionaries, its ignored words.
-        view.set_ignored_words(ignored_words());
+        if let Some(file) = config_file() {
+            let file = mothrix_core::checking::words_file(&file);
+            view.set_ignored_words(mothrix_core::checking::read_words(&file));
+        }
         load_spelling(config.prefs.dictionaries(), &requests);
     }
     // Who waits for the accounts to stop syncing ([`Request::Pause`]).
@@ -739,8 +741,8 @@ async fn run(
                         view.follow_themes(themes);
                         Vec::new()
                     }
-                    Request::Speller(speller, missing) => {
-                        view.set_speller(speller, missing);
+                    Request::Speller(loaded) => {
+                        view.dictionaries_loaded(loaded);
                         Vec::new()
                     }
                     Request::Grammar { text, result } => {
@@ -868,51 +870,29 @@ fn carry_out(
                 load_spelling(languages, requests);
             }
         }
-        Effect::CheckGrammar(text) => {
-            let (access, languages, variants) = view.grammar_access();
+        Effect::CheckGrammar(request) => {
+            // Through the proxy the config file names now.
             let http = config_file()
                 .map(|file| Config::http_client_at(&file))
                 .unwrap_or_default();
             let requests = requests.clone();
             tokio::spawn(async move {
-                let result = mothrix_core::languagetool::check_in(
-                    &http, &access, &text, &languages, &variants,
-                )
-                .await;
-                requests.ask(Request::Grammar { text, result });
+                let result = request.send(&http).await;
+                requests.ask(Request::Grammar {
+                    text: request.text,
+                    result,
+                });
             });
         }
         Effect::IgnoreWord(word) => remember_word(&word),
     }
 }
 
-/// Where the words never marked are kept: the terminal's file.
-fn words_file() -> Option<PathBuf> {
-    config_file().map(|file| file.with_file_name("words.txt"))
-}
-
-fn ignored_words() -> std::collections::HashSet<String> {
-    words_file()
-        .and_then(|file| std::fs::read_to_string(file).ok())
-        .unwrap_or_default()
-        .lines()
-        .map(|word| word.trim().to_lowercase())
-        .filter(|word| !word.is_empty())
-        .collect()
-}
-
+/// Keep `word` in the file of words never marked (the terminal's).
 fn remember_word(word: &str) {
-    use std::io::Write;
-    let Some(file) = words_file() else { return };
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let written = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&file)
-        .and_then(|mut out| writeln!(out, "{word}"));
-    if let Err(error) = written {
+    let Some(file) = config_file() else { return };
+    let file = mothrix_core::checking::words_file(&file);
+    if let Err(error) = mothrix_core::checking::remember_word(&file, word) {
         tracing::warn!(%error, "could not keep an ignored word");
     }
 }
@@ -920,23 +900,13 @@ fn remember_word(word: &str) {
 /// Load the dictionaries of `languages` in the background (German is
 /// large); they come back as [`Request::Speller`].
 fn load_spelling(languages: Vec<String>, requests: &Requests) {
-    use mothrix_core::spell;
     let requests = requests.clone();
     tokio::task::spawn_blocking(move || {
-        let request = match spell::load(&languages, &spell::dictionary_dirs()) {
-            Ok(loaded) => {
-                let missing = loaded.missing().to_vec();
-                Request::Speller(Some(Arc::new(loaded)), missing)
-            }
-            Err(error) => match error.downcast_ref::<spell::NoneInstalled>() {
-                Some(spell::NoneInstalled(missing)) => Request::Speller(None, missing.clone()),
-                None => {
-                    tracing::warn!(%error, "the dictionaries could not be loaded");
-                    Request::Speller(None, Vec::new())
-                }
-            },
-        };
-        requests.ask(request);
+        let loaded = mothrix_core::checking::load(languages);
+        if let Some(problem) = &loaded.problem {
+            tracing::warn!(%problem, "a dictionary could not be loaded");
+        }
+        requests.ask(Request::Speller(loaded));
     });
 }
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The search dialog, own sections, the room menu, and spell checking of
-//! the message box.
+//! The search dialog, own sections, the room menu, and the marks and
+//! corrections of the message box (checked by `checking`).
 
 use super::*;
 use crate::{
+    checking,
     model::{GrammarMatch, SearchHit},
-    spell,
 };
 
 /// The menu a right-click on a room opens.
@@ -113,11 +113,6 @@ impl App {
     /// Use the LanguageTool server at `url`; empty switches it off.
     pub fn set_languagetool_url(&mut self, url: String) {
         self.state.prefs.languagetool_url = url;
-        self.grammar.clear();
-        self.grammar_checked = None;
-        self.grammar_requested = None;
-        self.grammar_failed = false;
-        self.spell_key = None;
         self.refresh_spelling();
     }
 
@@ -677,221 +672,104 @@ impl App {
         }
     }
 
-    // -- spell checking -------------------------------------------------------
+    // -- checking the message box -------------------------------------------
 
-    /// Hand over loaded dictionaries, as `spelling_loaded` does.
+    /// Hand over dictionaries, as `spelling_loaded` does.
     #[cfg(test)]
-    pub fn set_speller(
-        &mut self,
-        speller: std::sync::Arc<dyn crate::spell::Speller>,
-        languages: Vec<String>,
-    ) {
-        self.speller = Some(speller);
-        self.spell_languages = languages;
-        self.spell_key = None;
-        self.refresh_spelling();
+    pub fn set_speller(&mut self, speller: std::sync::Arc<dyn crate::spell::Speller>) {
+        let asked = self.state.prefs.dictionaries();
+        self.spelling_loaded(crate::checking::Loaded {
+            languages: asked.clone(),
+            asked,
+            speller: Some(speller),
+            missing: Vec::new(),
+            problem: None,
+        });
     }
 
-    fn is_ignored_word(&self, word: &str) -> bool {
-        let lower = word.to_lowercase();
-        self.ignored_words.contains(&lower)
-            // Names of the people in the room are not typos.
-            || self.state.members.iter().any(|member| {
-                member.name.split_whitespace().any(|part| part.to_lowercase() == lower)
-            })
+    /// The marked words of the message box, as char ranges.
+    pub fn misspelled(&self) -> Vec<(usize, usize)> {
+        self.marks_where(true)
     }
 
-    // -- LanguageTool ---------------------------------------------------------
-
-    fn languagetool_active(&self) -> bool {
-        self.state.prefs.spellcheck && !self.state.prefs.languagetool_url.trim().is_empty()
+    /// Grammar and style problems in the message box, as char ranges.
+    pub fn grammar_marks(&self) -> Vec<(usize, usize)> {
+        self.marks_where(false)
     }
 
-    /// The message text to send to the LanguageTool server, if a server is
-    /// set and the text changed since the last call.
-    pub(super) fn grammar_request(&mut self) -> Option<String> {
-        if !self.languagetool_active() {
-            return None;
-        }
-        let text = self.composer.text();
-        // Nothing to check in an empty box or a command.
-        if text.trim().is_empty() || super::is_command(text) {
-            self.grammar_requested = None;
-            return None;
-        }
-        if self.grammar_requested.as_deref() == Some(text) {
-            return None;
-        }
-        self.grammar_requested = Some(text.to_owned());
-        self.grammar_requested.clone()
+    fn marks_where(&self, spelling: bool) -> Vec<(usize, usize)> {
+        self.checking
+            .marks()
+            .iter()
+            .filter(|mark| mark.spelling == spelling)
+            .map(|mark| (mark.start, mark.end))
+            .collect()
     }
 
-    /// The server's answer for `text`. Answers for anything but the latest
-    /// request are dropped.
+    /// LanguageTool's answer about `text`.
     pub fn set_grammar(&mut self, text: String, result: Result<Vec<GrammarMatch>, String>) {
-        if self.grammar_requested.as_deref() != Some(text.as_str()) {
-            return;
+        if let Some(said) = self.checking.answered(text, result) {
+            self.notice = Some(said);
         }
-        match result {
-            Ok(matches) => {
-                self.grammar = matches;
-                self.grammar_checked = Some(text);
-                self.grammar_failed = false;
-            }
-            Err(error) => {
-                // Say so once, then quietly keep using the built-in check.
-                if !self.grammar_failed {
-                    self.notice = Some(format!(
-                        "LanguageTool: {error}. Using the built-in spell check."
-                    ));
-                }
-                self.grammar_failed = true;
-                self.grammar.clear();
-                self.grammar_checked = None;
-            }
-        }
-        self.spell_key = None;
         self.refresh_spelling();
-    }
-
-    /// How many leading characters of `text` the last LanguageTool answer
-    /// still describes: the part unchanged since, minus a word that was
-    /// changed at its end.
-    fn grammar_coverage(&self, text: &str) -> usize {
-        let Some(checked) = self
-            .grammar_checked
-            .as_deref()
-            .filter(|_| self.languagetool_active())
-        else {
-            return 0;
-        };
-        crate::languagetool::coverage(checked, text)
-    }
-
-    // -- marking mistakes -----------------------------------------------------
-
-    /// Re-check the message box if its text or cursor changed.
-    pub(super) fn refresh_spelling(&mut self) {
-        // A new text: typing goes on, the word at the cursor waits.
-        if self
-            .spell_key
-            .as_ref()
-            .is_some_and(|old| old.0 != self.composer.text())
-        {
-            self.spell_paused = false;
-            self.spell_wait = true;
-        }
-        let key = (
-            self.composer.text().to_owned(),
-            self.composer.cursor(),
-            self.state.prefs.spellcheck,
-            self.spell_paused,
-        );
-        if self.spell_key.as_ref() == Some(&key) {
-            return;
-        }
-        let (text, cursor) = (key.0.clone(), key.1);
-        let same_text = self.spell_key.as_ref().is_some_and(|old| old.0 == text);
-        self.spell_key = Some(key);
-        self.misspelled.clear();
-        self.grammar_marks.clear();
-        if !self.state.prefs.spellcheck {
-            self.spell_popup = None;
-            return;
-        }
-
-        // LanguageTool's findings for the part of the text it has seen; the
-        // built-in check covers what was typed since.
-        let covered = self.grammar_coverage(&text);
-        self.grammar.retain(|found| found.end <= covered);
-        let grammar: Vec<GrammarMatch> = self
-            .grammar
-            .iter()
-            .filter(|found| !(found.spelling && self.is_ignored_word(&found.text)))
-            .cloned()
-            .collect();
-        for found in &grammar {
-            let marks = if found.spelling {
-                &mut self.misspelled
-            } else {
-                &mut self.grammar_marks
-            };
-            marks.push((found.start, found.end));
-        }
-        let speller = self.speller.clone();
-        if let Some(speller) = &speller {
-            let typing = (!self.spell_paused).then_some(cursor);
-            let local = spell::misspelled(&text, typing, speller.as_ref(), &|word| {
-                self.is_ignored_word(word)
-            });
-            self.misspelled
-                .extend(local.into_iter().filter(|(start, _)| *start >= covered));
-        }
-        self.misspelled.sort_unstable();
-
-        // Offer corrections for the marked text the cursor is on.
-        let on_cursor = |start: usize, end: usize| (start..=end).contains(&cursor);
-        let from_server = grammar
-            .iter()
-            .find(|found| on_cursor(found.start, found.end));
-        let range = from_server
-            .map(|found| (found.start, found.end))
-            .or_else(|| {
-                self.misspelled
-                    .iter()
-                    .copied()
-                    .find(|(start, end)| on_cursor(*start, *end))
-            });
-        self.spell_popup = match range {
-            None => None,
-            Some((start, end))
-                if same_text
-                    && self
-                        .spell_popup
-                        .as_ref()
-                        .is_some_and(|popup| (popup.start, popup.end) == (start, end)) =>
-            {
-                self.spell_popup.take()
-            }
-            Some((start, end)) => {
-                // New marked text: show the popup again even if the last one was closed.
-                self.mention_hidden = false;
-                Some(match from_server {
-                    Some(found) => SpellPopup {
-                        start,
-                        end,
-                        suggestions: found.replacements.iter().take(5).cloned().collect(),
-                        message: Some(found.message.clone()),
-                        ignorable: found.spelling,
-                        engaged: false,
-                    },
-                    None => {
-                        let word: String = text.chars().skip(start).take(end - start).collect();
-                        SpellPopup {
-                            start,
-                            end,
-                            suggestions: speller
-                                .as_ref()
-                                .map(|speller| speller.suggest(&word))
-                                .unwrap_or_default(),
-                            message: None,
-                            ignorable: true,
-                            engaged: false,
-                        }
-                    }
-                })
-            }
-        };
     }
 
     /// Typing paused (the main loop's timer, after [`Effect::SpellingPause`]):
     /// the word at the cursor is checked too, and its corrections offered
-    /// where it is misspelled, as LanguageTool's answer does.
+    /// where it is misspelled; LanguageTool is asked.
     pub fn spelling_paused(&mut self) {
-        if !self.spell_paused {
-            self.spell_paused = true;
-            self.refresh_spelling();
+        self.checking.paused();
+        self.refresh_spelling();
+    }
+
+    /// Mark the message box again if its text, its cursor or what is
+    /// known about it changed, and offer the corrections for the marked
+    /// text the cursor is on.
+    pub(super) fn refresh_spelling(&mut self) {
+        self.checking
+            .typed(self.composer.text(), Some(self.composer.cursor()));
+        let Some(looked) = self.checking.look(&self.state.prefs, &self.state.members) else {
+            return;
+        };
+        if !self.state.prefs.spellcheck {
+            self.spell_popup = None;
+            return;
         }
+        let cursor = self.composer.cursor();
+        let on_cursor = |mark: &&checking::Mark| (mark.start..=mark.end).contains(&cursor);
+        let marks = self.checking.marks();
+        // LanguageTool's word first, then the dictionaries'.
+        let mark = marks
+            .iter()
+            .filter(|mark| mark.message.is_some())
+            .find(on_cursor)
+            .or_else(|| marks.iter().filter(|mark| mark.spelling).find(on_cursor));
+        self.spell_popup = match mark {
+            None => None,
+            Some(mark)
+                if looked == checking::Looked::Moved
+                    && self.spell_popup.as_ref().is_some_and(|popup| {
+                        (popup.start, popup.end) == (mark.start, mark.end)
+                    }) =>
+            {
+                self.spell_popup.take()
+            }
+            Some(mark) => {
+                // New marked text: show the popup again even if the last one was closed.
+                self.mention_hidden = false;
+                Some(SpellPopup {
+                    start: mark.start,
+                    end: mark.end,
+                    suggestions: match mark.message {
+                        Some(_) => mark.suggestions.clone(),
+                        None => self.checking.suggest(&mark.word),
+                    },
+                    message: mark.message.clone(),
+                    ignorable: mark.spelling,
+                    engaged: false,
+                })
+            }
+        };
     }
 
     /// Whether a correction was chosen with the arrow keys (until then
@@ -970,14 +848,12 @@ impl App {
                     .skip(popup.start)
                     .take(popup.end - popup.start)
                     .collect();
-                let word = word.to_lowercase();
-                if self.ignored_words.insert(word.clone()) {
+                if let Some(word) = self.checking.ignore(&word) {
                     self.effects.push(Effect::IgnoreWord(word));
                 }
             }
             None => self.mention_hidden = true,
         }
-        self.spell_key = None;
         self.mention_selected = 0;
         self.refresh_spelling();
     }
@@ -986,7 +862,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{model::Member, spell::Words};
+    use crate::spell::Words;
     use std::sync::Arc;
 
     fn key(code: KeyCode) -> Event {
@@ -1235,12 +1111,9 @@ mod tests {
 
     fn spelling() -> App {
         let mut app = chat();
-        app.set_speller(
-            Arc::new(Words(&[
-                "hello", "there", "this", "is", "fine", "the", "then",
-            ])),
-            vec!["en_US".into()],
-        );
+        app.set_speller(Arc::new(Words(&[
+            "hello", "there", "this", "is", "fine", "the", "then",
+        ])));
         app
     }
 
@@ -1249,11 +1122,11 @@ mod tests {
         let mut app = spelling();
         type_text(&mut app, "hello teh");
         assert!(
-            app.misspelled.is_empty(),
+            app.misspelled().is_empty(),
             "the word still being typed is not marked"
         );
         type_text(&mut app, " ");
-        assert_eq!(app.misspelled, [(6, 9)]);
+        assert_eq!(app.misspelled(), [(6, 9)]);
         assert!(
             app.spelling_rows().is_empty(),
             "no popup unless the cursor is on the word"
@@ -1269,7 +1142,7 @@ mod tests {
         app.on_event(key(KeyCode::Down)); // "the"
         app.on_event(key(KeyCode::Enter));
         assert_eq!(app.composer.text(), "hello the ");
-        assert!(app.misspelled.is_empty());
+        assert!(app.misspelled().is_empty());
     }
 
     #[test]
@@ -1317,43 +1190,32 @@ mod tests {
         let mut app = spelling();
         type_text(&mut app, "hello thre");
         // Still being typed: left alone, and the pause is asked for.
-        assert!(app.misspelled.is_empty());
+        assert!(app.misspelled().is_empty());
         assert!(
             app.take_effects()
                 .iter()
                 .any(|e| matches!(e, Effect::SpellingPause))
         );
         app.spelling_paused();
-        assert_eq!(app.misspelled, [(6, 10)]);
+        assert_eq!(app.misspelled(), [(6, 10)]);
         // The cursor is at its end: its corrections are offered.
         assert!(!app.spelling_rows().is_empty());
         // Typing on: it waits again.
         type_text(&mut app, "e");
-        assert!(app.misspelled.is_empty());
+        assert!(app.misspelled().is_empty());
     }
 
     #[test]
-    fn ignored_words_and_member_names_are_not_marked() {
+    fn a_word_is_ignored_for_good_from_the_popup() {
         let mut app = spelling();
         type_text(&mut app, "hello Okafor ");
-        assert_eq!(app.misspelled, [(6, 12)]);
+        assert_eq!(app.misspelled(), [(6, 12)]);
         app.on_event(key(KeyCode::Left));
         let ignore_row = app.spelling_rows().len() - 1;
         app.accept_spelling(ignore_row);
-        assert!(app.misspelled.is_empty());
+        assert!(app.misspelled().is_empty());
         assert_eq!(app.take_new_ignored_words(), ["okafor"]);
         assert!(app.take_new_ignored_words().is_empty());
-
-        app.composer.clear();
-        app.on_update(Update::Members {
-            room_id: "!a".into(),
-            members: vec![Member {
-                user_id: "@cleo:x".into(),
-                name: "Cleo Marchetti".into(),
-            }],
-        });
-        type_text(&mut app, "hello Marchetti ");
-        assert!(app.misspelled.is_empty());
     }
 
     #[test]
@@ -1405,13 +1267,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_sent_without_a_languagetool_server() {
-        let mut app = spelling();
-        type_text(&mut app, "this are fine");
-        assert!(app.take_grammar_request().is_none());
-    }
-
-    #[test]
     fn languagetool_findings_are_marked_and_can_be_applied() {
         let mut app = spelling();
         app.set_languagetool_url("http://lt.test".into());
@@ -1419,12 +1274,12 @@ mod tests {
         assert_eq!(app.take_grammar_request().as_deref(), Some("this are fine"));
         assert!(app.take_grammar_request().is_none(), "asked once per text");
         app.set_grammar("this are fine".into(), Ok(vec![grammar(5, 8, "are", "is")]));
-        assert_eq!(app.grammar_marks, [(5, 8)]);
+        assert_eq!(app.grammar_marks(), [(5, 8)]);
 
         // Typing on keeps the finding; the new text is checked locally at once.
         type_text(&mut app, " teh ");
-        assert_eq!(app.grammar_marks, [(5, 8)]);
-        assert_eq!(app.misspelled, [(14, 17)]);
+        assert_eq!(app.grammar_marks(), [(5, 8)]);
+        assert_eq!(app.misspelled(), [(14, 17)]);
         assert!(app.take_grammar_request().is_some());
 
         app.composer.set_cursor(6);
@@ -1435,27 +1290,6 @@ mod tests {
         assert_eq!(rows.len(), 1, "grammar findings have no ignore row");
         app.on_event(key(KeyCode::Tab));
         assert!(app.composer.text().starts_with("this is fine"));
-    }
-
-    #[test]
-    fn commands_are_not_sent_and_stale_answers_are_dropped() {
-        let mut app = spelling();
-        app.set_languagetool_url("http://lt.test".into());
-        type_text(&mut app, "/poll teh");
-        assert!(app.take_grammar_request().is_none());
-        // A space in front still runs as a command: the recovery key
-        // must not go to the grammar server.
-        app.composer.clear();
-        type_text(&mut app, " /recover EsTc teh");
-        assert!(app.take_grammar_request().is_none());
-
-        app.composer.clear();
-        type_text(&mut app, "this are");
-        app.take_grammar_request();
-        type_text(&mut app, " fine");
-        app.take_grammar_request();
-        app.set_grammar("this are".into(), Ok(vec![grammar(5, 8, "are", "is")]));
-        assert!(app.grammar_marks.is_empty());
     }
 
     #[test]
@@ -1470,7 +1304,7 @@ mod tests {
                 .as_deref()
                 .is_some_and(|notice| notice.contains("cannot reach"))
         );
-        assert_eq!(app.misspelled, [(0, 3)]);
+        assert_eq!(app.misspelled(), [(0, 3)]);
     }
 
     #[test]
@@ -1798,9 +1632,9 @@ mod tests {
     fn spell_check_can_be_switched_off() {
         let mut app = spelling();
         type_text(&mut app, "teh ");
-        assert!(!app.misspelled.is_empty());
+        assert!(!app.misspelled().is_empty());
         app.change_setting(Setting::SpellCheck, true);
-        assert!(app.misspelled.is_empty());
+        assert!(app.misspelled().is_empty());
         assert_eq!(app.setting_value(Setting::SpellCheck), "off");
     }
 

@@ -4,10 +4,7 @@
 //! events into state changes plus [`Command`]s for the backend, and never
 //! touches the terminal or the network itself.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{HashMap, HashSet};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -19,7 +16,6 @@ use crate::{
     input::Input,
     matrix::{Command, SyncStatus, Update},
     model::{Item, ItemKind, Member, PollFormat, RoomEntry, VerifyState},
-    spell::Speller,
     theme::{self, Theme},
     verify::VerifyInput,
 };
@@ -440,28 +436,11 @@ pub struct App {
     pub dictionary_dirs: Vec<std::path::PathBuf>,
     /// A search result waiting for its message to be loaded.
     pending_reveal: Option<String>,
-    speller: Option<Arc<dyn Speller>>,
-    /// Misspelled words in the message box, as char ranges.
-    pub misspelled: Vec<(usize, usize)>,
+    /// Checking the message box: what it marks, what LanguageTool is
+    /// asked, the words never marked.
+    pub(crate) checking: crate::checking::Checking,
     /// The marked word under the cursor and its corrections.
     spell_popup: Option<dialogs::SpellPopup>,
-    /// What LanguageTool found in the text it last checked.
-    grammar: Vec<crate::model::GrammarMatch>,
-    grammar_checked: Option<String>,
-    grammar_requested: Option<String>,
-    grammar_failed: bool,
-    /// Grammar and style problems in the message box, as char ranges.
-    pub grammar_marks: Vec<(usize, usize)>,
-    /// Lowercase words never to mark as misspelled.
-    pub ignored_words: HashSet<String>,
-    /// (text, cursor, enabled, typing paused) the current marks were
-    /// computed for.
-    spell_key: Option<(String, usize, bool, bool)>,
-    /// Typing paused since the text last changed: the word at the cursor
-    /// is checked too ([`App::spelling_paused`]).
-    spell_paused: bool,
-    /// The text changed: the main loop is to say when typing pauses.
-    spell_wait: bool,
     /// Where the message box text was drawn, for click-to-place-cursor.
     pub composer_text_area: Rect,
     pub composer_first_row: usize,
@@ -542,18 +521,8 @@ impl App {
             spell_missing: Vec::new(),
             dictionary_dirs: crate::spell::dictionary_dirs(),
             pending_reveal: None,
-            speller: None,
-            misspelled: Vec::new(),
+            checking: Default::default(),
             spell_popup: None,
-            grammar: Vec::new(),
-            grammar_checked: None,
-            grammar_requested: None,
-            grammar_failed: false,
-            grammar_marks: Vec::new(),
-            ignored_words: HashSet::new(),
-            spell_key: None,
-            spell_paused: false,
-            spell_wait: false,
             composer_text_area: Rect::default(),
             composer_first_row: 0,
             focus: Focus::Sidebar,

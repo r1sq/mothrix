@@ -72,7 +72,8 @@ test("an emoji from the picker goes into the box and counts as used", async () =
 
 test("a marked word in the box is corrected with a tap", async () => {
   const told = JSON.parse(JSON.stringify(snapshot));
-  // On the iPhone, the box is checked where a LanguageTool server is set.
+  // The box is asked about once typing pauses; Rust says what is marked
+  // (on the iPhone, where a LanguageTool server is set).
   told.snapshot.settings.prefs.spellcheck = true;
   told.snapshot.settings.prefs.languagetool_url = "https://lt.example.org";
   const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
