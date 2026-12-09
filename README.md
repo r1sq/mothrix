@@ -5,7 +5,7 @@
 <h1 align="center">mothrix</h1>
 
 <p align="center">
-  A <a href="https://matrix.org">Matrix</a> client for the terminal, and for the iPhone, written in Rust.
+  A <a href="https://matrix.org">Matrix</a> client for the terminal, the desktop and the iPhone, written in Rust.
 </p>
 
 <p align="center">
@@ -42,7 +42,8 @@ mothrix is a chat client for people who live in the terminal: a room list
 on the left, the conversation on the right, the mouse and the keyboard
 for everything. Pictures show right in the conversation, encryption works
 as in any other client, and several accounts sit side by side. The same
-Rust core also drives an iPhone app.
+Rust core also drives an iPhone app and a desktop app, with the
+terminal's features, accounts and settings.
 
 ## Highlights
 
@@ -63,6 +64,8 @@ Rust core also drives an iPhone app.
   grammar checking through LanguageTool if you like
 - **Search** in one chat or all of them, encrypted rooms included
 - **Desktop notifications**; in kitty and on Windows a click opens the chat
+- **Your own keys** for every shortcut and letter, in the settings or
+  the config file
 - **Themes**, built in and your own; it follows Omarchy's and Noctalia's
 - **Linux and Windows**; macOS should work, but has not been tried
 
@@ -89,9 +92,10 @@ lists the commands. More in [docs/usage.md](docs/usage.md).
 
 ## On the iPhone
 
-The app has the room list, conversations, pictures, voice messages,
-reactions, threads and polls, push notifications decrypted on the phone,
-and "mothrix" in other apps' share sheet. It is not in the App Store;
+The app has most of what the terminal has, from the room list and conversations
+to room admin, the settings and your keys, and on top of that voice
+messages, push notifications decrypted on the phone, and "mothrix" in
+other apps' share sheet. It is not in the App Store;
 how it is built, and how to build your own, is in [docs/ios.md](docs/ios.md).
 
 <p align="center">
@@ -103,10 +107,12 @@ further up), chosen in its settings.
 
 ## On the desktop
 
-A window instead of a terminal, on Linux: the iPhone's screens with the
-room list beside the conversation, and the terminal client's accounts
-and settings. A release carries it as one file (`mothrix-gui`); it is
-new, and [docs/desktop.md](docs/desktop.md) says what was tried.
+A window instead of a terminal, on Linux and Windows: the iPhone's
+screens with the room list beside the conversation, and the terminal
+client's accounts, settings and keys. Each release carries it as one
+file (`mothrix-gui`), which updates itself like the terminal client.
+It is new (the Windows build has not been run yet), and
+[docs/desktop.md](docs/desktop.md) says what was tried.
 
 ![the desktop GUI: the room list beside a conversation with a poll and a picture](docs/screenshots/desktop.png)
 
@@ -118,6 +124,7 @@ new, and [docs/desktop.md](docs/desktop.md) says what was tried.
 - [Installing](docs/install.md): building, packages, other systems
 - [Updates](docs/updates.md): how mothrix updates itself, and why that can be trusted
 - [The iPhone app](docs/ios.md): how it works, building it, push notifications
+- [The desktop app](docs/desktop.md): how it is put together, building it, what was tried
 - [AGENTS.md](AGENTS.md): how the code is laid out, for changing it
 
 ## Development
@@ -148,8 +155,10 @@ clicked), lints and CI as any other.
 ## Thanks
 
 Built on
-[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) and
-[ratatui](https://ratatui.rs).
+[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk),
+[ratatui](https://ratatui.rs) for the terminal, and
+[nsh](https://github.com/longbridge/nsh) for the screens of the iPhone
+and desktop apps.
 
 ## License
 
