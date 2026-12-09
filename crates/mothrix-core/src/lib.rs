@@ -13,6 +13,7 @@ pub mod client_state;
 pub mod codeblock;
 pub mod config;
 pub mod convert;
+pub mod drafts;
 pub mod emoji;
 pub mod folders;
 pub mod format;

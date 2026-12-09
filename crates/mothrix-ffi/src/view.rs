@@ -12,7 +12,7 @@
 //!
 //! [`Accounts`]: mothrix_core::accounts::Accounts
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
 use mothrix_core::{
@@ -21,6 +21,7 @@ use mothrix_core::{
     client_state::{ClientState, Opening, Taken},
     codeblock,
     config::{Config, Shown},
+    drafts::Drafts,
     emoji,
     format::{self, Format},
     matrix::{Command, PINNED_VIEW, Update},
@@ -74,11 +75,15 @@ pub enum Event {
     },
     /// The room shown (by key), and the thread in it (its first
     /// message's id). `pinned`: what is shown as its thread is the
-    /// room's pinned messages, among which nothing is written.
+    /// room's pinned messages, among which nothing is written. `draft`:
+    /// what was written there and not sent (empty: nothing), for the
+    /// message box (Rust keeps the drafts, the screens only tell it the
+    /// box's text: [`Action::Draft`]).
     Opened {
         room: Option<String>,
         thread: Option<String>,
         pinned: bool,
+        draft: String,
     },
     /// The conversation shown, oldest first.
     Timeline {
@@ -443,9 +448,9 @@ pub struct Snapshot {
     pub emoji: Vec<emoji::Group>,
     /// The format menu of the message box, in its order.
     pub formats: Vec<FormatEntry>,
-    /// What was written and not sent, by conversation ([`draft_key`]):
-    /// the screens keep them from here on and tell each change.
-    pub drafts: BTreeMap<String, String>,
+    /// What was written in the conversation shown and not sent, as
+    /// `opened` tells it.
+    pub draft: String,
 }
 
 /// A format of the message box's menu: what to send (`format`), its
@@ -809,8 +814,9 @@ pub enum Action {
         emoji: String,
     },
     /// The message box's text, unsent, for the conversation the action
-    /// names (`in_room`, `in_thread`): kept on disk, given back in the
-    /// next start's snapshot. Empty: none any more.
+    /// names (`in_room`, `in_thread`): kept on disk ([`Drafts`],
+    /// which refuses what may not be kept), told back with that
+    /// conversation (`opened`, the snapshot). Empty: none any more.
     Draft {
         text: String,
     },
@@ -862,14 +868,6 @@ pub struct Place {
     pub room: Option<String>,
     #[serde(rename = "in_thread")]
     pub thread: Option<String>,
-}
-
-/// The key of a conversation's draft: its room, and its thread after `|`.
-pub fn draft_key(room: &str, thread: Option<&str>) -> String {
-    match thread {
-        Some(thread) => format!("{room}|{thread}"),
-        None => room.to_owned(),
-    }
 }
 
 impl Action {
@@ -995,9 +993,8 @@ pub enum Effect {
     },
     /// Count an emoji in the file of favourites.
     UsedEmoji(String),
-    /// Keep these drafts (by [`draft_key`]) on disk, in place of those
-    /// kept before.
-    Drafts(BTreeMap<String, String>),
+    /// Keep these drafts on disk, in place of those kept before.
+    Drafts(Drafts),
     /// Load the dictionaries of these languages
     /// (`checking::load`), for [`View::dictionaries_loaded`].
     LoadSpelling(Vec<String>),
@@ -1071,8 +1068,8 @@ pub struct View {
     /// is listed).
     later: Vec<Command>,
     emoji_usage: emoji::Usage,
-    /// The message box's unsent text by conversation ([`draft_key`]).
-    drafts: BTreeMap<String, String>,
+    /// The message box's unsent text by conversation.
+    drafts: Drafts,
     /// Which theme is shown, and what the config keeps of it.
     themes: ThemeChoice,
     /// The spelling languages, for tidying what is typed for LanguageTool.
@@ -1138,7 +1135,7 @@ impl View {
             effects: Vec::new(),
             later: Vec::new(),
             emoji_usage: emoji::Usage::default(),
-            drafts: BTreeMap::new(),
+            drafts: Drafts::default(),
             room_settings: HashMap::new(),
             checking: checking::Checking::default(),
             told_missing: false,
@@ -1208,7 +1205,7 @@ impl View {
             favourites: self.favourites(),
             emoji: emoji::groups(),
             formats: formats(),
-            drafts: self.drafts.clone(),
+            draft: self.draft_shown(),
         }
     }
 
@@ -1365,6 +1362,7 @@ impl View {
                 room: opened.0,
                 thread: opened.1,
                 pinned: self.state.pinned_view(),
+                draft: self.draft_shown(),
             });
             events.extend(self.timeline());
         }
@@ -1415,23 +1413,28 @@ impl View {
     }
 
     /// The drafts kept on disk.
-    pub fn set_drafts(&mut self, drafts: BTreeMap<String, String>) {
+    pub fn set_drafts(&mut self, drafts: Drafts) {
         self.drafts = drafts;
     }
 
     /// Keep `text` as the draft of `room` (and `thread`); none where it
-    /// is empty. Kept on disk where it changed.
+    /// may not be kept (nothing written, a secret). Kept on disk where
+    /// it changed.
     fn keep_draft(&mut self, room: Option<&str>, thread: Option<&str>, text: &str) {
         let Some(room) = room else { return };
-        let key = draft_key(room, thread);
-        let changed = if text.trim().is_empty() {
-            self.drafts.remove(&key).is_some()
-        } else {
-            self.drafts.insert(key, text.to_owned()).as_deref() != Some(text)
-        };
-        if changed {
+        if self.drafts.keep(room, thread, text) {
             self.effects.push(Effect::Drafts(self.drafts.clone()));
         }
+    }
+
+    /// The draft of the conversation shown, for its message box (empty:
+    /// none, or no conversation).
+    fn draft_shown(&self) -> String {
+        let Some(room) = &self.state.open_room else {
+            return String::new();
+        };
+        let thread = self.state.open_thread.as_deref();
+        self.drafts.get(room, thread).unwrap_or_default().to_owned()
     }
 
     fn favourites(&self) -> Vec<String> {
@@ -2682,6 +2685,7 @@ mod tests {
             room: Some("!a".into()),
             thread: None,
             pinned: false,
+            draft: String::new(),
         }));
     }
 
@@ -2689,7 +2693,7 @@ mod tests {
     fn a_draft_is_kept_for_its_conversation_and_comes_back_at_the_start() {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
-        let drafts = |view: &mut View| -> Vec<BTreeMap<String, String>> {
+        let drafts = |view: &mut View| -> Vec<Drafts> {
             view.take_effects()
                 .into_iter()
                 .filter_map(|effect| match effect {
@@ -2712,12 +2716,22 @@ mod tests {
             },
         );
         let kept = drafts(&mut view).pop().unwrap();
-        assert_eq!(kept.get("!a").unwrap(), "half a thought");
-        // The next start's snapshot has it (the file read back).
-        let started = view_with_drafts(kept);
+        assert_eq!(kept.get("!a", None), Some("half a thought"));
+        // The next start's snapshot has it with the conversation (the
+        // file read back), and so has `opened` when it is shown.
+        let mut started = view_with_drafts(kept);
+        assert_eq!(started.snapshot().draft, "");
+        started.act(Action::Open { room: "!a".into() });
+        assert_eq!(started.snapshot().draft, "half a thought");
+        let events = started.take_events();
         assert_eq!(
-            started.snapshot().drafts.get("!a").unwrap(),
-            "half a thought"
+            opened_then(&events).map(|(opened, _)| opened),
+            Some(&Event::Opened {
+                room: Some("!a".into()),
+                thread: None,
+                pinned: false,
+                draft: "half a thought".into(),
+            })
         );
         // The same text again is not written to disk again.
         view.act(Action::Open { room: "!a".into() });
@@ -2734,7 +2748,64 @@ mod tests {
         assert!(drafts(&mut view).pop().unwrap().is_empty());
     }
 
-    fn view_with_drafts(drafts: BTreeMap<String, String>) -> View {
+    #[test]
+    fn a_thread_has_its_own_draft_told_with_it_and_a_secret_is_none() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.act(Action::Draft {
+            text: "to the room".into(),
+        });
+        view.act(Action::OpenThread {
+            event_id: "$root".into(),
+        });
+        view.take_events();
+        // The thread's box is empty: the room's draft is the room's.
+        assert_eq!(view.snapshot().draft, "");
+        view.act_in(
+            Action::Draft {
+                text: "to the thread".into(),
+            },
+            &Place {
+                room: Some("!a".into()),
+                thread: Some("$root".into()),
+            },
+        );
+        // Back in the room, its own draft comes with it; in the thread
+        // again, the thread's.
+        view.act(Action::CloseThread);
+        let events = view.take_events();
+        assert!(matches!(
+            opened_then(&events),
+            Some((Event::Opened { thread: None, draft, .. }, _)) if draft == "to the room"
+        ));
+        view.act(Action::OpenThread {
+            event_id: "$root".into(),
+        });
+        let events = view.take_events();
+        assert!(matches!(
+            opened_then(&events),
+            Some((Event::Opened { thread: Some(_), draft, .. }, _)) if draft == "to the thread"
+        ));
+        // A recovery key is never kept, and takes the place of what was
+        // (the draft was its beginning).
+        view.take_effects();
+        view.act(Action::Draft {
+            text: "/recover EsTc 1234".into(),
+        });
+        let kept = view
+            .take_effects()
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Drafts(drafts) => Some(drafts),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(kept.get("!a", Some("$root")), None);
+        assert_eq!(kept.get("!a", None), Some("to the room"));
+        assert_eq!(view.snapshot().draft, "");
+    }
+
+    fn view_with_drafts(drafts: Drafts) -> View {
         let mut view = view();
         view.set_drafts(drafts);
         view
@@ -2771,6 +2842,7 @@ mod tests {
                 room: Some("work/!b".into()),
                 thread: None,
                 pinned: false,
+                draft: String::new(),
             }
         );
         assert_eq!(
@@ -2806,6 +2878,7 @@ mod tests {
                     room: Some("work/!b".into()),
                     thread: Some("$root".into()),
                     pinned: false,
+                    draft: String::new(),
                 },
                 Some(&Event::Timeline {
                     room: "work/!b".into(),
@@ -2824,6 +2897,7 @@ mod tests {
                     room: None,
                     thread: None,
                     pinned: false,
+                    draft: String::new(),
                 },
                 None
             ))
@@ -2878,6 +2952,7 @@ mod tests {
             room: Some("!a".into()),
             thread: None,
             pinned: false,
+            draft: String::new(),
         }));
         // The room's conversation, which the account follows again.
         view.on_update(Update::Timeline {
@@ -3880,6 +3955,7 @@ mod tests {
             room: None,
             thread: None,
             pinned: false,
+            draft: String::new(),
         }));
         assert!(view.act(Action::Close).is_empty());
     }

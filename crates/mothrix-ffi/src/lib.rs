@@ -986,14 +986,14 @@ fn drafts_file() -> Option<std::path::PathBuf> {
     Some(folders::data()?.join("screens-drafts.json"))
 }
 
-fn load_drafts() -> std::collections::BTreeMap<String, String> {
+fn load_drafts() -> mothrix_core::drafts::Drafts {
     drafts_file()
         .and_then(|file| std::fs::read(file).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-fn store_drafts(drafts: &std::collections::BTreeMap<String, String>) {
+fn store_drafts(drafts: &mothrix_core::drafts::Drafts) {
     let Some(file) = drafts_file() else { return };
     let saved = (|| {
         if let Some(dir) = file.parent() {

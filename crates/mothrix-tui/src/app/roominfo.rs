@@ -359,7 +359,8 @@ impl App {
         if self.cursor.room() == Some(room_id) {
             self.cursor = super::Cursor::Nowhere;
         }
-        self.drafts.remove(room_id);
+        self.drafts.forget_room(room_id);
+        self.draft_extras.retain(|(room, _), _| room != room_id);
         self.state_dirty = true;
     }
 

@@ -387,8 +387,8 @@ pub struct App {
     typing_told: String,
     /// The account whose room was told so.
     typing_account: usize,
-    /// What was typed but not sent, by room.
-    pub drafts: HashMap<String, String>,
+    /// What was typed but not sent, by conversation.
+    pub drafts: crate::drafts::Drafts,
     /// The room to open again once it is listed (the one open last time).
     reopen: Option<String>,
     /// Drafts or the open room changed; the main loop saves them.
@@ -424,9 +424,10 @@ pub struct App {
     #[allow(clippy::type_complexity)]
     pub(crate) path_cache:
         std::cell::RefCell<Option<(String, std::time::Instant, Vec<(String, String)>)>>,
-    /// What belongs to a room's draft besides its text: who is mentioned
-    /// in it, and the message it answers.
-    draft_extras: HashMap<String, (Vec<Member>, Option<Compose>)>,
+    /// What belongs to a conversation's draft besides its text: who is
+    /// mentioned in it, and the message it answers.
+    #[allow(clippy::type_complexity)]
+    draft_extras: HashMap<(String, Option<String>), (Vec<Member>, Option<Compose>)>,
     pub mention_selected: usize,
     /// Esc closed the popup; typing more opens it again.
     mention_hidden: bool,
@@ -501,7 +502,7 @@ impl App {
             key_config: std::collections::BTreeMap::new(),
             typing_told: String::new(),
             typing_account: 0,
-            drafts: HashMap::new(),
+            drafts: Default::default(),
             reopen: None,
             state_dirty: false,
             cursor: Cursor::Nowhere,
@@ -599,15 +600,18 @@ impl App {
 
     /// Open a room because the user said so (a key, a click).
     fn open(&mut self, room_id: String, commands: &mut Vec<Command>) {
+        let left = self.state.conversation();
         let opening = self.state.open(&room_id);
-        self.opened(room_id, opening, true, commands);
+        self.opened(room_id, left, opening, true, commands);
     }
 
-    /// What follows from opening `room_id` here; `by_user`: with a key
-    /// or click, not by itself.
+    /// What follows from opening `room_id` here, from the conversation
+    /// shown before (`left`); `by_user`: with a key or click, not by
+    /// itself.
     fn opened(
         &mut self,
         room_id: String,
+        left: Option<(String, Option<String>)>,
         opening: Opening,
         by_user: bool,
         commands: &mut Vec<Command>,
@@ -627,7 +631,7 @@ impl App {
             self.typing_told.clear();
         }
         commands.extend(opening.commands());
-        let previous = match opening {
+        match opening {
             Opening::NotListed => return,
             // Opening it would accept it: the first time only asks (the
             // rule is the client state's).
@@ -653,49 +657,105 @@ impl App {
                 self.cursor = Cursor::Room(room_id);
                 return;
             }
-            Opening::Opened { previous, .. } => previous,
+            Opening::Opened { .. } => {}
             // Clicking the room again leads out of a thread.
             Opening::Again { left_thread } => {
                 self.went_to_room(&room_id);
                 if left_thread {
+                    self.changed_conversation(left);
                     self.reset_conversation();
                 }
                 return;
             }
-        };
+        }
         self.went_to_room(&room_id);
         self.effects.push(Effect::RoomOpened(room_id.clone()));
         // Pictures of the room we are leaving are no longer needed.
         self.drop_pictures();
-        // An edit of an earlier message is given up; what was set aside
-        // for it is the draft again.
-        if matches!(self.compose, Compose::Edit { .. }) {
-            self.cancel_compose();
-        }
-        // Who was mentioned in what is being written, and what it answers,
-        // stay with the draft (until mothrix ends).
-        let mentions = std::mem::take(&mut self.composer_mentions);
-        let answering = matches!(self.compose, Compose::Reply { .. }).then(|| self.compose.clone());
         self.viewport.follow_newest();
         self.notice = None;
         self.clear_selection();
-        self.cancel_compose();
         // What was typed with no room open (Enter said "Open a room
         // first.") was waiting for this one.
         let typed = Some(self.composer.text().to_owned())
-            .filter(|typed| previous.is_none() && !typed.trim().is_empty());
-        // What was being written stays with its room.
-        if let Some(previous) = previous {
-            self.keep_draft(&previous);
-            if self.drafts.contains_key(&previous) {
-                self.draft_extras.insert(previous, (mentions, answering));
+            .filter(|typed| left.is_none() && !typed.trim().is_empty());
+        self.changed_conversation(left);
+        if let Some(typed) = typed {
+            self.put_after_draft(&typed);
+        }
+        self.reopen = None;
+        self.state_dirty = true;
+    }
+
+    /// `typed` into the message box after the draft found there, if there
+    /// is one: neither is lost.
+    fn put_after_draft(&mut self, typed: &str) {
+        if typed.trim().is_empty() {
+            return;
+        }
+        let draft = self.composer.text();
+        let both = match draft.trim().is_empty() {
+            true => typed.to_owned(),
+            false => format!("{draft}\n{typed}"),
+        };
+        self.composer.set(&both);
+    }
+
+    /// The thread `root` could not be opened, and the room is shown in
+    /// its place: the room's draft is back, with what was typed for the
+    /// thread after it (the thread may never open, and would hide it).
+    fn thread_failed(&mut self, root: Option<String>) {
+        if matches!(self.compose, Compose::Edit { .. }) {
+            self.cancel_compose();
+        }
+        let typed = self.composer.text().to_owned();
+        let mentions = std::mem::take(&mut self.composer_mentions);
+        if let (Some(room), Some(root)) = (self.state.open_room.clone(), root) {
+            self.drafts.clear(&room, Some(&root));
+            self.draft_extras.remove(&(room, Some(root)));
+        }
+        self.changed_conversation(None);
+        self.put_after_draft(&typed);
+        self.composer_mentions.extend(mentions);
+        self.reset_conversation();
+        self.state_dirty = true;
+    }
+
+    /// The cursor and the keys go to the room just opened (or again).
+    fn went_to_room(&mut self, room_id: &str) {
+        self.cursor = Cursor::Room(room_id.to_owned());
+        self.focus = Focus::Composer;
+        self.filtering = false;
+        self.filter.clear();
+    }
+
+    /// What was being written stays with the conversation it was written
+    /// in (`left`, if one was shown), with who it mentions and what it
+    /// answers (until mothrix ends); the message box takes the draft of
+    /// the conversation shown now, if it has one. An edit of an earlier
+    /// message is given up: what was set aside for it is the draft.
+    fn changed_conversation(&mut self, left: Option<(String, Option<String>)>) {
+        if matches!(self.compose, Compose::Edit { .. }) {
+            self.cancel_compose();
+        }
+        let mentions = std::mem::take(&mut self.composer_mentions);
+        let answering = matches!(self.compose, Compose::Reply { .. }).then(|| self.compose.clone());
+        self.compose = Compose::Message;
+        if let Some(left) = left {
+            self.keep_draft(&left);
+            if self.drafts.get(&left.0, left.1.as_deref()).is_some() {
+                self.draft_extras.insert(left, (mentions, answering));
             } else {
-                self.draft_extras.remove(&previous);
+                self.draft_extras.remove(&left);
             }
         }
         self.composer.clear();
-        let extras = self.draft_extras.remove(&room_id);
-        if let Some(draft) = self.drafts.get(&room_id).cloned() {
+        let Some(shown) = self.state.conversation() else {
+            return;
+        };
+        let extras = self.draft_extras.remove(&shown);
+        if let Some(draft) = self.drafts.get(&shown.0, shown.1.as_deref()) {
+            let draft = draft.to_owned();
             self.composer.set(&draft);
             if let Some((mentions, answering)) = extras {
                 self.composer_mentions = mentions;
@@ -710,29 +770,11 @@ impl App {
                 self.typing_account = self.active_account();
             }
         }
-        if let Some(typed) = typed {
-            // After the draft found there, if there is one: neither is
-            // lost.
-            let draft = self.composer.text();
-            let both = match draft.trim().is_empty() {
-                true => typed,
-                false => format!("{draft}\n{typed}"),
-            };
-            self.composer.set(&both);
-        }
-        self.reopen = None;
-        self.state_dirty = true;
     }
 
-    /// The cursor and the keys go to the room just opened (or again).
-    fn went_to_room(&mut self, room_id: &str) {
-        self.cursor = Cursor::Room(room_id.to_owned());
-        self.focus = Focus::Composer;
-        self.filtering = false;
-        self.filter.clear();
-    }
-
-    fn keep_draft(&mut self, room_id: &str) {
+    /// Keep what the message box holds as the draft of `conversation`
+    /// (what may be kept is core's rule, [`crate::drafts::keepable`]).
+    fn keep_draft(&mut self, conversation: &(String, Option<String>)) {
         // While a message is edited, the draft is what was set aside
         // (which stays there: this is also asked at every save).
         let text = match (&self.compose, &self.set_aside) {
@@ -742,25 +784,21 @@ impl App {
                 .unwrap_or_default(),
             _ => self.composer.text().to_owned(),
         };
-        // Nothing with a secret in it goes into the drafts' file.
-        if text.trim().is_empty() || text.trim_start().starts_with("/recover") {
-            self.drafts.remove(room_id);
-        } else {
-            self.drafts.insert(room_id.to_owned(), text);
-        }
+        let (room, thread) = conversation;
+        self.drafts.keep(room, thread.as_deref(), &text);
     }
 
     /// The open room and the drafts, for the next start.
-    pub fn session_state(&mut self) -> (Option<String>, HashMap<String, String>) {
-        if let Some(open) = self.state.open_room.clone() {
-            self.keep_draft(&open);
+    pub fn session_state(&mut self) -> (Option<String>, crate::drafts::Drafts) {
+        if let Some(shown) = self.state.conversation() {
+            self.keep_draft(&shown);
         }
         (self.state.open_room.clone(), self.drafts.clone())
     }
 
     /// Pick up where the last run stopped: its drafts, and its open room
     /// as soon as that is listed.
-    pub fn restore_session(&mut self, last_room: Option<String>, drafts: HashMap<String, String>) {
+    pub fn restore_session(&mut self, last_room: Option<String>, drafts: crate::drafts::Drafts) {
         self.drafts = drafts;
         self.reopen = last_room.filter(|id| !id.is_empty());
     }
@@ -802,9 +840,10 @@ impl App {
     /// time, one a command asked for that is listed at last): an
     /// invitation is never joined this way ([`ClientState::show`]).
     fn show_by_itself(&mut self, room: String) {
+        let left = self.state.conversation();
         let opening = self.state.show(&room);
         let mut commands = Vec::new();
-        self.opened(room, opening, false, &mut commands);
+        self.opened(room, left, opening, false, &mut commands);
         self.effects
             .extend(commands.into_iter().map(Effect::Command));
     }
@@ -948,22 +987,21 @@ impl App {
     }
 
     /// Forget what the conversation view shows, before it shows something
-    /// else of the same room.
+    /// else of the same room (what is written goes with its conversation:
+    /// [`App::changed_conversation`], first).
     fn reset_conversation(&mut self) {
         self.state.items.clear();
         self.drop_pictures();
         self.viewport.follow_newest();
         self.clear_selection();
-        // The message a reply answers is not in the other conversation
-        // (a thread, or the room around it): the text goes along, as a
-        // message.
-        self.end_compose(false);
         self.focus = Focus::Composer;
     }
 
     /// Read (and write in) the thread that starts at this message.
     pub(crate) fn enter_thread(&mut self, event_id: String, commands: &mut Vec<Command>) {
+        let left = self.state.conversation();
         if self.state.enter_thread(&event_id) {
+            self.changed_conversation(left);
             self.reset_conversation();
             commands.push(Command::OpenThread { event_id });
         }
@@ -971,7 +1009,9 @@ impl App {
 
     /// Back from a thread to the room's conversation.
     pub(crate) fn leave_thread(&mut self, commands: &mut Vec<Command>) {
+        let left = self.state.conversation();
         if self.state.leave_thread() {
+            self.changed_conversation(left);
             self.reset_conversation();
             commands.push(Command::CloseThread);
         }
@@ -1376,6 +1416,7 @@ impl App {
 
     fn take_update(&mut self, update: Update) {
         self.updates_taken += 1;
+        let thread = self.state.open_thread.clone();
         let update = match self.state.take(update) {
             Taken::Rooms { news, show } => {
                 for news in news {
@@ -1415,7 +1456,7 @@ impl App {
                 self.ask_link_previews();
                 return;
             }
-            Taken::LeftThread => return self.reset_conversation(),
+            Taken::LeftThread => return self.thread_failed(thread),
             Taken::Typing | Taken::Members | Taken::LinkPreview(_) | Taken::Nothing => return,
             Taken::Other(update) => update,
         };
@@ -2169,7 +2210,8 @@ impl App {
     /// The account refused a message: the conversation it was written
     /// in is not the one followed (a thread that did not open, and the
     /// room is shown in its place). Its text is not lost: back into the
-    /// message box when that is empty, else into its room's draft when
+    /// message box when that is empty, else into the draft of its room
+    /// (its own conversation, where it is seen when the room opens) when
     /// that room is not shown and has none, else at least on the screen.
     fn not_sent(&mut self, room_id: String, text: String) {
         const WHY: &str = "Not sent: that conversation is no longer open.";
@@ -2181,8 +2223,8 @@ impl App {
             self.composer.set(&text);
             self.focus = Focus::Composer;
             self.notice = Some(format!("{WHY} Your text is back in the message box."));
-        } else if !shown && !self.drafts.contains_key(&room_id) {
-            self.drafts.insert(room_id, text);
+        } else if !shown && self.drafts.get(&room_id, None).is_none() {
+            self.drafts.keep(&room_id, None, &text);
             self.state_dirty = true;
             self.notice = Some(format!("{WHY} Your text is kept as that room's draft."));
         } else {
@@ -2997,16 +3039,13 @@ mod tests {
         let (open, drafts) = app.session_state();
         assert_eq!(open, Some(first));
         assert_eq!(drafts.len(), 1);
-        assert_eq!(drafts[&other], "something else");
+        assert_eq!(drafts.get(&other, None), Some("something else"));
     }
 
     #[test]
     fn the_room_open_last_time_is_opened_again_once_it_is_listed() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.restore_session(
-            Some("!c".into()),
-            HashMap::from([("!c".to_owned(), "draft".to_owned())]),
-        );
+        app.restore_session(Some("!c".into()), drafts_of(&[("!c", "draft")]));
         app.on_update(Update::Rooms(vec![room("!a", "Lunch Club", false)]));
         assert!(app.take_commands().is_empty());
         app.on_update(Update::Rooms(vec![
@@ -3089,7 +3128,7 @@ mod tests {
     #[test]
     fn the_room_open_last_time_is_not_joined_at_the_start_when_it_is_an_invitation_now() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.restore_session(Some("!party".into()), HashMap::new());
+        app.restore_session(Some("!party".into()), Default::default());
         let rooms = vec![
             RoomEntry {
                 id: "!a".into(),
@@ -3217,7 +3256,7 @@ mod tests {
         );
         // The room open last time waits for free hands as well.
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        app.restore_session(Some("!new".into()), HashMap::new());
+        app.restore_session(Some("!new".into()), Default::default());
         app.focus = Focus::Composer;
         type_text(&mut app, "/the");
         app.on_update(Update::Rooms(rooms.clone()));
@@ -4560,9 +4599,9 @@ mod tests {
         // The state is saved while the edit goes on (any time): the
         // draft is what was set aside, and it stays set aside.
         let (_, drafts) = app.session_state();
-        assert_eq!(drafts.get("!a").map(String::as_str), Some("yes @Amy "));
+        assert_eq!(drafts.get("!a", None), Some("yes @Amy "));
         let (_, drafts) = app.session_state();
-        assert_eq!(drafts.get("!a").map(String::as_str), Some("yes @Amy "));
+        assert_eq!(drafts.get("!a", None), Some("yes @Amy "));
         app.composer.set("mine, corrected");
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(
@@ -4640,12 +4679,60 @@ mod tests {
         type_text(&mut app, "an answer");
         app.select("$2".into());
         app.on_bar(BarAction::Edit, &mut Vec::new());
-        // Into a thread while editing: the text comes along, but not as
-        // a reply to a message of the room.
+        // Into a thread while editing: the edit is given up, and what was
+        // set aside for it stays the room's draft, not the thread's.
         app.enter_thread("$3".into(), &mut Vec::new());
-        assert_eq!(app.composer.text(), "an answer");
+        assert_eq!(app.composer.text(), "");
         assert_eq!(app.compose, Compose::Message);
         assert!(app.set_aside.is_none());
+        // Back in the room it is there again, still the reply it was.
+        app.leave_thread(&mut Vec::new());
+        assert_eq!(app.composer.text(), "an answer");
+        assert!(matches!(app.compose, Compose::Reply { .. }));
+    }
+
+    #[test]
+    fn a_thread_keeps_its_own_draft_and_the_room_its_own() {
+        let mut app = chat();
+        type_text(&mut app, "to the room");
+        app.enter_thread("$1".into(), &mut Vec::new());
+        assert_eq!(app.composer.text(), "");
+        type_text(&mut app, "to the thread");
+        app.leave_thread(&mut Vec::new());
+        assert_eq!(app.composer.text(), "to the room");
+        // The thread's draft comes back when it is opened again, also
+        // after another room and in the next start.
+        app.open("!b".into(), &mut Vec::new());
+        app.open("!a".into(), &mut Vec::new());
+        assert_eq!(app.composer.text(), "to the room");
+        app.enter_thread("$1".into(), &mut Vec::new());
+        assert_eq!(app.composer.text(), "to the thread");
+        let (_, drafts) = app.session_state();
+        assert_eq!(drafts.get("!a", Some("$1")), Some("to the thread"));
+        assert_eq!(drafts.get("!a", None), Some("to the room"));
+        let mut next = app_with_draft();
+        next.restore_session(None, drafts);
+        next.open("!a".into(), &mut Vec::new());
+        next.enter_thread("$1".into(), &mut Vec::new());
+        assert_eq!(next.composer.text(), "to the thread");
+        // A recovery key is no draft, in a thread either.
+        next.composer.set("/recover EsTc");
+        let (_, drafts) = next.session_state();
+        assert_eq!(drafts.get("!a", Some("$1")), None);
+
+        // A thread that does not open: the room's draft is back, with
+        // what was typed for the thread after it.
+        let mut app = chat();
+        type_text(&mut app, "to the room");
+        app.enter_thread("$1".into(), &mut Vec::new());
+        type_text(&mut app, "for the thread");
+        app.on_update(Update::ThreadFailed {
+            room_id: "!a".into(),
+            root: "$1".into(),
+        });
+        assert_eq!(app.composer.text(), "to the room\nfor the thread");
+        let (_, drafts) = app.session_state();
+        assert_eq!(drafts.get("!a", Some("$1")), None);
     }
 
     #[test]
@@ -4714,7 +4801,7 @@ mod tests {
         app.open("!b".into(), &mut Vec::new());
         app.on_update(refused());
         assert_eq!(app.composer.text(), "");
-        assert_eq!(app.drafts["!a"], "hello");
+        assert_eq!(app.drafts.get("!a", None), Some("hello"));
     }
 
     #[test]
@@ -4748,7 +4835,7 @@ mod tests {
         type_text(&mut app, "for a");
         app.open("!b".into(), &mut Vec::new());
         assert_eq!(app.composer.text(), "");
-        assert_eq!(app.drafts["!a"], "for a");
+        assert_eq!(app.drafts.get("!a", None), Some("for a"));
 
         // A room that has a draft keeps it, with what was typed after it.
         let mut app = app_with_draft();
@@ -4761,11 +4848,16 @@ mod tests {
     fn app_with_draft() -> App {
         let mut app = app();
         app.focus = Focus::Composer;
-        app.restore_session(
-            None,
-            HashMap::from([("!a".to_owned(), "left here".to_owned())]),
-        );
+        app.restore_session(None, drafts_of(&[("!a", "left here")]));
         app
+    }
+
+    /// Drafts as a file keeps them, by conversation key.
+    fn drafts_of(kept: &[(&str, &str)]) -> crate::drafts::Drafts {
+        kept.iter()
+            .map(|(key, text)| (key.to_string(), text.to_string()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into()
     }
 
     #[test]

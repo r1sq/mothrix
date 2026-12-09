@@ -140,10 +140,15 @@ Everything the terminal client can do, by topic. Keys and commands are in
   the terminal: the word at the cursor, others than yourself, those whose
   name starts with it first; forwarding lists the open room's account's
   rooms first. Core decides all of these for both front ends
-- What is written and not sent stays as each room's (and thread's) draft,
-  across restarts: in the terminal, and in the nsh screens of the iPhone
-  and the desktop, where it is there again after iOS ended the app in
-  the background
+- What is written and not sent stays as each room's and each thread's
+  draft, across restarts: in the terminal (a thread's draft is back when
+  the thread is opened again, the room's when you go back to the room),
+  and in the nsh screens of the iPhone and the desktop, where it is there
+  again after iOS ended the app in the background. A command with a
+  secret in it (`/recover` and the recovery key) is never kept as a
+  draft, in any of them. The core keeps the drafts by the same rules for
+  all; the terminal and the screens each have their own file, since both
+  can run at once
 - A double-click on a file or picture opens it
 - Spell checking while you type, several languages at once, offline
   (Hunspell); the languages chosen in the settings, where missing

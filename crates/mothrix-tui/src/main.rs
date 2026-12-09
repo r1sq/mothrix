@@ -22,8 +22,8 @@ mod ui;
 // What lives in `mothrix-core`, under the same paths as the terminal's own
 // modules.
 use mothrix_core::{
-    accounts, checking, client_state, codeblock, emoji, format, inline, languagetool, matrix,
-    message, model, room_settings, search, sections, sidebar, spell, update, verify,
+    accounts, checking, client_state, codeblock, drafts, emoji, format, inline, languagetool,
+    matrix, message, model, room_settings, search, sections, sidebar, spell, update, verify,
 };
 
 /// The version shown: "0.2.0", or with the commit for a build that is not
@@ -781,8 +781,10 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
 struct SessionState {
     #[serde(default)]
     last_room: String,
+    /// By conversation: what a run before drafts of threads kept by room
+    /// reads as the rooms' own.
     #[serde(default)]
-    drafts: std::collections::BTreeMap<String, String>,
+    drafts: drafts::Drafts,
 }
 
 fn state_file() -> Option<std::path::PathBuf> {
@@ -794,7 +796,7 @@ fn load_state(app: &mut App) {
         .and_then(|file| std::fs::read(file).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    app.restore_session(Some(state.last_room), state.drafts.into_iter().collect());
+    app.restore_session(Some(state.last_room), state.drafts);
 }
 
 /// Whether a room key belongs to one of the accounts with these prefixes
@@ -821,20 +823,16 @@ fn save_state(app: &mut App) {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let mut kept = on_disk.drafts;
+    kept.retain_rooms(|room| !of_these_accounts(&prefixes, room));
+    // And only our accounts' from here: what was read of the others' at
+    // the start is old by now.
+    let mut ours = drafts;
+    ours.retain_rooms(|room| of_these_accounts(&prefixes, room));
+    kept.extend(ours);
     let state = SessionState {
         last_room: last_room.unwrap_or_default(),
-        drafts: on_disk
-            .drafts
-            .into_iter()
-            .filter(|(room, _)| !of_these_accounts(&prefixes, room))
-            // And only our accounts' from here: what was read of the
-            // others' at the start is old by now.
-            .chain(
-                drafts
-                    .into_iter()
-                    .filter(|(room, _)| of_these_accounts(&prefixes, room)),
-            )
-            .collect(),
+        drafts: kept,
     };
     if let Ok(bytes) = serde_json::to_vec_pretty(&state) {
         // Drafts are private.

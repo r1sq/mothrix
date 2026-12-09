@@ -724,6 +724,6 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
         })
         .unwrap();
     pump(&mut accounts, &mut app).await;
-    assert_eq!(app.drafts.get("work/!b").map(String::as_str), None);
+    assert_eq!(app.drafts.get("work/!b", None), None);
     assert_eq!(app.composer.text(), "hello");
 }

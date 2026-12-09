@@ -20,6 +20,7 @@ import {
   keyboardFrame,
   untracked,
   cleanup,
+  lifecycle,
   type InputRef,
   type JSX,
   type ScrollEvent,
@@ -53,8 +54,7 @@ import {
   type Message,
   type Poll,
   type Reaction,
-  draftOf,
-  keepDraft,
+  draft,
 } from "./bridge";
 import { ItemMenu } from "./Menu";
 import { type Box, EditorBox, inputBox } from "./MessageBox";
@@ -766,16 +766,37 @@ function Composer(props: {
     unsent();
     takeBack();
   });
-  // What is written here and not sent is this conversation's draft:
-  // kept as it is typed (not a message being edited), and the box starts
-  // with it.
+  // What is written here and not sent (not a message being edited) is
+  // this conversation's draft, which Rust keeps: the box starts with what
+  // Rust told of it, and tells Rust its text once typing pauses, and at
+  // once when the box goes away or the app leaves the front (iOS may end
+  // it in the background without a word).
   const editing = () => {
     const mode = untracked(props.mode);
     return !!mode && "edit" in mode;
   };
-  const remember = (value: string) => {
-    if (!editing()) keepDraft(props.room, props.thread, value + untracked(composing));
+  // The draft as this box has it, and as Rust was told it last.
+  let kept = "";
+  let told = "";
+  let pause: ReturnType<typeof setTimeout> | undefined;
+  const tell = () => {
+    if (pause) clearTimeout(pause);
+    pause = undefined;
+    if (kept === told) return;
+    told = kept;
+    act("draft", { text: kept }, { room: props.room, thread: props.thread });
   };
+  const remember = (value: string) => {
+    if (editing()) return;
+    kept = value + untracked(composing);
+    if (pause) clearTimeout(pause);
+    if (kept) pause = setTimeout(tell, 500);
+    else tell();
+  };
+  cleanup(tell);
+  effect(() => {
+    if (lifecycle() !== "active") untracked(tell);
+  });
   // The desktop's editor is there a moment after the box.
   const fill = (value: string, tries = 20) => {
     if (onDesktop() && !box) {
@@ -793,9 +814,20 @@ function Composer(props: {
     }
     setTimeout(() => box?.focus(), 150);
   };
-  const draft = draftOf(props.room, props.thread);
-  if (draft) {
-    fill(draft);
+  // Rust tells the draft with the conversation (`opened`): when this box
+  // is made, or later where it was made first (a thread opened at once
+  // over its room). An empty box takes it; one written in keeps its own.
+  effect(() => {
+    const said = draft();
+    untracked(() => {
+      if (said.room !== props.room || said.thread !== props.thread || !said.text) return;
+      if (editing() || text() + composing() !== "") return;
+      take(said.text);
+    });
+  });
+  function take(value: string) {
+    kept = told = value;
+    fill(value);
     focusSoon();
   }
   // Editing starts with the message's words in the box (once, as the
@@ -811,7 +843,7 @@ function Composer(props: {
     } else {
       if (wasEditing) {
         wasEditing = false;
-        fill(draftOf(props.room, props.thread));
+        fill(kept);
       }
       if (mode && "reply" in mode) box?.focus();
     }
@@ -839,7 +871,10 @@ function Composer(props: {
     else if (mode && "edit" in mode) act("edit", { event_id: mode.edit.event_id, text: body, mentions });
     else act("send", { text: body, mentions });
     // Sent: no draft (an edit leaves the draft as it was).
-    if (!(mode && "edit" in mode)) keepDraft(props.room, props.thread, "");
+    if (!(mode && "edit" in mode)) {
+      kept = "";
+      tell();
+    }
     replaceText("");
     text.set("");
     composing.set("");

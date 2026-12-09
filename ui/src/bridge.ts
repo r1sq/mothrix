@@ -361,6 +361,15 @@ export const openRoom = signal<string | null>(null);
 export const openThread = signal<string | null>(null);
 /** The thread shown is the room's pinned messages: nothing is written there. */
 export const openPinned = signal(false);
+/** What was written in the conversation shown and not sent, as Rust keeps
+ * it and tells it with that conversation (`opened`, the snapshot). The
+ * message box of that conversation starts with it; Rust is told the box's
+ * text (the `draft` action) and keeps every conversation's. */
+export const draft = signal<{ room: string | null; thread: string | null; text: string }>({
+  room: null,
+  thread: null,
+  text: "",
+});
 export const items = signal<Message[]>([]);
 /** Pictures by event id, as `data:` URLs. */
 export const pictures = signal<Record<string, string>>({});
@@ -497,10 +506,7 @@ function handle(event: Event) {
         emojiGroups.set(s.emoji ?? []);
         formats.set(s.formats ?? []);
         verify.set(s.verify ?? null);
-        // Kept on disk by Rust; from here on this app holds them, newer.
-        for (const [key, text] of Object.entries((s.drafts ?? {}) as Record<string, string>)) {
-          if (!(key in drafts)) drafts[key] = text;
-        }
+        draft.set({ room: s.open_room, thread: s.thread ?? null, text: s.draft ?? "" });
       });
       break;
     }
@@ -527,6 +533,7 @@ function handle(event: Event) {
         openRoom.set(event.room);
         openThread.set(event.thread);
         openPinned.set(!!event.pinned);
+        draft.set({ room: event.room, thread: event.thread ?? null, text: event.draft ?? "" });
         typing.set([]);
         opened.update((count) => count + 1);
       });
@@ -728,36 +735,6 @@ export interface Place {
 /** The conversation shown now. */
 export function place(): Place {
   return { room: openRoom(), thread: openThread() };
-}
-
-/** The message box's unsent text by conversation: what was typed last,
- * so that a box made again (the app back from the background, the page
- * drawn anew) starts with it. Rust keeps it on disk. */
-const drafts: Record<string, string> = {};
-const draftTimers: Record<string, ReturnType<typeof setTimeout>> = {};
-
-function draftKey(room: string, thread: string | null | undefined): string {
-  return thread ? `${room}|${thread}` : room;
-}
-
-/** What was written in `room` (and `thread`) and not sent. */
-export function draftOf(room: string, thread: string | null): string {
-  return drafts[draftKey(room, thread)] ?? "";
-}
-
-/** The box's text now: Rust is told once typing pauses, at once when it
- * is emptied (sent). */
-export function keepDraft(room: string, thread: string | null, text: string) {
-  const key = draftKey(room, thread);
-  if ((drafts[key] ?? "") === text) return;
-  drafts[key] = text;
-  if (draftTimers[key]) clearTimeout(draftTimers[key]);
-  const tell = () => {
-    delete draftTimers[key];
-    act("draft", { text }, { room, thread });
-  };
-  if (text) draftTimers[key] = setTimeout(tell, 500);
-  else tell();
 }
 
 /** Something the user did. Rust is told which room and thread were shown

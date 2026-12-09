@@ -106,13 +106,45 @@ test("what is typed is kept as the chat's draft, and is back in the box at the n
   expect(told.text).toBe("half a thought");
   expect(told.in_room).toBe(snapshot.snapshot.open_room);
 
-  // iOS ended the app; Rust read the draft back from disk.
+  // iOS ended the app; Rust read the draft back from disk and tells it
+  // with the conversation shown.
   const again = JSON.parse(JSON.stringify(snapshot));
-  again.snapshot.drafts = { [snapshot.snapshot.open_room as string]: "half a thought" };
+  again.snapshot.draft = "half a thought";
   const next = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
   await next.host.send("event", JSON.stringify(again));
   await next.waitFor("text:Yes!");
   await next.waitUntil(() => next.value("id:composer") === "half a thought");
+});
+
+test("what is typed goes to Rust at once when the app leaves the front", async () => {
+  const app = await started();
+  await app.type("id:composer", "before iOS ends it");
+  await app.setLifecycle("background");
+  const told = sent(app).filter((action) => action.type === "draft").pop();
+  expect(told?.text).toBe("before iOS ends it");
+});
+
+test("a thread's draft comes back with it, and what is typed there is the thread's", async () => {
+  const app = await started();
+  const room = snapshot.snapshot.open_room as string;
+  await app.type("id:composer", "to the chat");
+  // Rust opened a thread of the chat, with what was written there.
+  await app.host.send(
+    "event",
+    JSON.stringify({ type: "opened", room, thread: "$root", pinned: false, draft: "for the thread" }),
+  );
+  await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: "$root", items: [] }));
+  await app.waitUntil(() => app.value("id:composer") === "for the thread");
+  await app.type("id:composer", ", more");
+  await app.waitUntil(() =>
+    sent(app).some((action) => action.type === "draft" && action.text === "for the thread, more"),
+  );
+  const told = sent(app).filter((action) => action.type === "draft").pop();
+  expect(told.in_room).toBe(room);
+  expect(told.in_thread).toBe("$root");
+  // The chat's own went to the chat.
+  const chat = sent(app).find((action) => action.type === "draft" && action.text === "to the chat");
+  expect(chat.in_thread).toBe(undefined);
 });
 
 test("scrolled up, a button goes back to the newest message", async () => {
