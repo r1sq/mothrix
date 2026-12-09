@@ -1008,6 +1008,8 @@ enum ReleaseNews {
         asked: bool,
     },
     Installed(String, update::Installed),
+    /// How far installing mothrix of this version has come.
+    Step(String, update::Step),
     Failed(String),
 }
 
@@ -1031,26 +1033,32 @@ async fn look_for_release(
 async fn install_newest(
     fetch: &update::Http,
     available: update::Available,
+    tx: &tokio::sync::mpsc::UnboundedSender<ReleaseNews>,
 ) -> Result<(String, update::Installed)> {
     let key = update::public_key().context("this build has no release key")?;
+    let _ = tx.send(ReleaseNews::Step(
+        available.version.clone(),
+        update::Step::Looking,
+    ));
     let Some(newest) = look_for_release(fetch, &key)
         .await
         .map_err(anyhow::Error::msg)?
     else {
         bail!("mothrix {} is no longer out", available.version);
     };
-    let installed = install_release(fetch, &newest).await?;
-    Ok((newest.version, installed))
-}
-
-async fn install_release(
-    fetch: &update::Http,
-    available: &update::Available,
-) -> Result<update::Installed> {
-    let data = update::download(fetch, available).await?;
-    let (exe, version) = (program()?, available.version.clone());
+    let version = newest.version.clone();
+    let told = tx.clone();
+    let tell = move |step| {
+        let _ = told.send(ReleaseNews::Step(version.clone(), step));
+    };
+    let data = update::download(fetch, &newest, &tell).await?;
+    let exe = program()?;
+    let version = newest.version.clone();
     // Off the async threads: the new program is started once to try it.
-    tokio::task::spawn_blocking(move || update::install_tried(&exe, &data, &version)).await?
+    let installed =
+        tokio::task::spawn_blocking(move || update::install_tried(&exe, &data, &version, tell))
+            .await??;
+    Ok((newest.version, installed))
 }
 
 /// `mothrix update`: install a newer release, if this build may.
@@ -1083,9 +1091,27 @@ async fn update_command(paths: &Paths) -> Result<()> {
         println!("mothrix {} is out: {}", available.version, available.page);
         return Ok(());
     }
-    println!("Downloading mothrix {}…", available.version);
-    let data = update::download(&fetch, &available).await?;
-    update::install_tried(&program()?, &data, &available.version)?;
+    let version = available.version.clone();
+    let say = move |step: update::Step| {
+        use std::io::{IsTerminal, Write};
+        // The megabytes on one line where it is a terminal; else only
+        // the steps.
+        if let update::Step::Downloading { done, .. } = step {
+            if std::io::stdout().is_terminal() {
+                print!("\r{}", step.say(&version));
+                let _ = std::io::stdout().flush();
+            } else if done == 0 {
+                println!("{}", step.say(&version));
+            }
+        } else {
+            println!("{}", step.say(&version));
+        }
+    };
+    let data = update::download(&fetch, &available, &say).await;
+    if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        println!();
+    }
+    update::install_tried(&program()?, &data?, &available.version, say)?;
     println!(
         "mothrix {} is installed; start it again.",
         available.version
@@ -1415,6 +1441,7 @@ async fn run_tui(
                                 Some((version, installed));
                             updated = true;
                         }
+                        ReleaseNews::Step(version, step) => app.update_step(step, &version),
                         ReleaseNews::Failed(error) => app.update_failed(error),
                     }
                     Vec::new()
@@ -1509,7 +1536,7 @@ async fn run_tui(
                     Effect::InstallUpdate(available) => {
                         let (fetch, tx) = (release_fetch(paths), release_tx.clone());
                         tokio::spawn(async move {
-                            let _ = tx.send(match install_newest(&fetch, available).await {
+                            let _ = tx.send(match install_newest(&fetch, available, &tx).await {
                                 Ok((version, installed)) => ReleaseNews::Installed(version, installed),
                                 Err(error) => ReleaseNews::Failed(format!("{error:#}")),
                             });

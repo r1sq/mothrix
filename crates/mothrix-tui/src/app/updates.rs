@@ -18,6 +18,8 @@ pub struct Updates {
     pub available: Option<Available>,
     /// Downloading and installing right now.
     pub installing: bool,
+    /// How far that has come, in words.
+    step: Option<String>,
     /// The version the user was last told about.
     told: Option<String>,
 }
@@ -29,6 +31,7 @@ impl Updates {
             can_check,
             available: None,
             installing: false,
+            step: None,
             told: None,
         }
     }
@@ -67,9 +70,18 @@ impl App {
         }
     }
 
+    /// How far installing has come: said in the status bar, and again
+    /// to `/update` while it runs.
+    pub fn update_step(&mut self, step: crate::update::Step, version: &str) {
+        let said = step.say(version);
+        self.notice = Some(said.clone());
+        self.updates.step = Some(said);
+    }
+
     /// Installing did not work.
     pub fn update_failed(&mut self, error: String) {
         self.updates.installing = false;
+        self.updates.step = None;
         self.notice = Some(format!("Could not update: {error}"));
     }
 
@@ -103,7 +115,12 @@ impl App {
             _ if !self.updates.can_check => {
                 Some("This build has no release key: it cannot look for updates.".to_owned())
             }
-            _ if self.updates.installing => Some("The new release is on its way.".to_owned()),
+            _ if self.updates.installing => Some(
+                self.updates
+                    .step
+                    .clone()
+                    .unwrap_or_else(|| "The new release is on its way.".to_owned()),
+            ),
             _ => None,
         };
         if let Some(reason) = reason {
@@ -181,9 +198,21 @@ mod tests {
         app.update_command();
         assert!(installs(&mut app));
         assert!(app.updates.installing);
-        // Asked again while downloading: nothing more.
+        // Asked again while downloading: nothing more, but how far it is.
+        app.update_step(
+            crate::update::Step::Downloading {
+                done: 40_500_000,
+                total: Some(112_000_000),
+            },
+            "9.0.0",
+        );
+        app.notice = None;
         app.update_command();
         assert!(!installs(&mut app));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Downloading mothrix 9.0.0… 40 MB of 112 MB")
+        );
         app.update_failed("disk full".into());
         assert_eq!(app.notice.as_deref(), Some("Could not update: disk full"));
     }

@@ -100,8 +100,14 @@ pub struct Available {
 
 /// Fetching from the network: [`Http`], or a stand-in in tests.
 pub trait Fetch {
-    /// The body at `url`; an error past `limit` bytes.
-    fn get(&self, url: &str, limit: usize) -> impl Future<Output = Result<Vec<u8>>> + Send;
+    /// The body at `url`; an error past `limit` bytes. `progress` hears
+    /// how many bytes came, and how many the server said there are.
+    fn get(
+        &self,
+        url: &str,
+        limit: usize,
+        progress: &(dyn Fn(u64, Option<u64>) + Sync),
+    ) -> impl Future<Output = Result<Vec<u8>>> + Send;
     /// Where `url` leads after its redirects (asked with HEAD).
     fn lands(&self, url: &str) -> impl Future<Output = Result<String>> + Send;
 }
@@ -114,7 +120,12 @@ pub struct Http {
 }
 
 impl Fetch for Http {
-    fn get(&self, url: &str, limit: usize) -> impl Future<Output = Result<Vec<u8>>> + Send {
+    fn get(
+        &self,
+        url: &str,
+        limit: usize,
+        progress: &(dyn Fn(u64, Option<u64>) + Sync),
+    ) -> impl Future<Output = Result<Vec<u8>>> + Send {
         let request = self
             .client
             .get(url)
@@ -127,12 +138,22 @@ impl Fetch for Http {
                 .await
                 .with_context(|| format!("could not reach {url}"))?
                 .error_for_status()?;
+            let total = response.content_length();
             let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await? {
+            loop {
+                let chunk = response.chunk().await.with_context(|| {
+                    format!(
+                        "the download stopped after {} of {}",
+                        megabytes(body.len() as u64),
+                        total.map_or("?".to_owned(), megabytes)
+                    )
+                })?;
+                let Some(chunk) = chunk else { break };
                 body.extend_from_slice(&chunk);
                 if body.len() > limit {
                     bail!("{url} is larger than expected");
                 }
+                progress(body.len() as u64, total);
             }
             Ok(body)
         }
@@ -212,10 +233,10 @@ pub async fn check(
     }
     let base = format!("{}/{tag}", releases.download);
     let manifest = fetch
-        .get(&format!("{base}/{MANIFEST}"), MAX_MANIFEST)
+        .get(&format!("{base}/{MANIFEST}"), MAX_MANIFEST, &|_, _| {})
         .await?;
     let signature = fetch
-        .get(&format!("{base}/{SIGNATURE}"), MAX_SIGNATURE)
+        .get(&format!("{base}/{SIGNATURE}"), MAX_SIGNATURE, &|_, _| {})
         .await?;
     let manifest = verify(&manifest, &signature, key)?;
     if manifest.version != version {
@@ -260,13 +281,68 @@ pub fn newer(version: &str, current: &str) -> bool {
     }
 }
 
+/// How far installing a release has come, for telling the user while
+/// it runs: the file alone takes minutes on a slow line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Asking GitHub once more which release is the newest.
+    Looking,
+    /// So many bytes of the file, of so many.
+    Downloading { done: u64, total: Option<u64> },
+    /// Starting the new program once (`--version`).
+    Trying,
+    /// Moving it into the old one's place.
+    Installing,
+}
+
+impl Step {
+    /// The step in words, for mothrix `version`.
+    pub fn say(self, version: &str) -> String {
+        match self {
+            Self::Looking => "Looking for the newest release…".to_owned(),
+            Self::Downloading { done, total } => {
+                let of = total.map_or(String::new(), |total| format!(" of {}", megabytes(total)));
+                format!("Downloading mothrix {version}… {}{of}", megabytes(done))
+            }
+            Self::Trying => format!(
+                "Starting mothrix {version} once to try it (an antivirus may check it first)…"
+            ),
+            Self::Installing => format!("Putting mothrix {version} in place…"),
+        }
+    }
+}
+
+/// Bytes as whole megabytes: "40 MB".
+fn megabytes(bytes: u64) -> String {
+    format!("{} MB", bytes / 1_000_000)
+}
+
 /// This system's file of `available`, checked against its SHA-256.
-pub async fn download(fetch: &impl Fetch, available: &Available) -> Result<Vec<u8>> {
+/// `progress` hears each further megabyte.
+pub async fn download(
+    fetch: &impl Fetch,
+    available: &Available,
+    progress: &(dyn Fn(Step) + Sync),
+) -> Result<Vec<u8>> {
     let (name, url, sha256) = available
         .file
         .as_ref()
         .ok_or_else(|| anyhow!("mothrix {} has no file for this system", available.version))?;
-    let data = fetch.get(url, MAX_FILE).await?;
+    let told = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let counted = |done: u64, total: Option<u64>| {
+        let megabyte = done / 1_000_000;
+        if told.swap(megabyte, std::sync::atomic::Ordering::Relaxed) != megabyte {
+            progress(Step::Downloading { done, total });
+        }
+    };
+    progress(Step::Downloading {
+        done: 0,
+        total: None,
+    });
+    let data = fetch
+        .get(url, MAX_FILE, &counted)
+        .await
+        .with_context(|| format!("downloading {name}"))?;
     if hex::encode(Sha256::digest(&data)) != sha256.to_lowercase() {
         bail!("{name} is not the file the release lists");
     }
@@ -311,8 +387,18 @@ pub fn install(exe: &Path, data: &[u8]) -> Result<Installed> {
 /// mothrix `version`. One built for another system (another C library,
 /// say) would take the old one's place and then not start: there would be
 /// no mothrix left to put it right with.
-pub fn install_tried(exe: &Path, data: &[u8], version: &str) -> Result<Installed> {
-    install_if(exe, data, |new| says_version(new, version, TRIAL))
+pub fn install_tried(
+    exe: &Path,
+    data: &[u8],
+    version: &str,
+    progress: impl Fn(Step),
+) -> Result<Installed> {
+    install_if(exe, data, |new| {
+        progress(Step::Trying);
+        says_version(new, version, TRIAL)?;
+        progress(Step::Installing);
+        Ok(())
+    })
 }
 
 /// How long the new program gets to say its version.
@@ -324,36 +410,44 @@ const TRIAL: std::time::Duration = std::time::Duration::from_secs(10);
 /// waiting for ever, and is not one to put in the old one's place.
 fn says_version(new: &Path, version: &str, limit: std::time::Duration) -> Result<()> {
     use std::process::Stdio;
-    let refused = || anyhow!("the new mothrix does not start on this system; the old one stays");
+    let stays = "the old one stays";
     let mut child = std::process::Command::new(new)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| refused())?;
+        .map_err(|error| anyhow!("the new mothrix could not be started ({error}); {stays}"))?;
     // (One line fits the pipe: nothing has to be read while it runs.)
     let started = std::time::Instant::now();
     while matches!(child.try_wait(), Ok(None)) {
         if started.elapsed() >= limit {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(refused());
+            bail!(
+                "the new mothrix did not say its version within {} s (an antivirus may \
+                 have held it); {stays}",
+                limit.as_secs()
+            );
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let said = child
-        .wait_with_output()
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default();
+    let output = child.wait_with_output()?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    let said = said.lines().next().unwrap_or_default().trim();
     if said
-        .trim()
         .strip_prefix("mothrix ")
         .is_some_and(|rest| rest.starts_with(version))
     {
         Ok(())
+    } else if said.is_empty() {
+        bail!(
+            "the new mothrix ended ({}) without saying its version; {stays}",
+            output.status
+        )
     } else {
-        Err(refused())
+        let said: String = said.chars().take(60).collect();
+        bail!("the new mothrix says \"{said}\", not mothrix {version}; {stays}")
     }
 }
 
@@ -507,7 +601,12 @@ mod tests {
     }
 
     impl Fetch for Stand {
-        fn get(&self, url: &str, limit: usize) -> impl Future<Output = Result<Vec<u8>>> + Send {
+        fn get(
+            &self,
+            url: &str,
+            limit: usize,
+            progress: &(dyn Fn(u64, Option<u64>) + Sync),
+        ) -> impl Future<Output = Result<Vec<u8>>> + Send {
             self.asked.lock().unwrap().push(url.to_owned());
             let body = self
                 .bodies
@@ -518,6 +617,10 @@ mod tests {
                     if body.len() > limit {
                         bail!("too large");
                     }
+                    // Half of it, then all: as a server sends it.
+                    let total = body.len() as u64;
+                    progress(total / 2, Some(total));
+                    progress(total, Some(total));
                     Ok(body)
                 });
             async move { body }
@@ -570,6 +673,32 @@ mod tests {
     }
 
     #[test]
+    fn a_download_tells_each_megabyte_once() {
+        let signer = key(1);
+        let big = vec![7u8; 3_500_000];
+        let stand = release("v0.2.0", "0.2.0", &big, &signer);
+        let available = run(check(&stand, REPO, "0.1.0", &signer.verifying_key()))
+            .unwrap()
+            .expect("newer");
+        if file_name("0.2.0").is_none() {
+            return;
+        }
+        let heard = Mutex::new(Vec::new());
+        run(download(&stand, &available, &|step| {
+            heard.lock().unwrap().push(step.say("0.2.0"))
+        }))
+        .unwrap();
+        assert_eq!(
+            heard.into_inner().unwrap(),
+            [
+                "Downloading mothrix 0.2.0… 0 MB",
+                "Downloading mothrix 0.2.0… 1 MB of 3 MB",
+                "Downloading mothrix 0.2.0… 3 MB of 3 MB",
+            ]
+        );
+    }
+
+    #[test]
     fn a_newer_signed_release_is_offered_and_its_file_checked() {
         let signer = key(1);
         let stand = release("v0.2.0", "0.2.0", b"new mothrix", &signer);
@@ -582,7 +711,10 @@ mod tests {
             "https://github.com/r1sq/mothrix/releases/tag/v0.2.0"
         );
         if file_name("0.2.0").is_some() {
-            assert_eq!(run(download(&stand, &available)).unwrap(), b"new mothrix");
+            assert_eq!(
+                run(download(&stand, &available, &|_| {})).unwrap(),
+                b"new mothrix"
+            );
         }
         // Not newer: nothing, and no manifest fetched.
         let stand = release("v0.1.0", "0.1.0", b"same", &signer);
@@ -653,7 +785,7 @@ mod tests {
             stand
                 .bodies
                 .insert(format!("{new}/{name}"), b"evil".to_vec());
-            let error = run(download(&stand, &available)).unwrap_err();
+            let error = run(download(&stand, &available, &|_| {})).unwrap_err();
             assert!(error.to_string().contains("not the file"), "{error}");
         }
     }
@@ -690,21 +822,21 @@ mod tests {
         install(&exe, b"newer").unwrap();
         // What does not start and say it is that version is not put in
         // the old one's place.
-        assert!(install_tried(&exe, b"not a program", "9.0.0").is_err());
+        assert!(install_tried(&exe, b"not a program", "9.0.0", |_| {}).is_err());
         assert_eq!(std::fs::read(&exe).unwrap(), b"newer");
         #[cfg(unix)]
         {
             let script = b"#!/bin/sh\necho mothrix 9.0.0\n";
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
-            install_tried(&exe, script, "9.0.0").unwrap();
+            install_tried(&exe, script, "9.0.0", |_| {}).unwrap();
             assert_eq!(std::fs::read(&exe).unwrap(), script);
             // With the old one's mode.
             assert_eq!(
                 std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777,
                 0o700
             );
-            assert!(install_tried(&exe, script, "9.1.0").is_err());
+            assert!(install_tried(&exe, script, "9.1.0", |_| {}).is_err());
         }
         std::fs::write(&exe, b"newer").unwrap();
         cleanup(&exe);
@@ -757,10 +889,34 @@ mod tests {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let started = std::time::Instant::now();
         let limit = std::time::Duration::from_millis(300);
-        assert!(says_version(&program, "9.0.0", limit).is_err());
+        let error = says_version(&program, "9.0.0", limit).unwrap_err();
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(
+            error
+                .to_string()
+                .contains("did not say its version within 0 s")
+        );
         std::fs::write(&program, "#!/bin/sh\necho mothrix 9.0.0\n").unwrap();
         says_version(&program, "9.0.0", std::time::Duration::from_secs(10)).unwrap();
+        // What went wrong is said, so that a user can tell us.
+        let limit = std::time::Duration::from_secs(10);
+        std::fs::write(&program, "#!/bin/sh\necho mothrix 8.0.0\n").unwrap();
+        let error = says_version(&program, "9.0.0", limit).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the new mothrix says \"mothrix 8.0.0\", not mothrix 9.0.0; the old one stays"
+        );
+        std::fs::write(&program, "#!/bin/sh\nexit 3\n").unwrap();
+        let error = says_version(&program, "9.0.0", limit).unwrap_err();
+        assert!(
+            error.to_string().contains("ended (exit status: 3)"),
+            "{error}"
+        );
+        let error = says_version(&dir.join("nothing"), "9.0.0", limit).unwrap_err();
+        assert!(
+            error.to_string().contains("could not be started"),
+            "{error}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

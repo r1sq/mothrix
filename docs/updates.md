@@ -6,7 +6,13 @@ through the proxy setting. The settings (`Alt+S`, **Updates**, or
 `updates = false` in `config.toml`) turn that off. When there is one, the
 status line says so once. Installing always takes asking: `/update` (or
 `mothrix update` in a shell) downloads it, checks it and puts it in
-place. On Linux mothrix then starts again by itself, in the same terminal,
+place. The status line says how far that is (the megabytes downloaded,
+then starting the new program once to try it, then putting it in place),
+and `/update` asked again says it too. Where it fails, it says at which
+step and why: a download that stopped and after how many megabytes, a
+new program that did not answer within 10 seconds (on Windows an
+antivirus may hold a new program that long), or what it said instead of
+its version. On Linux mothrix then starts again by itself, in the same terminal,
 with the same arguments. On Windows it says the new one is installed and
 ends: start it again.
 
