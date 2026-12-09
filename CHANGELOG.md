@@ -3,6 +3,15 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.11.0
+
+The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **The room's info beside the conversation.** `Alt+I` (or a click on the room's name above the conversation) opens the open room's info in a panel on the right: topic, people and roles, with everything the room info dialog does, and the room's settings as a second page (`s`, `Esc` back). It follows the room you open and stays open across restarts. `Tab` goes round the room list, the message box and the panel; `Esc` in it gives the keys back. Where the terminal is too narrow for it, the room info is a dialog as before.
+- **The room list as wide as you like.** Drag its border with the mouse, or press `Alt+Shift+←` `→`; the panel's border the same way while it has the keys. Both widths are kept (`room_list_width`, `info_panel_width`, and rows in the settings).
+
 ## 0.10.2
 
 The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
