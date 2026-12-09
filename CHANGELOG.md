@@ -3,6 +3,14 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.10.1
+
+The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **More permissions in the room settings** (`s` in the room info): who may react, delete their own messages, notify everyone with @room, change the room's address, ban or allow servers, and upgrade the room. Changing who may write messages now leaves reacting and deleting one's own messages where they were; each has its own row.
+
 ## 0.10.0
 
 The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
