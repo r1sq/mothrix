@@ -12,7 +12,7 @@
 //!
 //! [`Accounts`]: mothrix_core::accounts::Accounts
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use base64::Engine;
 use mothrix_core::{
@@ -26,6 +26,7 @@ use mothrix_core::{
     emoji,
     format::{self, Format},
     matrix::{Command, PINNED_VIEW, Update},
+    member,
     message::{self, Offered},
     model::{
         Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, RoomMember, SearchHit, VerifyState,
@@ -1119,19 +1120,24 @@ pub struct View {
 pub struct Admin {
     /// Who may join, the history, encryption, each permission.
     pub settings: Vec<SettingsRow>,
-    /// Each member's role, and what we may make them.
-    pub roles: Vec<MemberRole>,
-    /// Who is banned, to let back in (where we may ban).
+    /// What may be done to each member, the invited and the banned
+    /// among them, and to ourselves.
+    pub members: Vec<MemberOffers>,
+    /// Who is banned and may be let back in by us.
     pub banned: Vec<RoomMember>,
 }
 
-/// A member's role and what we may make them; no `roles` where we may
-/// not change it.
+/// What may be done to one person of a room's info: their role and what
+/// we may make them (none where we may not change it), the rest of what
+/// is offered ([`member::offered`]) and what is asked before it
+/// ([`member::questions`], by what it is asked before: `remove`, `ban`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct MemberRole {
+pub struct MemberOffers {
     pub user_id: String,
     pub role: String,
     pub roles: Vec<RoleChoice>,
+    pub can: member::Offered,
+    pub ask: BTreeMap<member::Act, member::Question>,
 }
 
 impl View {
@@ -1178,8 +1184,9 @@ impl View {
         view
     }
 
-    /// What may be done in the room of `details`: its settings' rows, the
-    /// members' roles (ours among them), who is banned.
+    /// What may be done in the room of `details`: its settings' rows,
+    /// what may be done to each person (ourselves among them), who is
+    /// banned and may be let back.
     fn admin(&self, details: &RoomDetails) -> Admin {
         let settings = &details.settings;
         let me = self
@@ -1188,29 +1195,35 @@ impl View {
             .iter()
             .find(|room| room.id == details.room_id)
             .and_then(|room| self.state.accounts.get(room.account))
-            .map(|account| account.user_id.as_str());
+            .map_or("", |account| account.user_id.as_str());
+        let members: Vec<MemberOffers> = details
+            .members
+            .iter()
+            .map(|person| {
+                let can = member::offered(details, person, me);
+                MemberOffers {
+                    user_id: person.user_id.clone(),
+                    role: settings.role_name(person.level),
+                    roles: if can.role {
+                        settings.roles(person.level, person.user_id == me)
+                    } else {
+                        Vec::new()
+                    },
+                    can,
+                    ask: member::questions(can, &person.name),
+                }
+            })
+            .collect();
         Admin {
             settings: settings.rows(),
-            roles: details
+            banned: details
                 .members
                 .iter()
-                .filter(|member| !member.banned && !member.invited)
-                .map(|member| MemberRole {
-                    user_id: member.user_id.clone(),
-                    role: settings.role_name(member.level),
-                    roles: settings.roles(member.level, Some(member.user_id.as_str()) == me),
-                })
+                .zip(&members)
+                .filter(|(person, offers)| person.banned && offers.can.let_back)
+                .map(|(person, _)| person.clone())
                 .collect(),
-            banned: if details.can_ban {
-                details
-                    .members
-                    .iter()
-                    .filter(|member| member.banned)
-                    .cloned()
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            members,
         }
     }
 
@@ -3309,6 +3322,75 @@ mod tests {
     }
 
     #[test]
+    fn each_person_comes_with_what_may_be_done_to_them_and_what_is_asked_first() {
+        use mothrix_core::model::{RoomDetails, RoomMember};
+        use mothrix_core::room_settings::{ADMIN, Level, MODERATOR, Permission};
+        let mut view = view();
+        let person = |id: &str, level, invited, banned| RoomMember {
+            user_id: id.into(),
+            name: id.trim_start_matches('@').into(),
+            level,
+            invited,
+            banned,
+            ..RoomMember::default()
+        };
+        let levels = Permission::ALL
+            .into_iter()
+            .map(|permission| Level {
+                permission,
+                level: match permission {
+                    Permission::Kick | Permission::Ban | Permission::Permissions => MODERATOR,
+                    _ => 0,
+                },
+            })
+            .collect();
+        // We are a moderator, with the ban level and not the kick level.
+        view.on_update(Update::RoomDetails(RoomDetails {
+            room_id: "!a".into(),
+            can_ban: true,
+            members: vec![
+                person("@me:default", MODERATOR, false, false),
+                person("@amy:x", ADMIN, false, false),
+                person("@ben:x", 0, true, false),
+                person("@eve:x", 0, false, true),
+            ],
+            settings: RoomSettings {
+                own_level: MODERATOR,
+                levels,
+                ..RoomSettings::default()
+            },
+            ..RoomDetails::default()
+        }));
+        let event = view
+            .take_events()
+            .into_iter()
+            .find(|event| matches!(event, Event::RoomDetails { .. }))
+            .expect("the details");
+        let json = serde_json::to_value(&event).unwrap();
+        let can = |at: usize| &json["admin"]["members"][at]["can"];
+        // Ourselves: neither a chat nor a verification, nor removed.
+        assert_eq!(can(0)["message"], false);
+        assert_eq!(can(0)["verify"], false);
+        assert_eq!(can(0)["ban"], false);
+        // Above us: talked to, not banned.
+        assert_eq!(can(1)["message"], true);
+        assert_eq!(can(1)["ban"], false);
+        // Invited: banned, asked about first; their role changed too.
+        assert_eq!(can(2)["ban"], true);
+        assert_eq!(can(2)["remove"], false);
+        assert_eq!(can(2)["role"], true);
+        assert_eq!(
+            json["admin"]["members"][2]["ask"]["ban"]["title"],
+            "Ban ben:x?"
+        );
+        assert!(json["admin"]["members"][2]["ask"].get("remove").is_none());
+        // Banned: not let back with the ban level alone, so not listed
+        // to let back.
+        assert_eq!(can(3)["let_back"], false);
+        assert_eq!(json["admin"]["banned"], serde_json::json!([]));
+    }
+
+    #[test]
     fn an_admin_is_offered_the_rooms_settings_and_roles_and_a_choice_goes_out() {
         use mothrix_core::model::{RoomDetails, RoomMember};
         use mothrix_core::room_settings::{ADMIN, Level, Permission};
@@ -3334,6 +3416,7 @@ mod tests {
         view.on_update(Update::RoomDetails(RoomDetails {
             room_id: "!a".into(),
             can_ban: true,
+            can_kick: true,
             members: vec![member("@amy:x", 0, false), member("@ben:x", 0, true)],
             settings: RoomSettings {
                 own_level: ADMIN,
@@ -3351,9 +3434,11 @@ mod tests {
             })
             .expect("the details");
         assert_eq!(admin.banned.len(), 1);
-        assert_eq!(admin.roles.len(), 1);
-        assert_eq!(admin.roles[0].role, "member");
-        assert_eq!(admin.roles[0].roles.len(), 3);
+        assert_eq!(admin.members.len(), 2);
+        assert_eq!(admin.members[0].role, "member");
+        assert_eq!(admin.members[0].roles.len(), 3);
+        // The banned one: no role, only back in.
+        assert!(admin.members[1].roles.is_empty() && admin.members[1].can.let_back);
         let joining = &admin.settings[0];
         assert_eq!(joining.key, "joining");
         assert!(!joining.choices.is_empty());
@@ -4032,14 +4117,23 @@ mod tests {
                     topic: "Where to".into(),
                     alias: "#lunch:example.org".into(),
                     encrypted: true,
-                    members: vec![mothrix_core::model::RoomMember {
-                        user_id: "@amy:example.org".into(),
-                        name: "Amy".into(),
-                        role: "admin".into(),
-                        level: 100,
-                        ..Default::default()
-                    }],
+                    members: vec![
+                        mothrix_core::model::RoomMember {
+                            user_id: "@amy:example.org".into(),
+                            name: "Amy".into(),
+                            role: "admin".into(),
+                            level: 100,
+                            ..Default::default()
+                        },
+                        mothrix_core::model::RoomMember {
+                            user_id: "@ben:example.org".into(),
+                            name: "Ben".into(),
+                            ..Default::default()
+                        },
+                    ],
                     can_invite: true,
+                    can_kick: true,
+                    can_ban: true,
                     ..RoomDetails::default()
                 },
                 admin: Admin {
@@ -4067,18 +4161,54 @@ mod tests {
                         ],
                         note: None,
                     }],
-                    roles: vec![MemberRole {
-                        user_id: "@amy:example.org".into(),
-                        role: "admin".into(),
-                        roles: vec![RoleChoice {
-                            level: 50,
-                            label: "moderator".into(),
-                            warning: Some(
-                                "you cannot raise yourself again; only someone above you can"
-                                    .into(),
-                            ),
-                        }],
-                    }],
+                    members: vec![
+                        // Ourselves: only a lower role.
+                        MemberOffers {
+                            user_id: "@amy:example.org".into(),
+                            role: "admin".into(),
+                            roles: vec![RoleChoice {
+                                level: 50,
+                                label: "moderator".into(),
+                                warning: Some(
+                                    "you cannot raise yourself again; only someone above you can"
+                                        .into(),
+                                ),
+                            }],
+                            can: member::Offered {
+                                role: true,
+                                ..member::Offered::default()
+                            },
+                            ask: BTreeMap::new(),
+                        },
+                        {
+                            let can = member::Offered {
+                                message: true,
+                                verify: true,
+                                remove: true,
+                                ban: true,
+                                ..member::Offered::default()
+                            };
+                            MemberOffers {
+                                user_id: "@ben:example.org".into(),
+                                role: "member".into(),
+                                roles: Vec::new(),
+                                can,
+                                ask: member::questions(can, "Ben"),
+                            }
+                        },
+                        MemberOffers {
+                            user_id: "@eve:example.org".into(),
+                            role: "member".into(),
+                            roles: Vec::new(),
+                            can: member::Offered {
+                                message: true,
+                                verify: true,
+                                let_back: true,
+                                ..member::Offered::default()
+                            },
+                            ask: BTreeMap::new(),
+                        },
+                    ],
                     banned: vec![mothrix_core::model::RoomMember {
                         user_id: "@eve:example.org".into(),
                         name: "Eve".into(),

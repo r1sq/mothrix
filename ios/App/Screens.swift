@@ -1514,14 +1514,17 @@ struct RoomInfoView: View {
                                     Text(member.userId).font(.mono(.caption2)).foregroundStyle(store.theme.faint)
                                 }
                                 Spacer()
-                                if !store.accounts.contains(where: { $0.userId == member.userId }) {
+                                let can = details.offers[member.userId]
+                                if can?.verify == true || can?.remove == true {
                                     VStack(alignment: .trailing, spacing: 6) {
-                                        WordButton("[verify]") {
-                                            // The verification sheet comes from the main view.
-                                            dismiss()
-                                            store.act("verify_user", ["user_id": member.userId])
+                                        if can?.verify == true {
+                                            WordButton("[verify]") {
+                                                // The verification sheet comes from the main view.
+                                                dismiss()
+                                                store.act("verify_user", ["user_id": member.userId])
+                                            }
                                         }
-                                        if details.canKick {
+                                        if can?.remove == true {
                                             WordButton("[remove]") { removing = member }
                                         }
                                     }

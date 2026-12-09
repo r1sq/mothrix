@@ -2,8 +2,9 @@
 //
 // A room's settings in its info: each choice is offered with what Rust
 // says it means, and only what Rust says cannot be undone is asked about
-// once more. Rust's answers are played by this test (the samples
-// mothrix-ffi writes, changed a little).
+// once more. A person's menu lists only what Rust offers for them, and
+// asks before what Rust says to ask about. Rust's answers are played by
+// this test (the samples mothrix-ffi writes, changed a little).
 
 import { expect, open, test } from "nsh/test";
 import events from "../ios/MothrixTests/Fixtures/events.json";
@@ -102,4 +103,55 @@ test("the current value, and a row that cannot be changed, send nothing", async 
   await app.waitUntil(() => app.dialogs().length === 2);
   expect(app.dialogs()[1].message).toBe("Set elsewhere.");
   expect(set(app)).toEqual([]);
+});
+
+/** The room's info with the sample's people: Amy (we, who may only lower
+ * our role), Ben (who may be talked to, removed and banned, asked about
+ * first) and Eve (banned, to let back). */
+async function withPeople() {
+  const app = await inInfo();
+  await app.waitFor("text:Ben");
+  return app;
+}
+
+const kicked = (app: Awaited<ReturnType<typeof open>>) =>
+  sent(app)
+    .filter((action) => action.type === "kick")
+    .map((action) => action.user_id);
+
+test("a person's menu lists only what Rust offers for them", async () => {
+  const app = await withPeople();
+  app.onDialog(() => "Cancel");
+  await app.press("text:Ben");
+  await app.waitUntil(() => app.dialogs().length === 1);
+  expect(app.dialogs()[0].buttons).toEqual(["Message", "Verify", "Remove from room", "Ban", "Cancel"]);
+  // Ourselves: no chat, no verification, nobody removed; our role only.
+  await app.press("text:Amy");
+  await app.waitUntil(() => app.dialogs().length === 2);
+  expect(app.dialogs()[1].buttons).toEqual(["Role: admin…", "Cancel"]);
+  expect(sent(app).filter((action) => action.type !== "room_details")).toEqual([]);
+});
+
+test("removing someone is asked about first, in Rust's words", async () => {
+  const app = await withPeople();
+  const answers = ["Remove from room", "Cancel", "Remove from room", "Remove"];
+  app.onDialog((dialog) => (dialog.buttons.includes(answers[0]) ? answers.shift()! : null));
+  await app.press("text:Ben");
+  await app.waitUntil(() => answers.length === 2);
+  expect(kicked(app)).toEqual([]);
+  expect(app.dialogs()[1].title).toBe("Remove Ben from this room?");
+  await app.press("text:Ben");
+  await app.waitUntil(() => kicked(app).length > 0);
+  expect(kicked(app)).toEqual(["@ben:example.org"]);
+});
+
+test("the banned whom Rust lets back are let back at once", async () => {
+  const app = await withPeople();
+  await app.waitFor("text:Eve");
+  await app.press("text:Eve");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "unban"));
+  expect(app.dialogs()).toEqual([]);
+  expect(sent(app).filter((action) => action.type === "unban")).toEqual([
+    { type: "unban", room: "!a", user_id: "@eve:example.org", in_room: "!a" },
+  ]);
 });

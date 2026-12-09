@@ -64,6 +64,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `verify.rs` | emoji verification, with own devices and with other people |
 | `model.rs` | the plain data the UI shows |
 | `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, which mentions go out, which reaction counts as an emoji taken (`takes_emoji`), and other people's words made fit for printing past the drawn screen (`for_terminal`) |
+| `member.rs` | the rules about one person of a room's info, alike in every front end: what may be done to them (`offered`: a chat, verifying, a role, removing, banning, letting back; nothing of it to oneself but a lower role, removing and banning only below one's own level, letting back with the ban and the kick level), why not (`refused`, a `Refusal` each front end words), what is asked first (`question`, `questions`: removing and banning) |
 | `drafts.rs` | drafts, alike in both front ends: `Drafts`, what was written and not sent by conversation (room key, and thread); what may be kept (`keepable`: no `/recover` with its key, by `composed`); keeping, taking, clearing, a left room's with its threads'. Each front end keeps its own file through it (the terminal's `state.json`, the screens' `screens-drafts.json`), keyed by room alone or `room|thread`; the screens are told the draft with the conversation (`opened`, the snapshot's `draft`) and only tell Rust the box's text |
 | `composed.rs` | what the message box's text is, alike in every front end (`Composed`): a message as it goes out (its text, an emote with `/me`, one slash of `//` taken off), a command (`/name argument`) or nothing; an edit is text but for `/me` (`Composed::edited`). And what is asked of the box's text: may it be kept (`keepable`, no secret), is the room told that one writes (`typing`), from where it is checked (`words_from`), a message given back as it would be typed (`as_typed`) |
 | `forward.rs` | forwarding: what the copy of a message says (who wrote it, without the HTML it came with), and taking its file along to the homeserver of the account that sends the copy (`carry`) |
@@ -255,6 +256,11 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   lines the preferences ask not to show never reach the app's screens
   (`Message::of`). No screen matches a message's text or the thread's
   name to find these out.
+- **What may be done to a person** of a room's info is
+  `member::offered` (core): the terminal's keys, buttons and notices go
+  by it (`member::refused`), the screens get it per person
+  (`admin.members[].can`, and `ask` for what to ask first). No front
+  end decides it from the room's `can_kick` and `can_ban` alone.
 - **What a message is trusted for.** `Item::warning` says why one is
   not what the others of its room are (in an encrypted room: it came
   unencrypted, or its sender does not hold; from the SDK's shield, in

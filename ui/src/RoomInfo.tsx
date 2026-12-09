@@ -3,7 +3,8 @@
 // A room's info: its name, topic and members, and what can be done to it
 // (notifications, pinned messages, inviting, renaming, leaving; members'
 // roles, removing, banning and letting back; the room's settings). Rust
-// says what the user may do (`can_*`, `roomAdmin`); this only offers it.
+// says what the user may do (`can_*`, `roomAdmin`: each person's `can`)
+// and what to ask before it (their `ask`); this only offers it.
 // After a change (a role, a removal, a ban, a setting, the name, the
 // topic, an invitation) Rust sends the room's details again by itself
 // (`refresh_details` in matrix.rs), so nothing here asks for them.
@@ -17,7 +18,8 @@ import {
   room as roomOf,
   roomAdmin,
   roomDetails,
-  type MemberRole,
+  type MemberAct,
+  type MemberOffers,
   type RoomMember,
   type SettingsRow,
 } from "./bridge";
@@ -38,7 +40,7 @@ async function ask(title: string, placeholder: string, value = ""): Promise<stri
 }
 
 /** Ask once more before what cannot be undone; true to go on. */
-async function sure(title: string, description: string, label: string): Promise<boolean> {
+async function sure(title: string, description: string | null, label: string): Promise<boolean> {
   const answer = await AlertDialog.show({
     title,
     description,
@@ -50,43 +52,56 @@ async function sure(title: string, description: string, label: string): Promise<
   return answer.action === "ok";
 }
 
+/** True to go on with `act` on a person: asked first where Rust says so. */
+async function confirmed(offers: MemberOffers, act: MemberAct): Promise<boolean> {
+  const question = offers.ask[act];
+  return !question || sure(question.title, question.detail, question.yes);
+}
+
 /** Another role for a member, from what Rust offers. */
-async function chooseRole(room: string, member: RoomMember, role: MemberRole) {
+async function chooseRole(room: string, member: RoomMember, offers: MemberOffers) {
   const answer = await AlertDialog.show({
-    title: `${member.name}: ${role.role}`,
+    title: `${member.name}: ${offers.role}`,
     presentation: "actionSheet",
     actions: [
-      ...role.roles.map((choice) => ({ id: String(choice.level), label: choice.label })),
+      ...offers.roles.map((choice) => ({ id: String(choice.level), label: choice.label })),
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
-  const choice = role.roles.find((choice) => String(choice.level) === answer.action);
-  if (!choice || choice.label === role.role) return;
+  const choice = offers.roles.find((choice) => String(choice.level) === answer.action);
+  if (!choice || choice.label === offers.role) return;
   if (choice.warning && !(await sure(`Make ${member.name} ${choice.label}?`, `${choice.warning}.`, "Do it"))) return;
   act("set_role", { room, user_id: member.user_id, level: choice.level });
 }
 
-function Member(props: { member: RoomMember; room: string; canKick: boolean; canBan: boolean; role?: MemberRole; last: boolean }) {
+/** A person of the room: a press offers what Rust says may be done to
+ * them, and nothing where that is nothing. */
+function Member(props: { member: RoomMember; room: string; offers?: MemberOffers; last: boolean }) {
   const choose = async () => {
-    const role = props.role;
+    const offers = props.offers;
+    if (!offers) return;
+    const can = offers.can;
     const actions = [
-      { id: "dm", label: "Message" },
-      { id: "verify", label: "Verify" },
-      ...(role && role.roles.length ? [{ id: "role", label: `Role: ${role.role}…` }] : []),
-      ...(props.canKick ? [{ id: "kick", label: "Remove from room", role: "destructive" as const }] : []),
-      ...(props.canBan ? [{ id: "ban", label: "Ban", role: "destructive" as const }] : []),
-      { id: "cancel", label: "Cancel", role: "cancel" as const },
+      ...(can.message ? [{ id: "message", label: "Message" }] : []),
+      ...(can.verify ? [{ id: "verify", label: "Verify" }] : []),
+      ...(can.role && offers.roles.length ? [{ id: "role", label: `Role: ${offers.role}…` }] : []),
+      ...(can.remove ? [{ id: "remove", label: "Remove from room", role: "destructive" as const }] : []),
+      ...(can.ban ? [{ id: "ban", label: "Ban", role: "destructive" as const }] : []),
     ];
-    const answer = await AlertDialog.show({ title: props.member.name, description: props.member.user_id, presentation: "actionSheet", actions });
+    if (!actions.length) return;
+    const answer = await AlertDialog.show({
+      title: props.member.name,
+      description: props.member.user_id,
+      presentation: "actionSheet",
+      actions: [...actions, { id: "cancel", label: "Cancel", role: "cancel" as const }],
+    });
     const account = roomOf(props.room)?.account ?? 0;
     const user_id = props.member.user_id;
-    if (answer.action === "dm") act("start_dm", { account, user_id });
+    if (answer.action === "message") act("start_dm", { account, user_id });
     if (answer.action === "verify") act("verify_user", { user_id });
-    if (answer.action === "role" && role) await chooseRole(props.room, props.member, role);
-    if (answer.action === "kick") act("kick", { room: props.room, user_id });
-    if (answer.action === "ban" && (await sure(`Ban ${props.member.name}?`, "They are removed and cannot come back until let back in.", "Ban"))) {
-      act("ban", { room: props.room, user_id });
-    }
+    if (answer.action === "role") await chooseRole(props.room, props.member, offers);
+    if (answer.action === "remove" && (await confirmed(offers, "remove"))) act("kick", { room: props.room, user_id });
+    if (answer.action === "ban" && (await confirmed(offers, "ban"))) act("ban", { room: props.room, user_id });
   };
   return (
     <View
@@ -165,6 +180,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
     }
   };
   roomAdmin.set(null);
+  const offersOf = (user_id: string) => roomAdmin()?.members.find((offers) => offers.user_id === user_id);
   const changePicture = () => pickAvatar({ room: props.room });
   return (
     <Page headerStyle={header()} title="Info" headerBackTitle="">
@@ -265,9 +281,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                 <Member
                   member={member}
                   room={props.room}
-                  canKick={details.can_kick}
-                  canBan={details.can_ban}
-                  role={roomAdmin()?.roles.find((role) => role.user_id === member.user_id)}
+                  offers={offersOf(member.user_id)}
                   last={index === details.members.length - 1}
                 />
               ))}
@@ -283,7 +297,12 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                 <Row
                   label={member.name || member.user_id}
                   value="let back"
-                  onPress={() => act("unban", { room: props.room, user_id: member.user_id })}
+                  onPress={async () => {
+                    const offers = offersOf(member.user_id);
+                    if (offers?.can.let_back && (await confirmed(offers, "let_back"))) {
+                      act("unban", { room: props.room, user_id: member.user_id });
+                    }
+                  }}
                   last={index === banned.length - 1}
                 />
               ))}

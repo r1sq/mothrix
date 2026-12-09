@@ -10,6 +10,7 @@ use super::{App, RoomMenu};
 use crate::{
     input::Input,
     matrix::Command,
+    member::{self, Act, Refusal},
     model::{RoomDetails, RoomMember},
     room_settings::step,
 };
@@ -104,6 +105,33 @@ impl RoomInfo {
     }
 }
 
+/// Why something may not be done to a member, in the dialog's words
+/// (with its keys).
+fn refused(act: Act, refusal: Refusal, name: &str) -> String {
+    let doing = match act {
+        Act::Message => "start a chat with",
+        Act::Verify => "verify",
+        Act::Role => "change the role of",
+        Act::Remove => "remove",
+        Act::Ban => "ban",
+        Act::LetBack => "let back",
+    };
+    match refusal {
+        Refusal::Yourself => "Choose someone else in the list first.".to_owned(),
+        Refusal::Banned => format!("{name} is banned: u lets them back."),
+        Refusal::NotBanned => {
+            "Only someone banned (at the end of the list) can be let back.".to_owned()
+        }
+        Refusal::NotAllowed => match act {
+            Act::Remove => "You may not remove people in this room.".to_owned(),
+            Act::Ban => "You may not ban people in this room.".to_owned(),
+            Act::LetBack => "You may not lift bans in this room.".to_owned(),
+            _ => format!("You may not {doing} {name}."),
+        },
+        Refusal::Above => format!("You may not {doing} {name}: their role is as high as yours."),
+    }
+}
+
 impl App {
     /// The room info the keys and clicks are for: the dialog's where it
     /// is open, else the panel's.
@@ -192,10 +220,34 @@ impl App {
             return;
         };
         let selected = info.selected().cloned();
-        let not_allowed = |what: &str| Some(format!("You may not {what} in this room."));
-        // Removing or banning needs someone else under the cursor.
+        // What is done to the person under the cursor, where core's rule
+        // lets it (`member::refused`); else why not, in this dialog's words.
+        let act = match action {
+            InfoAction::Message => Some(Act::Message),
+            InfoAction::Verify => Some(Act::Verify),
+            InfoAction::Role => Some(Act::Role),
+            InfoAction::Kick => Some(Act::Remove),
+            InfoAction::Ban => Some(Act::Ban),
+            InfoAction::Unban => Some(Act::LetBack),
+            _ => None,
+        };
+        if let Some(act) = act {
+            let refusal = match &selected {
+                Some(member) => member::refused(&details, member, &own, act)
+                    .map(|refusal| refused(act, refusal, &member.name)),
+                None if act == Act::Role => return,
+                None if act == Act::LetBack => Some(refused(act, Refusal::NotBanned, "")),
+                None => Some(refused(act, Refusal::Yourself, "")),
+            };
+            if let Some(refusal) = refusal {
+                self.notice = Some(refusal);
+                return;
+            }
+        }
+        // From here on, what a member is asked about or done to is theirs
+        // (`act` above said it may be).
         let other = selected.as_ref().filter(|member| member.user_id != own);
-        let banned = other.filter(|member| member.banned);
+        let not_allowed = |what: &str| Some(format!("You may not {what} in this room."));
         match action {
             InfoAction::Select(index) if index < details.members.len() => {
                 info.cursor = index;
@@ -218,33 +270,19 @@ impl App {
                 input.set(details.topic.lines().next().unwrap_or_default());
                 info.mode = InfoMode::Input(InfoInput::Topic, input);
             }
-            InfoAction::Kick | InfoAction::Ban if banned.is_some() => {
-                let name = banned.map(|member| member.name.clone()).unwrap_or_default();
-                self.notice = Some(format!("{name} is banned: u lets them back."));
-            }
-            InfoAction::Unban if !(details.can_ban && details.can_kick) => {
-                self.notice = not_allowed("lift bans")
-            }
-            InfoAction::Unban => match banned {
-                Some(member) => commands.push(Command::Unban {
-                    room_id: info.room_id.clone(),
-                    user_id: member.user_id.clone(),
-                }),
-                None => {
-                    self.notice =
-                        Some("Only someone banned (at the end of the list) can be let back.".into())
+            InfoAction::Unban => {
+                if let Some(member) = &selected {
+                    commands.push(Command::Unban {
+                        room_id: info.room_id.clone(),
+                        user_id: member.user_id.clone(),
+                    });
                 }
-            },
+            }
             InfoAction::Role => {
                 if let Some(member) = &selected {
                     let mine = member.user_id == own;
                     let choices = details.settings.role_choices(member.level, mine);
-                    if choices.len() > 1 && !member.banned {
-                        info.mode = InfoMode::Role(step(&choices, member.level, true));
-                    } else {
-                        self.notice =
-                            Some(format!("You may not change the role of {}.", member.name));
-                    }
+                    info.mode = InfoMode::Role(step(&choices, member.level, true));
                 }
             }
             InfoAction::RoleStep(forward) => {
@@ -259,32 +297,40 @@ impl App {
                 let room_id = info.room_id.clone();
                 self.open_room_settings(room_id, details.settings.clone());
             }
-            InfoAction::Kick if !details.can_kick => self.notice = not_allowed("remove people"),
-            InfoAction::Ban if !details.can_ban => self.notice = not_allowed("ban people"),
-            InfoAction::Kick | InfoAction::Ban if other.is_none() => {
-                self.notice = Some("Choose someone else in the list first.".to_owned());
+            InfoAction::Kick | InfoAction::Ban => {
+                let (act, confirm) = if action == InfoAction::Kick {
+                    (Act::Remove, InfoConfirm::Kick)
+                } else {
+                    (Act::Ban, InfoConfirm::Ban)
+                };
+                let name = other.map(|member| member.name.as_str()).unwrap_or_default();
+                if member::question(act, name).is_some() {
+                    info.mode = InfoMode::Confirm(confirm);
+                } else if let Some(member) = other {
+                    let (room_id, user_id) = (info.room_id.clone(), member.user_id.clone());
+                    commands.push(match act {
+                        Act::Remove => Command::Kick { room_id, user_id },
+                        _ => Command::Ban { room_id, user_id },
+                    });
+                }
             }
-            InfoAction::Kick => info.mode = InfoMode::Confirm(InfoConfirm::Kick),
-            InfoAction::Ban => info.mode = InfoMode::Confirm(InfoConfirm::Ban),
             InfoAction::Leave => info.mode = InfoMode::Confirm(InfoConfirm::Leave),
-            InfoAction::Verify => match other {
-                Some(member) => {
+            InfoAction::Verify => {
+                if let Some(member) = other {
                     commands.push(to(Command::VerifyUser {
                         user_id: member.user_id.clone(),
                     }));
                     self.close_room_info();
                 }
-                None => self.notice = Some("Choose someone else in the list first.".to_owned()),
-            },
-            InfoAction::Message => match other {
-                Some(member) => {
+            }
+            InfoAction::Message => {
+                if let Some(member) = other {
                     commands.push(to(Command::StartDm {
                         user_id: member.user_id.clone(),
                     }));
                     self.close_room_info();
                 }
-                None => self.notice = Some("Choose someone else in the list first.".to_owned()),
-            },
+            }
             InfoAction::Confirm => {
                 let room_id = info.room_id.clone();
                 match &info.mode {
@@ -482,6 +528,10 @@ mod tests {
             can_ban: moderator,
             can_rename: moderator,
             can_set_topic: moderator,
+            settings: crate::room_settings::RoomSettings {
+                own_level: if moderator { 100 } else { 0 },
+                ..Default::default()
+            },
             ..RoomDetails::default()
         }
     }
@@ -576,6 +626,74 @@ mod tests {
         let commands = app.on_event(key(KeyCode::Char('y')));
         assert!(
             matches!(&commands[..], [Command::Kick { user_id, .. }] if user_id == "@amy:x"),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn core_says_who_may_be_removed_banned_and_let_back_and_the_dialog_words_why_not() {
+        let mut app = open(true);
+        let with = |members: Vec<RoomMember>, can_kick| {
+            Update::RoomDetails(RoomDetails {
+                members,
+                can_kick,
+                ..details(true)
+            })
+        };
+        let banned = RoomMember {
+            banned: true,
+            ..member("@eve:x", "Eve", "")
+        };
+        app.on_update(with(
+            vec![
+                member("@me:x", "Me", "admin"),
+                member("@ann:x", "Ann", "admin"),
+                banned,
+            ],
+            true,
+        ));
+        let press = |app: &mut App, row, action| {
+            let mut commands = Vec::new();
+            app.room_info_action(InfoAction::Select(row), &mut commands);
+            app.room_info_action(action, &mut commands);
+            commands
+        };
+        // As high as we are: neither removed nor banned.
+        for action in [InfoAction::Kick, InfoAction::Ban] {
+            assert!(press(&mut app, 1, action.clone()).is_empty());
+            assert_eq!(
+                app.notice.take().as_deref(),
+                Some(match action {
+                    InfoAction::Kick => "You may not remove Ann: their role is as high as yours.",
+                    _ => "You may not ban Ann: their role is as high as yours.",
+                })
+            );
+            assert!(matches!(app.room_info().unwrap().mode, InfoMode::List));
+        }
+        // Yourself: no chat, no verification.
+        assert!(press(&mut app, 0, InfoAction::Verify).is_empty());
+        assert_eq!(
+            app.notice.take().as_deref(),
+            Some("Choose someone else in the list first.")
+        );
+        // The ban level alone does not let anyone back.
+        app.on_update(with(
+            app.room_info().unwrap().details.clone().unwrap().members,
+            false,
+        ));
+        assert!(press(&mut app, 2, InfoAction::Unban).is_empty());
+        assert_eq!(
+            app.notice.take().as_deref(),
+            Some("You may not lift bans in this room.")
+        );
+        // With the kick level too, it does, at once.
+        app.on_update(with(
+            app.room_info().unwrap().details.clone().unwrap().members,
+            true,
+        ));
+        let commands = press(&mut app, 2, InfoAction::Unban);
+        assert!(
+            matches!(&commands[..], [Command::Unban { user_id, .. }] if user_id == "@eve:x"),
             "{commands:?}"
         );
     }

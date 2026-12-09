@@ -885,8 +885,17 @@
           "user_id": "@eve:example.org"
         }
       ],
-      "roles": [
+      "members": [
         {
+          "ask": {},
+          "can": {
+            "ban": false,
+            "let_back": false,
+            "message": false,
+            "remove": false,
+            "role": true,
+            "verify": false
+          },
           "role": "admin",
           "roles": [
             {
@@ -896,6 +905,45 @@
             }
           ],
           "user_id": "@amy:example.org"
+        },
+        {
+          "ask": {
+            "ban": {
+              "detail": "They cannot come back until unbanned.",
+              "title": "Ban Ben?",
+              "yes": "Ban"
+            },
+            "remove": {
+              "detail": null,
+              "title": "Remove Ben from this room?",
+              "yes": "Remove"
+            }
+          },
+          "can": {
+            "ban": true,
+            "let_back": false,
+            "message": true,
+            "remove": true,
+            "role": false,
+            "verify": true
+          },
+          "role": "member",
+          "roles": [],
+          "user_id": "@ben:example.org"
+        },
+        {
+          "ask": {},
+          "can": {
+            "ban": false,
+            "let_back": true,
+            "message": true,
+            "remove": false,
+            "role": false,
+            "verify": true
+          },
+          "role": "member",
+          "roles": [],
+          "user_id": "@eve:example.org"
         }
       ],
       "settings": [
@@ -925,9 +973,9 @@
     },
     "details": {
       "alias": "#lunch:example.org",
-      "can_ban": false,
+      "can_ban": true,
       "can_invite": true,
-      "can_kick": false,
+      "can_kick": true,
       "can_rename": false,
       "can_set_avatar": false,
       "can_set_topic": false,
@@ -940,6 +988,14 @@
           "name": "Amy",
           "role": "admin",
           "user_id": "@amy:example.org"
+        },
+        {
+          "banned": false,
+          "invited": false,
+          "level": 0,
+          "name": "Ben",
+          "role": "",
+          "user_id": "@ben:example.org"
         }
       ],
       "name": "Lunch",

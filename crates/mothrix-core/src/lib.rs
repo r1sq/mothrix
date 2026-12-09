@@ -23,6 +23,7 @@ pub mod inline;
 pub mod keys;
 pub mod languagetool;
 pub mod matrix;
+pub mod member;
 pub mod message;
 pub mod model;
 pub mod omarchy;

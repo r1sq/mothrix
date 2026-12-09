@@ -3005,30 +3005,33 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
 
     // What concerns the person under the cursor, then the room: the
     // buttons below, on as many rows as they take.
-    let banned = info.selected().is_some_and(|member| member.banned);
-    let mut person: Vec<(&str, HitAction)> = vec![
-        ("m  chat", HitAction::RoomInfo(InfoAction::Message)),
-        ("v  verify", HitAction::RoomInfo(InfoAction::Verify)),
-    ];
+    // What core's rule offers for them (`member::offered`).
+    let own = app.own_user_in(&info.room_id);
+    let can = info
+        .selected()
+        .map(|member| crate::member::offered(details, member, &own))
+        .unwrap_or_default();
+    let mut person: Vec<(&str, HitAction)> = Vec::new();
+    if can.message {
+        person.push(("m  chat", HitAction::RoomInfo(InfoAction::Message)));
+    }
+    if can.verify {
+        person.push(("v  verify", HitAction::RoomInfo(InfoAction::Verify)));
+    }
     if details.can_invite {
         person.push(("i  invite", HitAction::RoomInfo(InfoAction::Invite)));
     }
-    if banned && details.can_ban {
+    if can.let_back {
         person.push(("u  let back", HitAction::RoomInfo(InfoAction::Unban)));
-    } else {
-        if details.can_kick {
-            person.push(("x  remove", HitAction::RoomInfo(InfoAction::Kick)));
-        }
-        if details.can_ban {
-            person.push(("b  ban", HitAction::RoomInfo(InfoAction::Ban)));
-        }
-        let may_roles = details.settings.own_level
-            >= details
-                .settings
-                .level(crate::room_settings::Permission::Permissions);
-        if may_roles {
-            person.push(("r  role", HitAction::RoomInfo(InfoAction::Role)));
-        }
+    }
+    if can.remove {
+        person.push(("x  remove", HitAction::RoomInfo(InfoAction::Kick)));
+    }
+    if can.ban {
+        person.push(("b  ban", HitAction::RoomInfo(InfoAction::Ban)));
+    }
+    if can.role {
+        person.push(("r  role", HitAction::RoomInfo(InfoAction::Role)));
     }
     let mut room: Vec<(&str, HitAction)> = Vec::new();
     if details.can_rename {
@@ -3142,20 +3145,28 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
             );
         }
         InfoMode::Confirm(what) => {
+            // About a member: core's question (`member::question`).
+            let asked = |act| {
+                crate::member::question(act, &who).map(|question| {
+                    let detail = question.detail.map(|detail| format!(" {detail}"));
+                    (
+                        format!(" {}{}", question.title, detail.unwrap_or_default()),
+                        format!("y  {}", question.yes.to_lowercase()),
+                    )
+                })
+            };
             let (question, yes) = match what {
-                InfoConfirm::Kick => (format!(" Remove {who} from this room?"), "y  remove"),
-                InfoConfirm::Ban => (
-                    format!(" Ban {who}? They cannot come back until unbanned."),
-                    "y  ban",
-                ),
-                InfoConfirm::Leave => (
+                InfoConfirm::Kick => asked(crate::member::Act::Remove),
+                InfoConfirm::Ban => asked(crate::member::Act::Ban),
+                InfoConfirm::Leave => Some((
                     format!(
                         " Leave {}? You need an invitation to return to a private room.",
                         details.name
                     ),
-                    "y  leave",
-                ),
-            };
+                    "y  leave".to_owned(),
+                )),
+            }
+            .unwrap_or_default();
             // On as many lines as there are above the buttons.
             let room = usize::from(inner.height.saturating_sub(1 + note_y)).max(1);
             for (offset, line) in wrap(&question, width).into_iter().take(room).enumerate() {
@@ -3170,7 +3181,7 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
                 app,
                 buttons,
                 &[
-                    (yes, HitAction::RoomInfo(InfoAction::Confirm)),
+                    (yes.as_str(), HitAction::RoomInfo(InfoAction::Confirm)),
                     ("n  no", HitAction::RoomInfo(InfoAction::Back)),
                 ],
             );
@@ -5061,6 +5072,21 @@ mod tests {
         assert!(screen.contains("banned"), "{screen}");
         assert!(
             screen.contains("r  role") && screen.contains("s  settings"),
+            "{screen}"
+        );
+        // On ourselves: no chat, verification, removal or ban (core's
+        // `member::offered`); on Amy, below us, all of them.
+        assert!(
+            !screen.contains("m  chat") && !screen.contains("x  remove"),
+            "{screen}"
+        );
+        app.on_event(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Down,
+            KeyModifiers::NONE,
+        )));
+        let screen = render_to_text(&mut app, 100, 30);
+        assert!(
+            screen.contains("m  chat") && screen.contains("x  remove") && screen.contains("b  ban"),
             "{screen}"
         );
         // On the banned one: let back instead of remove and ban.

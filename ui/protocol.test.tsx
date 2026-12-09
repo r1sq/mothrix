@@ -270,7 +270,10 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     check: (after) => {
       expect(after.roomDetails?.room_id).toBe("!a");
       expect(after.roomAdmin?.banned[0].name).toBe("Eve");
-      expect(after.roomAdmin?.roles[0].roles[0].level).toBe(50);
+      expect(after.roomAdmin?.members[0].roles[0].level).toBe(50);
+      expect(after.roomAdmin?.members[1].can.remove).toBe(true);
+      expect(after.roomAdmin?.members[1].ask.remove?.title).toBe("Remove Ben from this room?");
+      expect(after.roomAdmin?.members[2].can.let_back).toBe(true);
     },
   },
   sign_in: {

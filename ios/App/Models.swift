@@ -61,7 +61,7 @@ enum MothrixEvent: Decodable {
     private enum Keys: String, CodingKey {
         case type, snapshot, accounts, rooms, lines, room, thread, items, eventId, url, names,
              text, emoji, title, query, hits, details, state, key, members, path, description,
-             problems, name, pinned
+             problems, name, pinned, admin
     }
 
     init(from decoder: Decoder) throws {
@@ -107,7 +107,12 @@ enum MothrixEvent: Decodable {
             self = .searchResults(
                 query: try c.decode(String.self, forKey: .query),
                 hits: try c.decode([SearchHit].self, forKey: .hits))
-        case "room_details": self = .roomDetails(try c.decode(RoomDetails.self, forKey: .details))
+        case "room_details":
+            var details = try c.decode(RoomDetails.self, forKey: .details)
+            // What may be done to each person: Rust's rule (member.rs).
+            let admin = try c.decodeIfPresent(RoomAdmin.self, forKey: .admin)
+            for person in admin?.members ?? [] { details.offers[person.userId] = person.can }
+            self = .roomDetails(details)
         case "verify": self = .verify(try c.decodeIfPresent(VerifyState.self, forKey: .state))
         case "reveal": self = .reveal(eventId: try c.decode(String.self, forKey: .eventId))
         case "recovery_key": self = .recoveryKey(try c.decode(String.self, forKey: .key))
@@ -517,9 +522,30 @@ struct RoomDetails: Decodable, Equatable {
     var encrypted: Bool
     var members: [RoomMember]
     var canInvite: Bool
-    var canKick: Bool
     var canRename: Bool
     var canSetTopic: Bool
+    /// What may be done to each person, by user id (the event's `admin`).
+    var offers: [String: MemberCan] = [:]
+
+    private enum CodingKeys: String, CodingKey {
+        case roomId, name, topic, alias, encrypted, members, canInvite, canRename, canSetTopic
+    }
+}
+
+/// What may be done to a person of a room's info, as Rust decides it;
+/// these screens offer verifying and removing.
+struct MemberCan: Decodable, Equatable {
+    var verify: Bool
+    var remove: Bool
+}
+
+/// The part of a room's `admin` these screens read.
+struct RoomAdmin: Decodable {
+    struct Person: Decodable {
+        var userId: String
+        var can: MemberCan
+    }
+    var members: [Person]
 }
 
 struct RoomMember: Decodable, Hashable {

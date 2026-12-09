@@ -240,18 +240,34 @@ export interface RoleChoice {
   warning: string | null;
 }
 
-/** A member's role, and what we may make them (none: we may not). */
-export interface MemberRole {
+/** What may be done to a person of a room's info. Rust decides
+ * (member.rs: ourselves, levels, bans). */
+export type MemberAct = "message" | "verify" | "role" | "remove" | "ban" | "let_back";
+
+/** What is asked before something is done to a person, in words. */
+export interface Question {
+  title: string;
+  detail: string | null;
+  /** The answer that does it. */
+  yes: string;
+}
+
+/** What may be done to one person (ourselves, the invited and the banned
+ * too): their role and what we may make them (none: we may not), the rest
+ * of what is offered, and what to ask before it (only what Rust names). */
+export interface MemberOffers {
   user_id: string;
   role: string;
   roles: RoleChoice[];
+  can: Record<MemberAct, boolean>;
+  ask: Partial<Record<MemberAct, Question>>;
 }
 
 /** What may be done in a room beyond talking. */
 export interface Admin {
   settings: SettingsRow[];
-  roles: MemberRole[];
-  /** Who is banned, to let back in. */
+  members: MemberOffers[];
+  /** Who is banned and may be let back in by us. */
   banned: RoomMember[];
 }
 

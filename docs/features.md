@@ -178,7 +178,12 @@ Everything the terminal client can do, by topic. Keys and commands are in
   encryption, and everyone in the room with their role; from there invite,
   start a direct chat, rename the room, set its topic, leave; where you
   moderate, remove or ban people (and let them back) and delete their
-  messages; where you may, give people a role (member, moderator, admin)
+  messages; where you may, give people a role (member, moderator, admin),
+  the invited too. Only what may be done to the person chosen is offered:
+  no chat, verification, removal or ban for yourself, no removal or ban
+  of someone whose role is as high as yours, letting back only with the
+  right to remove as well as to ban; removing and banning are asked
+  about first
 - Room settings (`s` in the room info): who may join (only who is
   invited, who asks and is let in, anyone), who can read the history
   (members, all of it or since they came; anyone), turning encryption on,
@@ -194,7 +199,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   and bots lose an encrypted room), and a row says why it cannot be
   changed where that is not your role (set by another app, encryption
   once on). The iPhone app's nsh screens and the desktop GUI have the
-  same in a room's info: a member's role and banning from their menu, the
+  same in a room's info: a person's menu with what may be done to them
+  and nothing else (the same rule as the terminal's, Rust's
+  `member::offered`), removing and banning asked about first, the
   banned to let back, and the settings as rows whose choices, with what
   each means, Rust offers (`RoomSettings::rows`); they ask once more only
   before what cannot be undone (turning encryption on)
