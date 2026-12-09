@@ -167,6 +167,8 @@ export interface Settings {
     unread_sections: string[];
     /** Beside a room in the list: "pictures", "initials" or "off". */
     avatars?: "pictures" | "initials" | "off";
+    spellcheck?: boolean;
+    languagetool_url?: string;
     /** Messages longer than this many lines are folded; 0: none. */
     long_messages?: number;
   };
@@ -272,6 +274,19 @@ export interface FormatEntry {
 export interface Version {
   ts_ms: number;
   body: string;
+}
+
+/** Something marked in the message box (Rust's `view::Mark`). */
+export interface Mark {
+  /** Where it is (UTF-16 units). */
+  start: number;
+  end: number;
+  word: string;
+  /** What LanguageTool says is wrong; null for a misspelled word. */
+  message: string | null;
+  suggestions: string[];
+  /** A misspelled word: it can be ignored for good. */
+  spelling: boolean;
 }
 
 /** The message box's text after a format, and what is selected then
@@ -381,6 +396,8 @@ export const emojiGroups = signal<EmojiGroup[]>([]);
 export const formats = signal<FormatEntry[]>([]);
 /** The versions of the message whose edits were asked for last. */
 export const editHistory = signal<{ event_id: string; versions: Version[] } | null>(null);
+/** What is marked in the text last checked. */
+export const checked = signal<{ text: string; marks: Mark[] } | null>(null);
 /** The answer to the last `format`: the message box that asked takes it. */
 export const formatted = signal<Formatted | null>(null);
 export const verify = signal<Verify | null>(null);
@@ -482,6 +499,9 @@ function handle(event: Event) {
       break;
     case "edit_history":
       editHistory.set({ event_id: event.event_id, versions: event.versions });
+      break;
+    case "checked":
+      checked.set({ text: event.text, marks: event.marks });
       break;
     case "formatted":
       formatted.set({ text: event.text, start: event.start, end: event.end });

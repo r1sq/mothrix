@@ -30,6 +30,10 @@ pub enum Effect {
     Copy(String),
     /// Check the text in the message box for grammar, after a pause.
     CheckGrammar(String),
+    /// The message box's text changed: call [`App::spelling_paused`] once
+    /// it stays as it is for a moment (each of these starts the wait
+    /// again).
+    SpellingPause,
     /// Load the dictionaries of these languages (the ones chosen changed,
     /// or one of them was downloaded).
     LoadSpelling(Vec<String>),
@@ -58,6 +62,9 @@ impl App {
         let mut effects = std::mem::take(&mut self.effects);
         if let Some(text) = self.grammar_request() {
             effects.push(Effect::CheckGrammar(text));
+        }
+        if std::mem::take(&mut self.spell_wait) {
+            effects.push(Effect::SpellingPause);
         }
         if std::mem::take(&mut self.state_dirty) {
             effects.push(Effect::SaveState);

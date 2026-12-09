@@ -69,3 +69,30 @@ test("an emoji from the picker goes into the box and counts as used", async () =
   await app.waitUntil(() => (app.value("id:composer") ?? "").includes("🦋"));
   expect(sent(app).some((action) => action.type === "used_emoji" && action.emoji === "🦋")).toBe(true);
 });
+
+test("a marked word in the box is corrected with a tap", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  // On the iPhone, the box is checked where a LanguageTool server is set.
+  told.snapshot.settings.prefs.spellcheck = true;
+  told.snapshot.settings.prefs.languagetool_url = "https://lt.example.org";
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:Yes!");
+  await app.type("id:composer", "say helo");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "check"));
+  const asked = sent(app).find((action) => action.type === "check");
+  expect(asked.text).toBe("say helo");
+  await app.host.send(
+    "event",
+    JSON.stringify({
+      type: "checked",
+      text: "say helo",
+      marks: [{ start: 4, end: 8, word: "helo", message: null, suggestions: ["hello", "help"], spelling: true }],
+    }),
+  );
+  await app.waitFor("text:hello");
+  await app.press("text:hello");
+  await app.waitUntil(() => app.value("id:composer") === "say hello");
+  // What was marked in another text is not shown.
+  expect(app.shows("text:help")).toBe(false);
+});

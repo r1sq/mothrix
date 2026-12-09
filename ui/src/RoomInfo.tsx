@@ -18,6 +18,7 @@ import {
   type RoomMember,
   type SettingsRow,
 } from "./bridge";
+import { ask as askText } from "./Ask";
 import { Page } from "./Page";
 import { Group, Row } from "./Settings";
 import { colorOf, header } from "./theme";
@@ -30,15 +31,7 @@ const notifyModes: [string, string][] = [
 ];
 
 async function ask(title: string, placeholder: string, value = ""): Promise<string | null> {
-  const answer = await AlertDialog.show({
-    title,
-    input: { placeholder, defaultValue: value },
-    actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "ok", label: "OK", role: "default" },
-    ],
-  });
-  return answer.action === "ok" ? (answer.value ?? "").trim() : null;
+  return askText({ title, placeholder, value });
 }
 
 /** Ask once more before what cannot be undone; true to go on. */

@@ -115,7 +115,13 @@ dev/gui-shot.sh wait:25 shot:list click:200,395 wait:6 shot:room
 A notification of a new message (with dunst), the room list with pictures and sections, opening a room, its messages,
 polls and reactions, sending with Enter, the message menu (right click)
 and reacting from it, the "+" sheet, room info, settings, search, going
-back.
+back. Then: folding long messages, the format sheet, earlier versions,
+select text, spelling with a Hunspell dictionary (underlined in the box,
+the bar above it, a correction), the message box as a rich editor
+(`ui/src/MessageBox.tsx`: Enter sends, Shift+Enter, a mention, Bold,
+an emoji, editing), a theme file followed while running, a text question
+(the dialog drawn by the screens, `ui/src/Ask.tsx`: GTK's alert has no
+text field), the new settings rows.
 
 ## Open
 

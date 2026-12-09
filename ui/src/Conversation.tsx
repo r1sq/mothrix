@@ -27,6 +27,7 @@ import {
 import { AlertDialog, Input } from "nsh/base";
 import {
   act,
+  checked,
   favourites,
   formats,
   formatted,
@@ -47,11 +48,13 @@ import {
   type Unsent,
   type Block,
   type Member,
+  type Mark,
   type Message,
   type Poll,
   type Reaction,
 } from "./bridge";
 import { ItemMenu } from "./Menu";
+import { type Box, EditorBox, inputBox } from "./MessageBox";
 import { Page } from "./Page";
 import { clock, day } from "./format";
 import { colorOf, header } from "./theme";
@@ -170,7 +173,7 @@ function Blocks(props: { blocks: Block[]; own: boolean }) {
 /** A message's text folded after the lines the preferences say
  * (`long_messages`, 0: never), with "Show more" under it and "Show less"
  * once open. Its height is measured as laid out, at the bubble's width. */
-function Folded(props: { children: JSX.Element }) {
+function Folded(props: { class: string; children: JSX.Element }) {
   const open = signal(false);
   const height = signal(0);
   const limit = () => (settings()?.prefs.long_messages ?? 0) * LINE;
@@ -186,7 +189,7 @@ function Folded(props: { children: JSX.Element }) {
       )}
       {() =>
         tall() ? (
-          <Text role="button" onPress={() => open.set(!open())} class="pt-1 text-[13px] font-semibold opacity-80">
+          <Text role="button" onPress={() => open.set(!open())} class={`pt-1 text-[13px] font-semibold ${props.class}`}>
             {open() ? "Show less" : "Show more"}
           </Text>
         ) : null
@@ -367,7 +370,7 @@ function Bubble(props: {
                   <Text class={`line-clamp-2 text-[13px] ${faint}`}>{m.reply[1]}</Text>
                 </View>
               ) : null}
-              <Folded>{m.kind === "Media" ? (
+              <Folded class={own ? "text-primary-foreground/80" : "text-primary"}>{m.kind === "Media" ? (
                 <View role="button" onPress={() => openMedia(m.event_id)} class="flex-row items-center gap-2.5">
                   <View class={`w-10 h-10 rounded-xl items-center justify-center ${own ? "bg-black/15" : "bg-muted"}`}>
                     <Text class="text-[18px]">{m.image ? "🖼" : m.voice ? "🎤" : "📄"}</Text>
@@ -575,12 +578,12 @@ function Composer(props: {
   // What iOS still holds as marked text (the last words typed, before it
   // commits them): shown in the box, not yet in its value.
   const composing = signal("");
-  let box: InputRef | undefined;
+  let box: Box | undefined;
   // Read untracked: an effect that fills the box must not run again at
   // every key typed into it.
   const replaceText = (value: string) => {
-    box?.setSelection(0, untracked(text).length + untracked(composing).length);
-    box?.insertText(value);
+    box?.select(0, untracked(text).length + untracked(composing).length);
+    box?.insert(value);
   };
   // A text the box is given whole (a format's result); the box keeps its
   // own text otherwise. It takes a value only when it differs from the
@@ -588,6 +591,12 @@ function Composer(props: {
   // now (typed since).
   const given = signal<string | undefined>(undefined);
   const give = (value: string) => {
+    // The desktop's editor takes it at once.
+    if (onDesktop()) {
+      box?.setText(value);
+      text.set(value);
+      return;
+    }
     if (untracked(given) === value) {
       given.set(untracked(text) + untracked(composing));
       setTimeout(() => given.set(value), 0);
@@ -612,7 +621,7 @@ function Composer(props: {
       // without it selects nothing (the text would go in after it).
       box?.focus();
       give(done.text);
-      setTimeout(() => box?.setSelection(done.start, done.end), 80);
+      setTimeout(() => box?.select(done.start, done.end), 80);
     });
   });
   effect(() => {
@@ -622,11 +631,51 @@ function Composer(props: {
     untracked(() => {
       toInsert.set(null);
       box?.focus();
-      box?.setSelection(selection.start, selection.end);
-      box?.insertText(emoji);
+      box?.select(selection.start, selection.end);
+      box?.insert(emoji);
       act("used_emoji", { emoji });
     });
   });
+  // What is marked in the text (misspelled words, LanguageTool's
+  // findings): asked once typing pauses, where something checks it (the
+  // desktop's dictionaries, a LanguageTool server; the iPhone spells by
+  // itself).
+  let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  const checks = () => {
+    const prefs = settings()?.prefs;
+    return !!prefs?.spellcheck && (onDesktop() || !!prefs?.languagetool_url);
+  };
+  const askCheck = () => {
+    if (checkTimer) clearTimeout(checkTimer);
+    if (!untracked(checks)) return;
+    checkTimer = setTimeout(() => {
+      const now = untracked(text) + untracked(composing);
+      act("check", { text: now });
+    }, 700);
+  };
+  // Only what is marked in the text as it is now.
+  const marks = computed(() => {
+    const told = checked();
+    return told && told.text === text() + composing() && checks() ? told.marks : [];
+  });
+  // For the bar: the one at the caret first (a click into an underlined
+  // word brings its corrections to the front).
+  const caret = signal(0);
+  const offered = computed(() => {
+    const at = caret();
+    const all = marks();
+    const here = all.findIndex((mark) => mark.start <= at && at <= mark.end);
+    return here <= 0 ? all : [all[here], ...all.slice(0, here), ...all.slice(here + 1)];
+  });
+  const correct = (mark: Mark, word: string) => {
+    const now = untracked(text) + untracked(composing);
+    const fixed = now.slice(0, mark.start) + word + now.slice(mark.end);
+    box?.focus();
+    give(fixed);
+    const caret = mark.start + word.length;
+    setTimeout(() => box?.select(caret, caret), 80);
+    askCheck();
+  };
   const format = async () => {
     const answer = await AlertDialog.show({
       title: "Format",
@@ -659,10 +708,12 @@ function Composer(props: {
     const query = mentionQuery(current) ?? "";
     const start = current.length - query.length - 1;
     const inserted = `@${member.name} `;
-    box?.setSelection(start, current.length);
-    box?.insertText(inserted);
+    // The list's press took the focus: back to the box first.
+    box?.focus();
+    box?.select(start, current.length);
+    box?.insert(inserted);
     // The insert lands a moment later, selected: the caret goes after it.
-    setTimeout(() => box?.setSelection(start + inserted.length, start + inserted.length), 80);
+    setTimeout(() => box?.select(start + inserted.length, start + inserted.length), 80);
     if (!mentioned.some((m) => m.user_id === member.user_id)) mentioned.push(member);
   };
   // Others are told when writing starts and stops, not at every key.
@@ -686,8 +737,8 @@ function Composer(props: {
     const typed = untracked(text) + untracked(composing);
     const texts = all.filter(mine).map((back) => back.text);
     const end = typed.length;
-    box.setSelection(end, end);
-    box.insertText((typed ? "\n" : "") + texts.join("\n"));
+    box.select(end, end);
+    box.insert((typed ? "\n" : "") + texts.join("\n"));
     unsent.set(all.filter((back) => !mine(back)));
   };
   effect(() => {
@@ -713,7 +764,7 @@ function Composer(props: {
     const held = composing();
     if (held) {
       const end = text().length + held.length;
-      box?.setSelection(end, end);
+      box?.select(end, end);
       setTimeout(sendNow, 80);
     } else {
       sendNow();
@@ -807,6 +858,41 @@ function Composer(props: {
           </View>
         );
       }}
+      {() =>
+        marks().length ? (
+          <Scroll horizontal class="max-h-[44px]" contentClass="flex-row items-center gap-2 px-3 pt-2">
+            {offered()
+              .slice(0, 6)
+              .map((mark) => (
+                <View class="flex-row items-center gap-1 rounded-full border border-border bg-card pl-3 pr-1 py-0.5">
+                  <Text
+                    class={`text-[14px] line-through ${mark.spelling ? "text-destructive" : "text-muted-foreground"}`}
+                    tooltip={mark.message ?? undefined}
+                  >
+                    {mark.word}
+                  </Text>
+                  {mark.suggestions.slice(0, 3).map((word) => (
+                    <View role="button" onPress={() => correct(mark, word)} class="rounded-full px-2 py-1 active:bg-accent hover:bg-accent">
+                      <Text class="text-[14px] font-semibold text-primary">{word}</Text>
+                    </View>
+                  ))}
+                  {mark.spelling ? (
+                    <View
+                      role="button"
+                      accessibilityLabel={`Ignore ${mark.word}`}
+                      onPress={() => act("ignore_word", { word: mark.word })}
+                      class="rounded-full px-2 py-1 active:bg-accent hover:bg-accent"
+                    >
+                      <Text class="text-[13px] text-muted-foreground">Ignore</Text>
+                    </View>
+                  ) : mark.message ? (
+                    <Text class="max-w-[260px] px-1 text-[12px] text-muted-foreground line-clamp-1">{mark.message}</Text>
+                  ) : null}
+                </View>
+              ))}
+          </Scroll>
+        ) : null
+      }
       {() => (recording() ? <VoiceBar onDone={() => recording.set(false)} /> : null)}
       <View class="flex-row items-end gap-2 px-3 py-2">
         <View role="button" onPress={attach} class="w-9 h-9 rounded-full items-center justify-center bg-muted">
@@ -815,30 +901,54 @@ function Composer(props: {
         <View role="button" accessibilityLabel="Format" onPress={() => void format()} class="w-9 h-9 rounded-full items-center justify-center bg-muted">
           <Text class="text-[15px] font-semibold text-foreground">Aa</Text>
         </View>
-        <Input
-          ref={(ref: InputRef) => (box = ref)}
-          testID="composer"
-          value={given()}
-          multiline
-          placeholder="Message"
-          // On the desktop Enter sends (Shift+Enter: a new line); on the
-          // iPhone return is a new line, the button sends.
-          submitBehavior={onDesktop() ? "submit" : "newline"}
-          onSubmit={() => send()}
-          onChange={({ value }: { value: string }) => {
-            text.set(value);
-            tellWriting(value.length > 0);
-          }}
-          onSelectionChange={(at: { start: number; end: number }) => (selection = at)}
-          onCompositionChange={({ composing: now, text: held }: { composing: boolean; text: string }) =>
-            composing.set(now ? held : "")
-          }
-          onContentSizeChange={({ size }: { size: { height: number } }) =>
-            height.set(Math.min(120, Math.max(36, size.height + 16)))
-          }
-          class="flex-1 rounded-[18px] border border-border bg-card px-3.5 py-2 text-[16px] text-foreground"
-          style={{ height: height() }}
-        />
+        {onDesktop() ? (
+          <EditorBox
+            marks={marks}
+            placeholder="Message"
+            onBox={(made) => (box = made)}
+            onChange={(value) => {
+              text.set(value);
+              tellWriting(value.length > 0);
+              askCheck();
+            }}
+            onSelection={(at) => {
+              selection = at;
+              caret.set(at.end);
+            }}
+            onSubmit={() => send()}
+            class="flex-1 rounded-[18px] border border-border bg-card px-2.5 py-1.5"
+          />
+        ) : (
+          <Input
+            ref={(ref: InputRef) => (box = inputBox(ref))}
+            testID="composer"
+            value={given()}
+            multiline
+            placeholder="Message"
+            // On the desktop Enter sends (Shift+Enter: a new line); on the
+            // iPhone return is a new line, the button sends.
+            submitBehavior={onDesktop() ? "submit" : "newline"}
+            onSubmit={() => send()}
+            onChange={({ value }: { value: string }) => {
+              text.set(value);
+              tellWriting(value.length > 0);
+              askCheck();
+            }}
+            autoCorrect={settings()?.prefs.spellcheck !== false}
+            onSelectionChange={(at: { start: number; end: number }) => {
+              selection = at;
+              caret.set(at.end);
+            }}
+            onCompositionChange={({ composing: now, text: held }: { composing: boolean; text: string }) =>
+              composing.set(now ? held : "")
+            }
+            onContentSizeChange={({ size }: { size: { height: number } }) =>
+              height.set(Math.min(120, Math.max(36, size.height + 16)))
+            }
+            class="flex-1 rounded-[18px] border border-border bg-card px-3.5 py-2 text-[16px] text-foreground"
+            style={{ height: height() }}
+          />
+        )}
         <View
           role="button"
           onPress={send}

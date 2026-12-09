@@ -199,8 +199,10 @@ mothrix dictionary de_DE      # download into ~/.local/share/mothrix/dictionarie
 ```
 
 The choice is `spell_languages = ["de_DE", "en_US"]` in the config file.
-Misspelled words are underlined; put the cursor on one (or
-click it) for corrections, `Tab` applies the first. Ignored words are kept
+Misspelled words are underlined, the one being typed too once you stop
+typing for a moment; put the cursor on one (or click it) for
+corrections, `Tab` applies the first. With the cursor right behind a
+misspelled word the corrections show by themselves. Ignored words are kept
 in `~/.config/mothrix/words.txt`.
 
 ### LanguageTool

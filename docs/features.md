@@ -227,7 +227,7 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Themes another program writes into `~/.config/mothrix/themes/`, followed
   while mothrix runs: Noctalia's through its template
   (`packaging/noctalia/`), matugen's, wallust's or pywal's through one of
-  theirs
+  theirs; the desktop GUI offers and follows them too
 - A help (`Alt+H`, `?` or `/help`) with every key and command, narrowed by
   what you type, showing your own keys too
 - Your own keys: any shortcut, and the letters of the room list, the
@@ -238,6 +238,15 @@ Everything the terminal client can do, by topic. Keys and commands are in
   notifications, spell checking, and the rest; it says which mothrix
   this is (the version, and the commit for a build that is not a
   release), as `mothrix --version` does
+- The iPhone app's nsh screens and the desktop GUI have the same
+  preferences in their settings: pictures in chats, long messages, spell
+  checking (on the desktop with the terminal's dictionaries and ignored
+  words; the iPhone spells by itself), LanguageTool's server, languages
+  and account, the proxy, and on the desktop looking for updates. On the
+  desktop the message box underlines misspelled words in red and
+  LanguageTool's findings in amber, as the terminal does, and a bar
+  above it offers their corrections and "Ignore" (the word at the
+  cursor first); Enter sends, Shift+Enter is a new line
 - Updates itself: the release files from GitHub look for a new release
   daily and install it on `/update` (or `mothrix update`), checked against
   a signature; packages leave it to the package manager

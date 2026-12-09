@@ -158,6 +158,12 @@ pub enum Event {
         thread: Option<String>,
         text: String,
     },
+    /// What is marked in the message box's `text`: misspelled words and
+    /// what LanguageTool found, in order.
+    Checked {
+        text: String,
+        marks: Vec<Mark>,
+    },
     /// The versions of an edited message, the first as it was sent;
     /// none where they could not be loaded.
     EditHistory {
@@ -683,6 +689,15 @@ pub enum Action {
     UsedEmoji {
         emoji: String,
     },
+    /// The message box's text, typing having paused (so the word at the
+    /// cursor is finished too): answered with `checked`.
+    Check {
+        text: String,
+    },
+    /// Never mark this word again.
+    IgnoreWord {
+        word: String,
+    },
     /// The earlier versions of an edited message of the open
     /// conversation; answered with `edit_history`.
     EditHistory {
@@ -786,6 +801,8 @@ impl Action {
             | Self::UsedEmoji { .. }
             | Self::EditHistory { .. }
             | Self::Format { .. }
+            | Self::Check { .. }
+            | Self::IgnoreWord { .. }
             | Self::Theme { .. } => false,
         }
     }
@@ -827,7 +844,53 @@ pub enum Effect {
     },
     /// Count an emoji in the file of favourites.
     UsedEmoji(String),
+    /// Load the dictionaries of these languages, for [`View::set_speller`].
+    LoadSpelling(Vec<String>),
+    /// Ask the LanguageTool server about this text, for
+    /// [`View::grammar_result`] ([`View::grammar_access`] says where).
+    CheckGrammar(String),
+    /// Add this word to the file of words never marked (`words.txt`).
+    IgnoreWord(String),
 }
+
+/// Something marked in the message box: a word misspelled, or what
+/// LanguageTool found.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Mark {
+    /// Where it is in the text (UTF-16 units).
+    pub start: usize,
+    pub end: usize,
+    pub word: String,
+    /// What LanguageTool says is wrong; none for a misspelled word.
+    pub message: Option<String>,
+    /// What to put there instead, best first.
+    pub suggestions: Vec<String>,
+    /// A misspelled word, which can be ignored for good.
+    pub spelling: bool,
+}
+
+/// What checking the message box keeps.
+#[derive(Default)]
+struct Checking {
+    speller: Option<std::sync::Arc<dyn mothrix_core::spell::Speller>>,
+    /// Never marked (lower case).
+    ignored: HashSet<String>,
+    /// The box's text last checked.
+    last: Option<String>,
+    /// The text LanguageTool was last asked about, and the one its
+    /// findings (`grammar`) are for.
+    requested: Option<String>,
+    checked: Option<String>,
+    grammar: Vec<mothrix_core::model::GrammarMatch>,
+    /// Its last answer was an error (said once).
+    failed: bool,
+    /// The dictionaries were said to be missing.
+    told_missing: bool,
+}
+
+/// How many misspelled words get suggestions (each is a search of the
+/// dictionaries).
+const SUGGESTED: usize = 8;
 
 /// What the app was last told, to tell it only what changed.
 #[derive(Default)]
@@ -859,10 +922,16 @@ pub struct View {
     later: Vec<Command>,
     emoji_usage: emoji::Usage,
     theme: Palette,
-    /// Built-in and own themes.
+    /// The theme chosen, by name: one that other programs keep may come
+    /// only later ([`View::follow_themes`]), and the config keeps this.
+    chosen_theme: String,
+    /// Built-in and own themes, then the followed ones.
     themes: Vec<Palette>,
+    /// Built-in and own themes alone.
+    own_themes: Vec<Palette>,
     /// The spelling languages, for tidying what is typed for LanguageTool.
     dictionaries: Vec<String>,
+    checking: Checking,
     /// The settings of the rooms whose details came, by room key: what
     /// a change of them is checked against.
     room_settings: HashMap<String, RoomSettings>,
@@ -903,7 +972,13 @@ impl View {
         let mut view = Self {
             state,
             theme: config.palette(),
+            chosen_theme: if config.theme.trim().is_empty() {
+                config.palette().name.into_owned()
+            } else {
+                config.theme.clone()
+            },
             themes: config.all_themes().0,
+            own_themes: config.all_themes().0,
             dictionaries: config.dictionaries(),
             pictures: HashMap::new(),
             avatars: HashMap::new(),
@@ -918,6 +993,7 @@ impl View {
             later: Vec::new(),
             emoji_usage: emoji::Usage::default(),
             room_settings: HashMap::new(),
+            checking: Checking::default(),
         };
         // The app gets these with the snapshot.
         view.told.accounts = view.state.accounts.clone();
@@ -1018,9 +1094,218 @@ impl View {
         }
     }
 
-    /// The name of the theme in use, for the config file.
+    /// The dictionaries came (none: none of them is installed; `missing`
+    /// says which languages lack one).
+    pub fn set_speller(
+        &mut self,
+        speller: Option<std::sync::Arc<dyn mothrix_core::spell::Speller>>,
+        missing: Vec<String>,
+    ) {
+        if !missing.is_empty() && self.state.prefs.spellcheck && !self.checking.told_missing {
+            self.checking.told_missing = true;
+            self.notice(format!(
+                "No dictionary for {}: spelling is not checked in it.",
+                missing.join(", ")
+            ));
+        }
+        self.checking.speller = speller;
+        self.tell_checked();
+    }
+
+    /// The words never marked, from the file.
+    pub fn set_ignored_words(&mut self, words: HashSet<String>) {
+        self.checking.ignored = words;
+    }
+
+    /// Where LanguageTool is, as whom, in which languages, and the
+    /// variants it is to prefer.
+    pub fn grammar_access(&self) -> (mothrix_core::languagetool::Access, Vec<String>, String) {
+        let prefs = &self.state.prefs;
+        (
+            mothrix_core::languagetool::Access {
+                url: prefs.languagetool_url.clone(),
+                username: prefs.languagetool_username.clone(),
+                api_key: prefs.languagetool_api_key.clone(),
+            },
+            prefs.languagetool_languages.clone(),
+            mothrix_core::languagetool::preferred_variants(&prefs.dictionaries()),
+        )
+    }
+
+    fn languagetool_active(&self) -> bool {
+        self.state.prefs.spellcheck && !self.state.prefs.languagetool_url.trim().is_empty()
+    }
+
+    /// LanguageTool is to be asked about `text`: a server is set, and the
+    /// text is new, not empty and no command.
+    fn grammar_wanted(&mut self, text: &str) -> Option<Effect> {
+        if !self.languagetool_active() || text.trim().is_empty() || message::is_command(text) {
+            return None;
+        }
+        if self.checking.requested.as_deref() == Some(text) {
+            return None;
+        }
+        self.checking.requested = Some(text.to_owned());
+        Some(Effect::CheckGrammar(text.to_owned()))
+    }
+
+    /// LanguageTool's answer about `text`; an answer about anything but
+    /// the latest asked is dropped.
+    pub fn grammar_result(
+        &mut self,
+        text: String,
+        result: Result<Vec<mothrix_core::model::GrammarMatch>, String>,
+    ) {
+        if self.checking.requested.as_deref() != Some(text.as_str()) {
+            return;
+        }
+        match result {
+            Ok(found) => {
+                self.checking.grammar = found;
+                self.checking.checked = Some(text);
+                self.checking.failed = false;
+            }
+            Err(error) => {
+                // Said once; the dictionaries go on alone.
+                if !self.checking.failed {
+                    self.notice(format!(
+                        "LanguageTool: {error}. Spelling is checked here alone."
+                    ));
+                }
+                self.checking.failed = true;
+                self.checking.grammar.clear();
+                self.checking.checked = None;
+            }
+        }
+        self.tell_checked();
+    }
+
+    /// A word nobody need mark: ignored for good, or part of the name of
+    /// someone in the open room.
+    fn ignored_word(&self, word: &str) -> bool {
+        let lower = word.to_lowercase();
+        self.checking.ignored.contains(&lower)
+            || self.state.members.iter().any(|member| {
+                member
+                    .name
+                    .split_whitespace()
+                    .any(|part| part.to_lowercase() == lower)
+            })
+    }
+
+    /// Tell the screens what is marked in the text last checked:
+    /// LanguageTool's findings for the part it has seen, the dictionaries'
+    /// for what was typed since (or for all, without a server).
+    fn tell_checked(&mut self) {
+        let Some(text) = self.checking.last.clone() else {
+            return;
+        };
+        // Char ranges, LanguageTool's message and corrections, whether a
+        // word is misspelled.
+        struct Found {
+            start: usize,
+            end: usize,
+            message: Option<String>,
+            suggestions: Vec<String>,
+            spelling: bool,
+        }
+        let mut found: Vec<Found> = Vec::new();
+        if self.state.prefs.spellcheck {
+            let covered = match &self.checking.checked {
+                Some(checked) if self.languagetool_active() => {
+                    mothrix_core::languagetool::coverage(checked, &text)
+                }
+                _ => 0,
+            };
+            for grammar in &self.checking.grammar {
+                if grammar.end <= covered && !(grammar.spelling && self.ignored_word(&grammar.text))
+                {
+                    found.push(Found {
+                        start: grammar.start,
+                        end: grammar.end,
+                        message: Some(grammar.message.clone()),
+                        suggestions: grammar.replacements.iter().take(5).cloned().collect(),
+                        spelling: grammar.spelling,
+                    });
+                }
+            }
+            if let Some(speller) = self.checking.speller.clone() {
+                let words =
+                    // Asked once typing paused: the last word counts too.
+                    mothrix_core::spell::misspelled(&text, None, speller.as_ref(), &|word| {
+                        self.ignored_word(word)
+                    });
+                for (start, end) in words.into_iter().filter(|(start, _)| *start >= covered) {
+                    found.push(Found {
+                        start,
+                        end,
+                        message: None,
+                        suggestions: Vec::new(),
+                        spelling: true,
+                    });
+                }
+            }
+        }
+        found.sort_by_key(|mark| mark.start);
+        let chars: Vec<char> = text.chars().collect();
+        let mut suggested = 0;
+        let marks = found
+            .into_iter()
+            .filter(|mark| mark.start < mark.end && mark.end <= chars.len())
+            .map(
+                |Found {
+                     start,
+                     end,
+                     message,
+                     mut suggestions,
+                     spelling,
+                 }| {
+                    let word: String = chars[start..end].iter().collect();
+                    if message.is_none() && suggested < SUGGESTED {
+                        suggested += 1;
+                        if let Some(speller) = &self.checking.speller {
+                            suggestions = speller.suggest(&word).into_iter().take(5).collect();
+                        }
+                    }
+                    Mark {
+                        start: units_at(&text, start),
+                        end: units_at(&text, end),
+                        word,
+                        message,
+                        suggestions,
+                        spelling,
+                    }
+                },
+            )
+            .collect();
+        self.events.push(Event::Checked { text, marks });
+    }
+
+    /// The name of the theme chosen, for the config file (one followed
+    /// that is not there now stays chosen).
     pub fn theme_name(&self) -> &str {
-        &self.theme.name
+        &self.chosen_theme
+    }
+
+    /// The themes other programs keep (Omarchy's, the themes folder's,
+    /// `theme_files::all`), as they are now: offered after the own ones,
+    /// and the chosen one's colours follow them. A name a built-in or own
+    /// theme has is passed over.
+    pub fn follow_themes(&mut self, followed: Vec<Palette>) {
+        let mut themes = self.own_themes.clone();
+        for theme in followed {
+            if theme::find(&themes, &theme.name).is_none() {
+                themes.push(theme);
+            }
+        }
+        self.themes = themes;
+        if let Some(found) = theme::find(&self.themes, &self.chosen_theme)
+            && *found != self.theme
+        {
+            self.theme = found.clone();
+            // Names take the new colours.
+            self.tell_items();
+        }
     }
 
     fn open_entry(&self) -> Option<&RoomEntry> {
@@ -1261,6 +1546,20 @@ impl View {
                 return vec![Command::React { event_id, key }];
             }
             Action::UsedEmoji { emoji } => self.used_emoji(emoji),
+            Action::Check { text } => {
+                if let Some(effect) = self.grammar_wanted(&text) {
+                    self.effects.push(effect);
+                }
+                self.checking.last = Some(text);
+                self.tell_checked();
+            }
+            Action::IgnoreWord { word } => {
+                let word = word.trim().to_lowercase();
+                if !word.is_empty() && self.checking.ignored.insert(word.clone()) {
+                    self.effects.push(Effect::IgnoreWord(word));
+                }
+                self.tell_checked();
+            }
             Action::EditHistory { event_id } => {
                 if let Some(room_id) = self.state.open_room.clone() {
                     return vec![Command::EditHistory { room_id, event_id }];
@@ -1283,6 +1582,7 @@ impl View {
             Action::Theme { name } => {
                 if let Some(found) = theme::find(&self.themes, &name) {
                     self.theme = found.clone();
+                    self.chosen_theme = found.name.to_string();
                     self.state.config_dirty = true;
                     // Names take the new theme's colours.
                     self.tell_items();
@@ -1689,6 +1989,7 @@ impl View {
             }
             Action::SetPref { name, value } => {
                 let room_events = self.state.prefs.room_events;
+                let dictionaries = self.state.prefs.dictionaries();
                 match self.state.set_pref(&name, value, &self.dictionaries) {
                     Ok(changed) => {
                         // Join and leave lines come or go.
@@ -1698,6 +1999,13 @@ impl View {
                         if changed.pictures_off {
                             self.pictures.clear();
                         }
+                        if dictionaries != self.state.prefs.dictionaries() {
+                            self.checking.told_missing = false;
+                            self.effects
+                                .push(Effect::LoadSpelling(self.state.prefs.dictionaries()));
+                        }
+                        // Checked again as the settings are now.
+                        self.tell_checked();
                         let mut commands = self.ask_avatars();
                         if changed.stop_typing {
                             commands.push(Command::Typing(false));
@@ -2428,6 +2736,155 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_theme_another_program_keeps_follows_it_and_stays_chosen() {
+        let config = Config {
+            theme: "omarchy".into(),
+            ..Config::default()
+        };
+        let mut view = view_with(&config);
+        // Not there yet: the default colours, the choice kept for the config.
+        assert_eq!(view.theme, theme::default_palette());
+        assert_eq!(view.theme_name(), "omarchy");
+        let omarchy = |accent: u8| Palette {
+            name: "omarchy".into(),
+            accent: theme::Rgb(accent, 0, 0),
+            ..theme::default_palette()
+        };
+        view.follow_themes(vec![omarchy(1)]);
+        assert_eq!(view.theme, omarchy(1));
+        assert!(view.settings().themes.contains(&"omarchy".to_owned()));
+        // Omarchy changes its theme: the colours follow.
+        view.follow_themes(vec![omarchy(2)]);
+        assert_eq!(view.theme.accent, theme::Rgb(2, 0, 0));
+        // A followed theme does not take a built-in one's name.
+        let nord = Palette {
+            name: "Nord".into(),
+            ..omarchy(3)
+        };
+        view.follow_themes(vec![nord]);
+        let names = view.settings().themes;
+        assert_eq!(
+            names
+                .iter()
+                .filter(|name| name.eq_ignore_ascii_case("nord"))
+                .count(),
+            1
+        );
+    }
+
+    /// The marks of the last `checked` event, as (word, suggestions, message).
+    fn marks(view: &mut View) -> Vec<(String, Vec<String>, Option<String>)> {
+        view.take_events()
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::Checked { marks, .. } => Some(marks),
+                _ => None,
+            })
+            .expect("checked")
+            .into_iter()
+            .map(|mark| (mark.word, mark.suggestions, mark.message))
+            .collect()
+    }
+
+    #[test]
+    fn the_message_box_is_checked_with_the_dictionaries_and_a_word_can_be_ignored() {
+        let mut view = view();
+        view.state.prefs.spellcheck = true;
+        view.set_speller(
+            Some(std::sync::Arc::new(mothrix_core::spell::Words(&[
+                "hello", "there", "help",
+            ]))),
+            Vec::new(),
+        );
+        view.act(Action::Check {
+            text: "🦋 helo there ".into(),
+        });
+        assert_eq!(
+            marks(&mut view),
+            [(
+                "helo".to_owned(),
+                vec!["hello".to_owned(), "help".to_owned()],
+                None
+            )]
+        );
+        // Where it is, in the app's units: the butterfly is two.
+        view.act(Action::Check {
+            text: "🦋 helo there ".into(),
+        });
+        let checked = view
+            .take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Checked { marks, .. } => Some(marks),
+                _ => None,
+            });
+        assert_eq!(checked.unwrap()[0].start, 3);
+        view.act(Action::IgnoreWord {
+            word: "Helo".into(),
+        });
+        assert!(
+            view.take_effects()
+                .contains(&Effect::IgnoreWord("helo".into()))
+        );
+        assert!(marks(&mut view).is_empty());
+        // The last word, with no space after it, counts too: typing paused.
+        view.act(Action::Check {
+            text: "hello thre".into(),
+        });
+        assert_eq!(marks(&mut view)[0].0, "thre");
+        // Spelling off: nothing marked.
+        view.act(Action::SetPref {
+            name: "spellcheck".into(),
+            value: serde_json::json!(false),
+        });
+        view.act(Action::Check {
+            text: "wrnog".into(),
+        });
+        assert!(marks(&mut view).is_empty());
+    }
+
+    #[test]
+    fn languagetool_is_asked_about_new_text_and_its_findings_are_marked() {
+        use mothrix_core::model::GrammarMatch;
+        let mut view = view();
+        view.state.prefs.spellcheck = true;
+        view.act(Action::SetPref {
+            name: "languagetool_url".into(),
+            value: serde_json::json!("http://lt.local"),
+        });
+        view.take_effects();
+        let text = "He go home. ";
+        view.act(Action::Check { text: text.into() });
+        assert_eq!(view.take_effects(), [Effect::CheckGrammar(text.into())]);
+        // The same text again is not asked again.
+        view.act(Action::Check { text: text.into() });
+        assert!(view.take_effects().is_empty());
+        view.grammar_result(
+            text.into(),
+            Ok(vec![GrammarMatch {
+                start: 3,
+                end: 5,
+                text: "go".into(),
+                message: "Use “goes”.".into(),
+                replacements: vec!["goes".into()],
+                spelling: false,
+            }]),
+        );
+        assert_eq!(
+            marks(&mut view),
+            [(
+                "go".to_owned(),
+                vec!["goes".to_owned()],
+                Some("Use “goes”.".to_owned())
+            )]
+        );
+        // An answer about an older text is dropped.
+        view.grammar_result("He".into(), Ok(Vec::new()));
+        assert!(view.take_events().is_empty());
+    }
+
+    #[test]
     fn a_format_applies_to_the_selection_in_the_apps_units() {
         let mut view = view();
         // "🦋" is two UTF-16 units and one char.
@@ -2971,12 +3428,33 @@ mod tests {
                 start: 6,
                 end: 11,
             },
+            Event::Checked {
+                text: "He go hom".into(),
+                marks: vec![
+                    Mark {
+                        start: 3,
+                        end: 5,
+                        word: "go".into(),
+                        message: Some("Use “goes”.".into()),
+                        suggestions: vec!["goes".into()],
+                        spelling: false,
+                    },
+                    Mark {
+                        start: 6,
+                        end: 9,
+                        word: "hom".into(),
+                        message: None,
+                        suggestions: vec!["home".into(), "hum".into()],
+                        spelling: true,
+                    },
+                ],
+            },
         ]);
         // Every kind of event has to be among them. A new variant does
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its decoding in
         // `ios/App/Models.swift`).
-        const KINDS: usize = 27;
+        const KINDS: usize = 28;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -3005,6 +3483,7 @@ mod tests {
             Event::Notify { .. } => 24,
             Event::EditHistory { .. } => 25,
             Event::Formatted { .. } => 26,
+            Event::Checked { .. } => 27,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(

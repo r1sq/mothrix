@@ -16,6 +16,7 @@ import { RoomList } from "../ui/src/RoomList";
 import { Welcome } from "../ui/src/Settings";
 import { followOpened, lasting, Notice, type Page, page, showRecoveryKey, tellWentBack } from "../ui/src/Shell";
 import { followTheme } from "../ui/src/theme";
+import { Asking } from "../ui/src/Ask";
 import { desktopBack } from "../ui/src/Page";
 import { VerifySheet } from "../ui/src/Verify";
 
@@ -156,6 +157,7 @@ function Desktop() {
       }
       <VerifySheet />
       <Notice class="right-4 bottom-4 w-[420px]" />
+      <Asking />
     </View>
   );
 }

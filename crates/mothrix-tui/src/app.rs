@@ -445,8 +445,14 @@ pub struct App {
     pub grammar_marks: Vec<(usize, usize)>,
     /// Lowercase words never to mark as misspelled.
     pub ignored_words: HashSet<String>,
-    /// (text, cursor, enabled) the current marks were computed for.
-    spell_key: Option<(String, usize, bool)>,
+    /// (text, cursor, enabled, typing paused) the current marks were
+    /// computed for.
+    spell_key: Option<(String, usize, bool, bool)>,
+    /// Typing paused since the text last changed: the word at the cursor
+    /// is checked too ([`App::spelling_paused`]).
+    spell_paused: bool,
+    /// The text changed: the main loop is to say when typing pauses.
+    spell_wait: bool,
     /// Where the message box text was drawn, for click-to-place-cursor.
     pub composer_text_area: Rect,
     pub composer_first_row: usize,
@@ -537,6 +543,8 @@ impl App {
             grammar_marks: Vec::new(),
             ignored_words: HashSet::new(),
             spell_key: None,
+            spell_paused: false,
+            spell_wait: false,
             composer_text_area: Rect::default(),
             composer_first_row: 0,
             focus: Focus::Sidebar,

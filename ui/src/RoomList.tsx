@@ -6,6 +6,7 @@
 
 import { Canvas, computed, List, Path2D, safeAreaInsets, Text, View } from "nsh";
 import { AlertDialog, Avatar } from "nsh/base";
+import { ask } from "./Ask";
 import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line, type Room } from "./bridge";
 import { ItemMenu } from "./Menu";
 import { Page } from "./Page";
@@ -205,17 +206,14 @@ async function moveToSection(room: string, name: string) {
   if (answer.action?.startsWith("to:")) act("move_to_section", { room, section: answer.action.slice(3) });
   if (answer.action === "none") act("move_to_section", { room, section: null });
   if (answer.action === "new") {
-    const typed = await AlertDialog.show({
+    const section = await ask({
       title: "New section",
       description: "A subsection is named Parent/Child.",
-      input: { placeholder: "Its name", required: true },
-      actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "ok", label: "Move", role: "default" },
-      ],
+      placeholder: "Its name",
+      ok: "Move",
+      required: true,
     });
-    const section = typed.value?.trim();
-    if (typed.action === "ok" && section) act("move_to_section", { room, section });
+    if (section) act("move_to_section", { room, section });
   }
 }
 
@@ -272,16 +270,8 @@ async function startNew() {
     join: ["Join", "#room:server or a link"],
   };
   const [title, placeholder] = prompts[what.action];
-  const typed = await AlertDialog.show({
-    title,
-    input: { placeholder, required: true },
-    actions: [
-      { id: "cancel", label: "Cancel", role: "cancel" },
-      { id: "ok", label: "OK", role: "default" },
-    ],
-  });
-  const value = typed.value?.trim();
-  if (typed.action !== "ok" || !value) return;
+  const value = await ask({ title, placeholder, required: true });
+  if (!value) return;
   if (what.action === "dm") act("start_dm", { account, user_id: value });
   if (what.action === "room") act("create_room", { account, name: value });
   if (what.action === "join") act("join", { account, target: value });

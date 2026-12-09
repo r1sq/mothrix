@@ -765,26 +765,27 @@ impl App {
         else {
             return 0;
         };
-        let now: Vec<char> = text.chars().collect();
-        let then: Vec<char> = checked.chars().collect();
-        let mut prefix = now.iter().zip(&then).take_while(|(a, b)| a == b).count();
-        let word_goes_on = |chars: &[char]| chars.get(prefix).is_some_and(|c| !c.is_whitespace());
-        if word_goes_on(&now) || word_goes_on(&then) {
-            while prefix > 0 && !now[prefix - 1].is_whitespace() {
-                prefix -= 1;
-            }
-        }
-        prefix
+        crate::languagetool::coverage(checked, text)
     }
 
     // -- marking mistakes -----------------------------------------------------
 
     /// Re-check the message box if its text or cursor changed.
     pub(super) fn refresh_spelling(&mut self) {
+        // A new text: typing goes on, the word at the cursor waits.
+        if self
+            .spell_key
+            .as_ref()
+            .is_some_and(|old| old.0 != self.composer.text())
+        {
+            self.spell_paused = false;
+            self.spell_wait = true;
+        }
         let key = (
             self.composer.text().to_owned(),
             self.composer.cursor(),
             self.state.prefs.spellcheck,
+            self.spell_paused,
         );
         if self.spell_key.as_ref() == Some(&key) {
             return;
@@ -819,7 +820,8 @@ impl App {
         }
         let speller = self.speller.clone();
         if let Some(speller) = &speller {
-            let local = spell::misspelled(&text, cursor, speller.as_ref(), &|word| {
+            let typing = (!self.spell_paused).then_some(cursor);
+            let local = spell::misspelled(&text, typing, speller.as_ref(), &|word| {
                 self.is_ignored_word(word)
             });
             self.misspelled
@@ -880,6 +882,16 @@ impl App {
                 })
             }
         };
+    }
+
+    /// Typing paused (the main loop's timer, after [`Effect::SpellingPause`]):
+    /// the word at the cursor is checked too, and its corrections offered
+    /// where it is misspelled, as LanguageTool's answer does.
+    pub fn spelling_paused(&mut self) {
+        if !self.spell_paused {
+            self.spell_paused = true;
+            self.refresh_spelling();
+        }
     }
 
     /// Whether a correction was chosen with the arrow keys (until then
@@ -1298,6 +1310,26 @@ mod tests {
         assert!(!app.spelling_rows().is_empty());
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(&commands[..], [Command::Send { text, .. }] if text == "teh"));
+    }
+
+    #[test]
+    fn the_word_being_typed_is_marked_with_its_corrections_once_typing_pauses() {
+        let mut app = spelling();
+        type_text(&mut app, "hello thre");
+        // Still being typed: left alone, and the pause is asked for.
+        assert!(app.misspelled.is_empty());
+        assert!(
+            app.take_effects()
+                .iter()
+                .any(|e| matches!(e, Effect::SpellingPause))
+        );
+        app.spelling_paused();
+        assert_eq!(app.misspelled, [(6, 10)]);
+        // The cursor is at its end: its corrections are offered.
+        assert!(!app.spelling_rows().is_empty());
+        // Typing on: it waits again.
+        type_text(&mut app, "e");
+        assert!(app.misspelled.is_empty());
     }
 
     #[test]

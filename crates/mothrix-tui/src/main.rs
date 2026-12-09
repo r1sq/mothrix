@@ -1255,6 +1255,8 @@ async fn run_tui(
     let grammar_http = Config::http_client_at(&paths.config_file);
     let grammar_variants = languagetool::preferred_variants(&languages);
     let mut grammar_due: Option<(String, tokio::time::Instant)> = None;
+    // When typing counts as paused, for spelling.
+    let mut spelling_due: Option<tokio::time::Instant> = None;
     load_spelling(languages.clone(), &speller_tx);
 
     // Signing in from the accounts dialog: progress lines, then the result.
@@ -1423,6 +1425,13 @@ async fn run_tui(
                     Vec::new()
                 }
                 _ = tokio::time::sleep_until(
+                    spelling_due.unwrap_or_else(tokio::time::Instant::now)
+                ), if spelling_due.is_some() => {
+                    spelling_due = None;
+                    app.spelling_paused();
+                    Vec::new()
+                }
+                _ = tokio::time::sleep_until(
                     grammar_due.as_ref().map(|due| due.1).unwrap_or_else(tokio::time::Instant::now)
                 ), if grammar_due.is_some() => {
                     if let Some((text, _)) = grammar_due.take() {
@@ -1526,6 +1535,9 @@ async fn run_tui(
                         let due = tokio::time::Instant::now() + Duration::from_millis(700);
                         grammar_due = Some((text, due));
                     }
+                    Effect::SpellingPause => {
+                        spelling_due = Some(tokio::time::Instant::now() + Duration::from_millis(700));
+                    }
                     Effect::IgnoreWord(word) => remember_words(paths, &[word]),
                     Effect::LoadSpelling(languages) => load_spelling(languages, &speller_tx),
                     Effect::DownloadDictionary(language) => {
@@ -1619,6 +1631,7 @@ fn snapshot_effects(
             | Effect::InstallUpdate(_)
             | Effect::Copy(_)
             | Effect::CheckGrammar(_)
+            | Effect::SpellingPause
             | Effect::IgnoreWord(_)
             | Effect::LoadSpelling(_)
             | Effect::DownloadDictionary(_)

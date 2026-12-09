@@ -560,6 +560,16 @@ enum Request {
         /// `Ok(Some(..))`: removed, but still signed in on the server.
         result: Result<Option<String>, String>,
     },
+    /// The themes other programs keep changed (the desktop's only).
+    Themes(Vec<mothrix_core::theme::Palette>),
+    /// The dictionaries loaded (none: none installed), and the languages
+    /// that have none.
+    Speller(Option<Arc<dyn mothrix_core::spell::Speller>>, Vec<String>),
+    /// LanguageTool's answer about a text.
+    Grammar {
+        text: String,
+        result: Result<Vec<mothrix_core::model::GrammarMatch>, String>,
+    },
     /// A notification's action in a room (its key), while the app runs;
     /// `done` hears how it went.
     Respond {
@@ -607,6 +617,31 @@ fn emit(listener: &dyn Listener, event: &impl serde::Serialize) {
     }
 }
 
+/// The themes other programs keep, as they are now; what could not be
+/// read goes to the log.
+fn followed_themes() -> Vec<mothrix_core::theme::Palette> {
+    let (themes, problems) = mothrix_core::theme_files::all();
+    for problem in problems {
+        tracing::warn!(%problem, "a followed theme");
+    }
+    themes
+}
+
+/// Omarchy or a desktop's theming sets another theme: its colours follow
+/// (looked at every two seconds, as the terminal does: a look is a few
+/// file lookups).
+async fn watch_themes(requests: Requests) {
+    let mut seen = mothrix_core::theme_files::stamp();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let stamp = mothrix_core::theme_files::stamp();
+        if stamp != seen {
+            seen = stamp;
+            requests.ask(Request::Themes(followed_themes()));
+        }
+    }
+}
+
 fn config_file() -> Option<PathBuf> {
     Paths::for_profile("default")
         .ok()
@@ -634,6 +669,13 @@ async fn run(
     let (mut accounts, list) = accounts::spawn(clients);
     let mut view = View::new(list, problems, &config);
     view.set_emoji_usage(mothrix_core::emoji::Usage::load());
+    if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
+        view.follow_themes(followed_themes());
+        tokio::spawn(watch_themes(requests.clone()));
+        // Spelling as in the terminal: its dictionaries, its ignored words.
+        view.set_ignored_words(ignored_words());
+        load_spelling(config.prefs.dictionaries(), &requests);
+    }
     // Who waits for the accounts to stop syncing ([`Request::Pause`]).
     let mut pausing: Vec<std::sync::mpsc::Sender<()>> = Vec::new();
     // Sign-ins and removals under way: they work on the stores too.
@@ -692,6 +734,18 @@ async fn run(
                         Vec::new()
                     }
                     Request::Clicked(room) => view.notification_clicked(room),
+                    Request::Themes(themes) => {
+                        view.follow_themes(themes);
+                        Vec::new()
+                    }
+                    Request::Speller(speller, missing) => {
+                        view.set_speller(speller, missing);
+                        Vec::new()
+                    }
+                    Request::Grammar { text, result } => {
+                        view.grammar_result(text, result);
+                        Vec::new()
+                    }
                     Request::SignIn(event) => {
                         if matches!(event, mothrix_core::accounts::SignInEvent::Done { .. }) {
                             busy = busy.saturating_sub(1);
@@ -806,7 +860,82 @@ fn carry_out(
             }
         },
         Effect::UsedEmoji(emoji) => mothrix_core::emoji::Usage::store(&emoji),
+        // The iPhone has its own spelling, and no dictionaries.
+        Effect::LoadSpelling(languages) => {
+            if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
+                load_spelling(languages, requests);
+            }
+        }
+        Effect::CheckGrammar(text) => {
+            let (access, languages, variants) = view.grammar_access();
+            let http = config_file()
+                .map(|file| Config::http_client_at(&file))
+                .unwrap_or_default();
+            let requests = requests.clone();
+            tokio::spawn(async move {
+                let result = mothrix_core::languagetool::check_in(
+                    &http, &access, &text, &languages, &variants,
+                )
+                .await;
+                requests.ask(Request::Grammar { text, result });
+            });
+        }
+        Effect::IgnoreWord(word) => remember_word(&word),
     }
+}
+
+/// Where the words never marked are kept: the terminal's file.
+fn words_file() -> Option<PathBuf> {
+    config_file().map(|file| file.with_file_name("words.txt"))
+}
+
+fn ignored_words() -> std::collections::HashSet<String> {
+    words_file()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .unwrap_or_default()
+        .lines()
+        .map(|word| word.trim().to_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn remember_word(word: &str) {
+    use std::io::Write;
+    let Some(file) = words_file() else { return };
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .and_then(|mut out| writeln!(out, "{word}"));
+    if let Err(error) = written {
+        tracing::warn!(%error, "could not keep an ignored word");
+    }
+}
+
+/// Load the dictionaries of `languages` in the background (German is
+/// large); they come back as [`Request::Speller`].
+fn load_spelling(languages: Vec<String>, requests: &Requests) {
+    use mothrix_core::spell;
+    let requests = requests.clone();
+    tokio::task::spawn_blocking(move || {
+        let request = match spell::load(&languages, &spell::dictionary_dirs()) {
+            Ok(loaded) => {
+                let missing = loaded.missing().to_vec();
+                Request::Speller(Some(Arc::new(loaded)), missing)
+            }
+            Err(error) => match error.downcast_ref::<spell::NoneInstalled>() {
+                Some(spell::NoneInstalled(missing)) => Request::Speller(None, missing.clone()),
+                None => {
+                    tracing::warn!(%error, "the dictionaries could not be loaded");
+                    Request::Speller(None, Vec::new())
+                }
+            },
+        };
+        requests.ask(request);
+    });
 }
 
 /// The file the app read, on disk under its own name, for sending.

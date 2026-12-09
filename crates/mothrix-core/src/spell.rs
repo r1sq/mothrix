@@ -343,13 +343,14 @@ fn is_word_char(c: char) -> bool {
 /// Character ranges (start, end; end exclusive) of the misspelled words in
 /// `text`.
 ///
-/// Left alone: the word still being typed (the one touching `cursor`),
-/// words inside links, `code`, mentions and anything with digits, single
+/// Left alone: the word still being typed (the last one, with `cursor`
+/// right behind it; `None` once typing paused: then it counts too, as
+/// LanguageTool's answer, asked after a pause, does), words inside links, `code`, mentions and anything with digits, single
 /// letters, and whole `/commands` (except the text of `/me`). `ignore`
 /// decides about words the user or the room vouches for (names).
 pub fn misspelled(
     text: &str,
-    cursor: usize,
+    cursor: Option<usize>,
     speller: &dyn Speller,
     ignore: &dyn Fn(&str) -> bool,
 ) -> Vec<(usize, usize)> {
@@ -413,7 +414,7 @@ pub fn misspelled(
             let word: String = chars[start..end].iter().collect();
             // Only the last word, with the cursor right behind it, counts as
             // unfinished; a word the cursor merely touches stays marked.
-            let being_typed = cursor == end && end == chars.len();
+            let being_typed = cursor == Some(end) && end == chars.len();
             if end - start < 2 || being_typed || ignore(&word) {
                 continue;
             }
@@ -454,7 +455,7 @@ mod tests {
 
     fn flagged(text: &str, cursor: usize) -> Vec<String> {
         let chars: Vec<char> = text.chars().collect();
-        misspelled(text, cursor, &KNOWN, &|word| word == "Okafor")
+        misspelled(text, Some(cursor), &KNOWN, &|word| word == "Okafor")
             .into_iter()
             .map(|(start, end)| chars[start..end].iter().collect())
             .collect()
@@ -475,7 +476,10 @@ mod tests {
     #[test]
     fn misspelled_words_are_found_with_their_position() {
         let text = "hello thre, this is fnie";
-        assert_eq!(misspelled(text, 0, &KNOWN, &|_| false), [(6, 10), (20, 24)]);
+        assert_eq!(
+            misspelled(text, Some(0), &KNOWN, &|_| false),
+            [(6, 10), (20, 24)]
+        );
         assert_eq!(flagged(text, 0), ["thre", "fnie"]);
     }
 
@@ -483,6 +487,8 @@ mod tests {
     fn the_word_being_typed_is_left_alone_until_it_is_finished() {
         assert!(flagged("hello thr", 9).is_empty());
         assert_eq!(flagged("hello thr ", 10), ["thr"]);
+        // Typing paused: it counts.
+        assert_eq!(misspelled("hello thr", None, &KNOWN, &|_| false), [(6, 9)]);
     }
 
     #[test]

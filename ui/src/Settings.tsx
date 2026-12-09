@@ -6,6 +6,7 @@
 import { Clipboard, effect, host, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
 import { act, accounts, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type Problem } from "./bridge";
+import { ask } from "./Ask";
 import { Page } from "./Page";
 import { colorOf, header } from "./theme";
 
@@ -60,16 +61,14 @@ async function accountActions(account: Account, index: number) {
   if (answer.action === "backup") act("backup", { account: index, renew: false });
   if (answer.action === "renew") act("backup", { account: index, renew: true });
   if (answer.action === "recover") {
-    const entered = await AlertDialog.show({
+    const key = await ask({
       title: "Recovery key",
       description: "With it, this device reads the messages from before it was signed in.",
-      input: { placeholder: "EsTc 5Sv9 …", required: true },
-      actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "ok", label: "Use key", role: "default" },
-      ],
+      placeholder: "EsTc 5Sv9 …",
+      ok: "Use key",
+      required: true,
     });
-    if (entered.action === "ok" && entered.value) act("recover", { account: index, key: entered.value.trim() });
+    if (key) act("recover", { account: index, key });
   }
 }
 
@@ -184,16 +183,8 @@ async function sectionActions(name: string, index: number, count: number) {
   if (answer.action === "up") act("move_section", { name, down: false });
   if (answer.action === "down") act("move_section", { name, down: true });
   if (answer.action === "rename") {
-    const typed = await AlertDialog.show({
-      title: "Rename section",
-      input: { placeholder: "Its name", defaultValue: name, required: true },
-      actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "ok", label: "Rename", role: "default" },
-      ],
-    });
-    const to = typed.value?.trim();
-    if (typed.action === "ok" && to && to !== name) act("rename_section", { from: name, to });
+    const to = await ask({ title: "Rename section", placeholder: "Its name", value: name, ok: "Rename", required: true });
+    if (to && to !== name) act("rename_section", { from: name, to });
   }
   if (answer.action === "remove") {
     const sure = await AlertDialog.show({
@@ -247,7 +238,46 @@ const switches: [string, string][] = [
   ["mixed_list", "Rooms and people together"],
   ["link_previews", "Link previews"],
   ["unread_pinned", "Pinned rooms in the unread view"],
+  // The desktop's only: the iPhone app comes from the App Store.
+  ["updates", "Look for updates"],
 ];
+
+/** The switches only the desktop has. */
+const desktopOnly = ["notification_text", "updates"];
+
+/** Lines after which a long message folds; 0: never. */
+const foldAfter = [0, 5, 10, 15, 20, 30, 50];
+
+/** A setting written in words: its value, or "none"; a press asks for
+ * another (empty: none). `secret`: shown as set or not, never itself. */
+function TextSetting(props: { name: string; label: string; placeholder: string; description?: string; secret?: boolean; list?: boolean; last?: boolean }) {
+  const value = () => {
+    const raw = settings()?.prefs[props.name];
+    return Array.isArray(raw) ? raw.join(", ") : String(raw ?? "");
+  };
+  const change = async () => {
+    const typed = await ask({
+      title: props.label,
+      description: props.description,
+      placeholder: props.placeholder,
+      value: props.secret ? "" : value(),
+    });
+    if (typed === null) return;
+    const given = props.list ? typed.split(/[\s,]+/).filter(Boolean) : typed;
+    act("set_pref", { name: props.name, value: given });
+  };
+  return () => {
+    const shown = value();
+    return (
+      <Row
+        label={props.label}
+        value={shown ? (props.secret ? "set" : shown) : "none"}
+        onPress={() => void change()}
+        last={props.last}
+      />
+    );
+  };
+}
 
 const sortModes: [string, string][] = [
   ["recent", "Newest first"],
@@ -358,7 +388,7 @@ export function SettingsPage() {
         <Group title="Chats">
           {() =>
             switches
-              .filter(([key]) => key !== "notification_text" || onDesktop())
+              .filter(([key]) => !desktopOnly.includes(key) || onDesktop())
               .map(([key, label], index, shown) => (
               <Row label={label} last={index === shown.length - 1}>
                 <Switch
@@ -372,6 +402,69 @@ export function SettingsPage() {
               </Row>
             ))
           }
+        </Group>
+        <Group title="Messages" footer="Pictures: those sent into a chat, and link previews' pictures; off, a picture is a file to open.">
+          {() => (
+            <Row label="Pictures in chats">
+              <Switch
+                checked={prefs()?.images !== "off"}
+                onChange={() => act("set_pref", { name: "images", value: prefs()?.images === "off" ? "auto" : "off" })}
+                accessibilityLabel="Pictures in chats"
+                hitSlop={8}
+                trackClass="w-[51px] h-[31px] rounded-full p-[2px] bg-muted checked:bg-primary transition-colors duration-200"
+                thumbClass="w-[27px] h-[27px] rounded-full bg-white shadow-sm checked:translate-x-5 transition-transform duration-200"
+              />
+            </Row>
+          )}
+          {() => {
+            const lines = Number(prefs()?.long_messages ?? 15);
+            return (
+              <Row
+                label="Long messages"
+                value={lines ? `folded after ${lines} lines` : "in full"}
+                onPress={async () => {
+                  const answer = await AlertDialog.show({
+                    title: "Long messages",
+                    description: "Folded after so many lines, with Show more under them.",
+                    presentation: "actionSheet",
+                    actions: [
+                      ...foldAfter.map((n) => ({ id: String(n), label: n ? `After ${n} lines` : "Never: in full" })),
+                      { id: "cancel", label: "Cancel", role: "cancel" as const },
+                    ],
+                  });
+                  if (answer.action && answer.action !== "cancel") act("set_pref", { name: "long_messages", value: Number(answer.action) });
+                }}
+                last
+              />
+            );
+          }}
+        </Group>
+        <Group
+          title="Writing"
+          footer={`${onDesktop() ? "Spelling: the dictionaries the settings name, else your system's language and US English." : "Spelling: the iPhone's own, as you type."} LanguageTool: a server you name checks grammar and style; what you write is sent to it.`}
+        >
+          {() => (
+            <Row label="Check spelling">
+              <Switch
+                checked={!!prefs()?.spellcheck}
+                onChange={() => toggle("spellcheck")}
+                accessibilityLabel="Check spelling"
+                hitSlop={8}
+                trackClass="w-[51px] h-[31px] rounded-full p-[2px] bg-muted checked:bg-primary transition-colors duration-200"
+                thumbClass="w-[27px] h-[27px] rounded-full bg-white shadow-sm checked:translate-x-5 transition-transform duration-200"
+              />
+            </Row>
+          )}
+          {onDesktop() ? (
+            <TextSetting name="spell_languages" label="Dictionaries" placeholder="de_DE, en_US" list description="The Hunspell dictionaries to check with, by language and country. None: your system's language and US English." />
+          ) : null}
+          <TextSetting name="languagetool_url" label="LanguageTool server" placeholder="https://lt.example.org" description="Its address; none: no grammar checking." />
+          <TextSetting name="languagetool_languages" label="LanguageTool languages" placeholder="de-DE, en-US" list description="Each sentence keeps the language that fits it. None: the server finds one per message." />
+          <TextSetting name="languagetool_username" label="LanguageTool account" placeholder="you@example.org" description="The paid service's e-mail; none for your own server." />
+          <TextSetting name="languagetool_api_key" label="LanguageTool API key" placeholder="API key" secret last />
+        </Group>
+        <Group title="Connection" footer="For networks without a direct way out. None: the system's (HTTPS_PROXY and the others), else direct. Used from the next start.">
+          <TextSetting name="proxy" label="Proxy" placeholder="http://proxy:3128 or socks5://…" last />
         </Group>
         {onDesktop() ? null : (
           <Group title="Look" footer="The SwiftUI screens of mothrix 0.4, in the terminal's style.">

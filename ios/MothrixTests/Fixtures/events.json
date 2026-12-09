@@ -934,5 +934,32 @@
     "start": 6,
     "text": "say **hello**",
     "type": "formatted"
+  },
+  {
+    "marks": [
+      {
+        "end": 5,
+        "message": "Use “goes”.",
+        "spelling": false,
+        "start": 3,
+        "suggestions": [
+          "goes"
+        ],
+        "word": "go"
+      },
+      {
+        "end": 9,
+        "message": null,
+        "spelling": true,
+        "start": 6,
+        "suggestions": [
+          "home",
+          "hum"
+        ],
+        "word": "hom"
+      }
+    ],
+    "text": "He go hom",
+    "type": "checked"
   }
 ]

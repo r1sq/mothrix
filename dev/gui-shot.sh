@@ -10,7 +10,7 @@
 #   dev/gui-shot.sh wait:20 shot:list click:200,300 wait:3 shot:room
 #
 # Steps: wait:<seconds>, shot:<name>, click:<x>,<y>, rclick:<x>,<y> (the
-# right button), key:<xdotool key>, type:<text>, windows:<label> (the
+# right button), scroll:<x>,<y>,<notches> (the wheel, down), key:<xdotool key>, type:<text>, windows:<label> (the
 # visible windows' names into target/dev/gui-windows.log).
 # MOTHRIX_GUI=target/release/mothrix-gui: that one program (dev/gui-build.sh)
 # instead of nsh's development host.
@@ -60,6 +60,7 @@ for step in "$@"; do
     wait:*) sleep "${step#wait:}" ;;
     click:*) xy=${step#click:}; xdotool mousemove "${xy%,*}" "${xy#*,}" click 1 ;;
     rclick:*) xy=${step#rclick:}; xdotool mousemove "${xy%,*}" "${xy#*,}" click 3 ;;
+    scroll:*) at=${step#scroll:}; xy=${at%,*}; xdotool mousemove "${xy%,*}" "${xy#*,}" click --repeat "${at##*,}" --delay 30 5 ;;
     windows:*) { echo "== ${step#windows:}"
         for w in $(xdotool search --onlyvisible --name '' 2>/dev/null); do
           echo "$(xdotool getwindowname "$w") pid=$(xdotool getwindowpid "$w" 2>/dev/null)"

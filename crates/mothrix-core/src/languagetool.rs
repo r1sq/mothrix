@@ -121,6 +121,22 @@ pub fn parse_languages(typed: &str, variants: &str) -> Vec<String> {
     languages
 }
 
+/// How many leading characters of `text` an answer for `checked` still
+/// describes: the part unchanged since, minus a word that was changed at
+/// its end.
+pub fn coverage(checked: &str, text: &str) -> usize {
+    let now: Vec<char> = text.chars().collect();
+    let then: Vec<char> = checked.chars().collect();
+    let mut prefix = now.iter().zip(&then).take_while(|(a, b)| a == b).count();
+    let word_goes_on = |chars: &[char]| chars.get(prefix).is_some_and(|c| !c.is_whitespace());
+    if word_goes_on(&now) || word_goes_on(&then) {
+        while prefix > 0 && !now[prefix - 1].is_whitespace() {
+            prefix -= 1;
+        }
+    }
+    prefix
+}
+
 /// Char ranges of the sentences (and lines) of `text`.
 fn sentences(text: &str) -> Vec<(usize, usize)> {
     let chars: Vec<char> = text.chars().collect();

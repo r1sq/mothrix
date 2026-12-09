@@ -10,6 +10,7 @@ import { accounts, start, started } from "./src/bridge";
 import { RoomList } from "./src/RoomList";
 import { Welcome } from "./src/Settings";
 import { followOpened, Notice, type Page, page, showRecoveryKey, tellWentBack } from "./src/Shell";
+import { Asking } from "./src/Ask";
 import { VerifySheet } from "./src/Verify";
 import { followTheme } from "./src/theme";
 
@@ -55,6 +56,7 @@ function App() {
       }
       <VerifySheet />
       <Notice class="left-4 right-4" style={{ bottom: 96 }} />
+      <Asking />
     </View>
   );
 }
