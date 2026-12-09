@@ -3,6 +3,22 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.12.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **The desktop GUI in every release**, for Linux and Windows, as one file (`mothrix-gui-0.12.0-x86_64-linux`, `mothrix-gui-0.12.0-x86_64-windows.exe`). It looks for a new release 20 seconds after starting and once a day (unless updates are off in the config), and Settings offers it under Update; the new one runs from the next start. The Windows build has not been run yet: say how it goes.
+- **Your own keys.** Every shortcut, and the letters of the room list, the conversation and the selected message, can get other keys or none: in the settings (**Keys**: `Enter` and the new key, `+` one more, `Backspace` none, `d` the built-in ones back) or under `[keys]` in `config.toml` (`search = "ctrl+s"`, `reply = ["r", "R"]`, `theme = ""`). A key given to one is taken from what had it, and the dialog says so. The help, the message strip and the status bar show the keys as they are.
+- **Spelling marks the word being typed.** Once typing pauses (0.7 s), the last word is checked too, with Hunspell alone as with LanguageTool: underlined, and its corrections open with the cursor behind it. Before, a word was only checked after a space.
+- **The iPhone app's nsh screens and the desktop GUI do what the terminal does:**
+  - Room admin: a member's role and banning from their menu, the banned listed to let back in, and the room's settings (who may join, who reads the history, encryption, each permission's level).
+  - Messages: a format button (Aa) for what is selected or the word or line at the cursor; emoji from the picker into the message box, counted among the favourites; Select text, Copy code, Open link and Earlier versions in the message menu; long messages fold, with Show more and Show less.
+  - Settings: every preference the terminal has (pictures in chats, long messages, spell checking and its dictionaries, LanguageTool's server, languages and account, the proxy, looking for updates). The desktop follows the theme files other programs keep (the themes folder, Omarchy) while it runs.
+  - Accounts: an account's menu lists where its push notifications go and stops one, and resets the identity with the account's password.
+  - On the desktop: the message box underlines misspelled words in red and LanguageTool's findings in amber, with their corrections and Ignore in a bar above it; Enter sends, Shift+Enter is a new line. The terminal's shortcuts work there with the keys `[keys]` gives them (`Ctrl+K` finds a room by name, `Alt+↑` `↓` go through the rooms, `Alt+M` and `Alt+E` format and pick an emoji, `Ctrl+T` the next theme, `F2` the settings, …), also while typing; the settings list them.
+
 ## 0.11.0
 
 The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
