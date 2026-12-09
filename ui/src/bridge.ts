@@ -382,7 +382,8 @@ export const favourites = signal<string[]>([]);
 export const notice = signal<string | null>(null);
 
 /** A newer release of the desktop GUI, from its engine (only there):
- * crates/mothrix-gui/src/updates.rs. */
+ * crates/mothrix-gui/src/updates.rs, over core's watcher, which decides
+ * what is told once; its event carries what to say now (`say`). */
 export interface Release {
   version: string;
   page: string;
@@ -586,13 +587,9 @@ function handle(event: Event) {
       notice.set(event.text);
       break;
     case "release": {
-      const { type: _, ...rest } = event;
-      const before = release();
+      const { type: _, say, ...rest } = event;
       release.set(rest as Release);
-      if (!before) notice.set(`mothrix-gui ${event.version} is out: Settings, Update.`);
-      else if (event.installed && !before.installed)
-        notice.set(`mothrix-gui ${event.version} is installed: it runs from the next start.`);
-      else if (event.error && event.error !== before.error) notice.set(`Not updated: ${event.error}`);
+      if (say) notice.set(say);
       break;
     }
     case "not_sent": {

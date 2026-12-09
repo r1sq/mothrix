@@ -69,7 +69,6 @@ pub use keys_dialog::{KeysDialog, Listening};
 pub use select_text::{Drag, ScreenText, TextSelect, rows as select_text_rows};
 pub use settings::Setting;
 pub use spell_languages::SpellLanguages;
-pub use updates::Updates;
 
 pub use suggestions::Popup;
 
@@ -348,8 +347,8 @@ struct SetAside {
 pub struct App {
     /// What core keeps of the accounts and rooms (not the state file).
     pub state: crate::client_state::ClientState,
-    /// New releases of mothrix itself.
-    pub updates: updates::Updates,
+    /// New releases of mothrix itself, as core's watcher knows them.
+    pub updates: crate::update::watch::Known,
     /// The message clicked last, and when: for double-clicks.
     last_click: Option<(String, std::time::Instant)>,
     /// Until when a dialog that came up by itself (someone asks to
@@ -484,7 +483,7 @@ impl App {
                 sync: SyncStatus::Connecting,
                 verified: None,
             }]),
-            updates: updates::Updates::new(crate::update::Build::Development, false),
+            updates: crate::update::watch::Known::new(crate::update::Build::Development, false),
             last_click: None,
             settles: None,
             set_aside: None,

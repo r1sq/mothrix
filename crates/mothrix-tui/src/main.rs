@@ -753,7 +753,7 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
     let (_, key_problems) = keys::Keymap::of(&config.keys);
     problems.extend(key_problems);
     let mut app = App::new(theme::THEMES[0], String::new());
-    app.updates = app::Updates::new(build(), update::public_key().is_some());
+    app.updates = update::watch::Known::new(build(), update::public_key().is_some());
     // One line is all the status bar has.
     if let Some(first) = problems.first() {
         app.notice = Some(format!("config.toml: {first}"));
@@ -969,69 +969,6 @@ fn finish_sign_in(app: &mut App, backend: &mut accounts::Accounts, event: SignIn
     }
 }
 
-/// What came of looking for a release, or of installing one.
-enum ReleaseNews {
-    Checked {
-        found: Result<Option<update::Available>, String>,
-        /// By `/update`.
-        asked: bool,
-    },
-    Installed(String, update::Installed),
-    /// How far installing mothrix of this version has come.
-    Step(String, update::Step),
-    Failed(String),
-}
-
-async fn look_for_release(
-    fetch: &update::Http,
-    key: &update::VerifyingKey,
-) -> Result<Option<update::Available>, String> {
-    update::check(
-        fetch,
-        update::Program::Terminal,
-        env!("CARGO_PKG_REPOSITORY"),
-        env!("CARGO_PKG_VERSION"),
-        key,
-    )
-    .await
-    .map_err(|error| format!("{error:#}"))
-}
-
-/// Install the newest release, looked for once more: what was found
-/// may be a day old, and another mothrix may have put a newer one in
-/// place since, which an older one must not replace.
-async fn install_newest(
-    fetch: &update::Http,
-    available: update::Available,
-    tx: &tokio::sync::mpsc::UnboundedSender<ReleaseNews>,
-) -> Result<(String, update::Installed)> {
-    let key = update::public_key().context("this build has no release key")?;
-    let _ = tx.send(ReleaseNews::Step(
-        available.version.clone(),
-        update::Step::Looking,
-    ));
-    let Some(newest) = look_for_release(fetch, &key)
-        .await
-        .map_err(anyhow::Error::msg)?
-    else {
-        bail!("mothrix {} is no longer out", available.version);
-    };
-    let version = newest.version.clone();
-    let told = tx.clone();
-    let tell = move |step| {
-        let _ = told.send(ReleaseNews::Step(version.clone(), step));
-    };
-    let data = update::download(fetch, &newest, &tell).await?;
-    let exe = program()?;
-    let version = newest.version.clone();
-    // Off the async threads: the new program is started once to try it.
-    let installed = tokio::task::spawn_blocking(move || {
-        update::install_tried(&exe, &data, update::Program::Terminal, &version, tell)
-    })
-    .await??;
-    Ok((newest.version, installed))
-}
-
 /// `mothrix update`: install a newer release, if this build may.
 async fn update_command(paths: &Paths) -> Result<()> {
     let build = build();
@@ -1224,52 +1161,39 @@ async fn run_tui(
     // Signing in from the accounts dialog: progress lines, then the result.
     let (signin_tx, mut signin_rx) = tokio::sync::mpsc::unbounded_channel::<SignInEvent>();
 
-    // New releases of mothrix: a look 10 s after the start and then daily,
-    // while the setting allows; and what `/update` asks for.
     // Omarchy or a desktop's theming sets another theme: its colours
     // follow.
     let (followed_tx, mut followed_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(mothrix_core::theme_files::watch(move |themes| {
         followed_tx.send(themes).is_ok()
     }));
-    let (release_tx, mut release_rx) = tokio::sync::mpsc::unbounded_channel::<ReleaseNews>();
-    let release_looks = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
-        app.updates.looks(&app.state.prefs),
-    ));
-    if let Some(key) = update::public_key()
-        && app.updates.build != update::Build::Development
+    // New releases of mothrix: a look 10 s after the start and then daily,
+    // while the setting allows; and what `/update` asks for.
+    let (release_tx, mut release_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (release_ask, release_asked) = tokio::sync::mpsc::unbounded_channel();
+    let release_wanted =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(app.state.prefs.updates));
     {
-        let (fetch, tx, looks) = (
-            release_fetch(paths),
-            release_tx.clone(),
-            release_looks.clone(),
-        );
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(10)).await;
-            loop {
-                if looks.load(std::sync::atomic::Ordering::Relaxed) {
-                    let found = look_for_release(&fetch, &key).await;
-                    if tx
-                        .send(ReleaseNews::Checked {
-                            found,
-                            asked: false,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                // A day by the clock on the wall: the timer alone stands
-                // still while a laptop sleeps.
-                let looked = std::time::SystemTime::now();
-                while looked
-                    .elapsed()
-                    .is_ok_and(|since| since < Duration::from_secs(24 * 60 * 60))
-                {
-                    tokio::time::sleep(Duration::from_secs(15 * 60)).await;
-                }
-            }
-        });
+        let (wanted, paths) = (release_wanted.clone(), paths.clone());
+        tokio::spawn(update::watch::run(
+            update::watch::Watch::new(
+                app.updates.build,
+                app.updates.has_key,
+                std::time::SystemTime::now(),
+            ),
+            update::watch::Wall,
+            update::watch::GitHub {
+                program: update::Program::Terminal,
+                current: env!("CARGO_PKG_VERSION").to_owned(),
+                repository: env!("CARGO_PKG_REPOSITORY").to_owned(),
+                key: update::public_key(),
+                fetch: move || release_fetch(&paths),
+                exe: program,
+            },
+            move || wanted.load(std::sync::atomic::Ordering::Relaxed),
+            release_asked,
+            move |told| release_tx.send(told).is_ok(),
+        ));
     }
 
     // Asked to end from outside (the terminal's window closed, `kill`):
@@ -1319,8 +1243,8 @@ async fn run_tui(
     let result: Result<()> = async {
         let mut updated = false;
         loop {
-            release_looks.store(
-                app.updates.looks(&app.state.prefs),
+            release_wanted.store(
+                app.state.prefs.updates,
                 std::sync::atomic::Ordering::Relaxed,
             );
             if app.pictures.graphics == app::Graphics::Sixel
@@ -1390,16 +1314,15 @@ async fn run_tui(
                     app.followed_themes(themes, problems);
                     Vec::new()
                 }
-                Some(news) = release_rx.recv() => {
+                Some(told) = release_rx.recv() => {
+                    let update::watch::Told { known, news } = told;
                     match news {
-                        ReleaseNews::Checked { found, asked } => app.update_checked(found, asked),
-                        ReleaseNews::Installed(version, installed) => {
+                        Some(update::watch::News::Installed(version, installed)) => {
                             *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
                                 Some((version, installed));
                             updated = true;
                         }
-                        ReleaseNews::Step(version, step) => app.update_step(step, &version),
-                        ReleaseNews::Failed(error) => app.update_failed(error),
+                        news => app.update_told(known, news),
                     }
                     Vec::new()
                 }
@@ -1478,25 +1401,8 @@ async fn run_tui(
                     Effect::Account(request) => {
                         start_account_request(request, &mut app, &mut backend, &signin_tx);
                     }
-                    Effect::CheckForUpdate => {
-                        if let Some(key) = update::public_key() {
-                            let (fetch, tx) = (release_fetch(paths), release_tx.clone());
-                            tokio::spawn(async move {
-                                let found = look_for_release(&fetch, &key).await;
-                                let _ = tx.send(ReleaseNews::Checked { found, asked: true });
-                            });
-                        }
-                    }
-                    Effect::InstallUpdate(available) => {
-                        let (fetch, tx) = (release_fetch(paths), release_tx.clone());
-                        tokio::spawn(async move {
-                            let _ = tx.send(match install_newest(&fetch, available, &tx).await {
-                                Ok((version, installed)) => {
-                                    ReleaseNews::Installed(version, installed)
-                                }
-                                Err(error) => ReleaseNews::Failed(format!("{error:#}")),
-                            });
-                        });
+                    Effect::Update => {
+                        let _ = release_ask.send(());
                     }
                     Effect::SaveState => save_state(&mut app),
                     Effect::SaveConfig => {
@@ -1554,8 +1460,7 @@ fn snapshot_effects(
             Effect::Terminal(_)
             | Effect::Notify { .. }
             | Effect::RoomOpened(_)
-            | Effect::CheckForUpdate
-            | Effect::InstallUpdate(_)
+            | Effect::Update
             | Effect::Copy(_)
             | Effect::CheckGrammar(_)
             | Effect::SpellingPause

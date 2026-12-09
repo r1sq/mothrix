@@ -2,8 +2,11 @@
 
 The release files from GitHub (the Linux binary and the Windows `.exe`)
 look for a newer release 10 seconds after starting and then once a day,
-through the proxy setting. The settings (`Alt+S`, **Updates**, or
-`updates = false` in `config.toml`) turn that off. When there is one, the
+through the proxy setting. The day is the clock on the wall's: a laptop
+that slept through it looks within a quarter of an hour of waking. The
+settings (`Alt+S`, **Updates**, or `updates = false` in `config.toml`)
+turn that off; turned on again, a look that was due meanwhile comes
+within a quarter of an hour. When there is one, the
 status line says so once. Installing always takes asking: `/update` (or
 `mothrix update` in a shell) downloads it, checks it and puts it in
 place. The status line says how far that is (the megabytes downloaded,
@@ -17,8 +20,9 @@ with the same arguments. On Windows it says the new one is installed and
 ends: start it again.
 
 The **desktop GUI** (`mothrix-gui`, Linux and Windows) does the same in
-its engine: 20 seconds after starting and once a day, unless `updates`
-is off. A release it finds is said once and shown at the top of
+its engine, by the same rules (core's `update::watch`): 10 seconds after
+starting and once a day by the wall clock, unless `updates` is off. A
+release it finds is said once and shown at the top of
 **Settings** (**Update**): a press installs it, the row says each step,
 and a failure is said with its reason. The new one is tried
 (`mothrix-gui --version`) before it takes the old one's place, and runs

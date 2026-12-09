@@ -46,10 +46,9 @@ pub enum Effect {
     UsedEmoji(String),
     /// Sign in or out (the accounts dialog).
     Account(AccountRequest),
-    /// Look for a new release of mothrix (`/update`, nothing known yet).
-    CheckForUpdate,
-    /// Download this release, check it and put it in place.
-    InstallUpdate(crate::update::Available),
+    /// `/update`, asked of the watcher of releases (`update::watch`): it
+    /// installs the newer release, looks for one first, or says why not.
+    Update,
     /// The drafts or the open room changed.
     SaveState,
     /// A setting changed.

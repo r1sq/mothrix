@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Updates of the terminal client from its GitHub releases. A self-updater
+//! Updates of the terminal client and the desktop GUI from their GitHub
+//! releases (when to look, and what is known: [`watch`]). A self-updater
 //! runs what it downloads, so nothing from the network counts until a
 //! signature says so: each release carries `release.json` (its version and
 //! the SHA-256 of every file) and `release.json.sig`, an Ed25519 signature
@@ -36,6 +37,8 @@ pub const SIGNATURE: &str = "release.json.sig";
 
 /// The key releases are signed with (base64), empty until one is made.
 const KEY: &str = include_str!("release_key.pub");
+
+pub mod watch;
 
 const MAX_MANIFEST: usize = 64 << 10;
 const MAX_SIGNATURE: usize = 1 << 10;
@@ -373,6 +376,7 @@ pub async fn download(
 }
 
 /// What [`install`] did, to undo it if the new program does not start.
+#[derive(Debug)]
 pub struct Installed {
     exe: PathBuf,
     old: PathBuf,

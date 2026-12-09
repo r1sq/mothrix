@@ -86,7 +86,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `toast.rs` | notifications on Windows (toasts) for both front ends, and registering mothrix's app id for them |
 | `art.rs` | the text moth (the start screen when pictures are off or there is no room), and which part of it takes which colour |
 | `sections.rs` | own sections: `OwnSections`, every change to them and their rules; in each account's account data (`de.tmrk.mothrix.sections`): an account's share, merging, `Sync` (used by `Accounts`), `Watch` (what of the store's content is news), `Said` (what an account says it stores) |
-| `update.rs` | updates of the terminal client from GitHub releases: looking, checking the signed `release.json` against the built-in key (`release_key.pub`), downloading, putting the new program in place; `Build` says what a build may do |
+| `update.rs` | updates of the terminal client and the desktop GUI from GitHub releases: looking, checking the signed `release.json` against the built-in key (`release_key.pub`), downloading, putting the new program in place; `Build` says what a build may do |
+| `update/watch.rs` | the watcher of releases, for both programs: when to look (10 s after the start, then daily by the wall clock, polled every 15 minutes; while the preference wants it), what is known (`Known`) and told once, `/update` and the GUI's press (install, look first, or say why not), one install at a time, looked for again right before; `Watch` (the rules, time handed in) and `run` (with a `Clock` and `Releases` given in, tested with fake ones); the front ends word its `News` |
 | `checking.rs` | checking the message box, alike in both front ends: `Checking` keeps the text and cursor, when typing counts as paused (`PAUSE`), what LanguageTool was asked (`Request`, built from the preferences as they are; another server forgets what the last said) and answered (stale answers dropped, a failure said once), the words never marked and the room's names, the dictionaries; its `marks` (char ranges, with corrections) are what the front ends draw. Also `words.txt` (`read_words`, `remember_word`) and loading the dictionaries (`load`, `Loaded`) |
 | `search.rs`, `spell.rs`, `languagetool.rs` | what their names say |
 
@@ -117,7 +118,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/info_panel.rs` | the open room's info beside the conversation (`Alt+I`): its state (`InfoPanel`, the room info and the settings as a second page, whose keys and clicks find their state there or in the dialog), following the open room; the columns of the screen (`columns`) and moving the borders (keys, a drag) |
 | `app/room_settings.rs` | the room settings dialog (`s` in the room info): a cursor and a chosen one of the core's choices over `RoomSettings::rows`, set with Enter through `change` |
 | `app/edit_history.rs` | the versions of an edited message (`h`), asked from the server (`Command::EditHistory`) |
-| `app/updates.rs` | new releases as the app sees them: telling once, `/update`, the settings row (the main loop looks, installs and restarts) |
+| `app/updates.rs` | new releases as the app shows them: the watcher's news in words, `/update` (`Effect::Update`, to the watcher), the settings row (the main loop runs the watcher and restarts) |
 | `accounts_tests.rs` | `Accounts` serving `App`, against stand-in backends |
 | `backend.rs` | crossterm's backend, writing wide characters so that every terminal puts them where ratatui did (emoji with VS16 are two columns in some terminals and one in others) |
 | `ui.rs` | drawing; records the clickable regions (`app.hits`) while drawing |
@@ -368,7 +369,11 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   in `crates/mothrix-core/src/release_key.pub` (empty until
   `cargo run -p mothrix-release -- keygen FILE`) nothing looks either.
   `dev/release` signs releases and depends on nothing of mothrix, so the
-  signing job builds it quickly. The desktop GUI updates itself the same way, from
+  signing job builds it quickly. When to look, what is known and told
+  once, and one install at a time are core's watcher's
+  (`update::watch`), for both programs; each words its `News` (the
+  terminal's status line, the engine's `release` line with `say`, which
+  the screens show as it is). The desktop GUI updates itself the same way, from
   its engine (`crates/mothrix-gui/src/updates.rs`, `update::Program::Gui`,
   its own file in each release); the iPhone app does not. After installing, Linux `exec`s the new
   program once the terminal is restored (the account locks go with the

@@ -84,9 +84,10 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   replaces); started under that name, it is the engine. A build without
   them (`cargo build`) is the engine alone.
 - Updates (`crates/mothrix-gui/src/updates.rs`) run in the engine, as
-  the terminal client's do (`mothrix_core::update`, `Program::Gui`): it
-  tells the screens `{"type": "release", …}` (`ui/src/bridge.ts`,
-  `release`), and installs on `{"type": "update"}`.
+  the terminal client's do (core's watcher, `mothrix_core::update::watch`,
+  with `Program::Gui`): it tells the screens `{"type": "release", …}`
+  with what to say now in `say` (`ui/src/bridge.ts`, `release`, shows it
+  as it is), and installs on `{"type": "update"}`.
 
 ## Building it
 
