@@ -21,6 +21,8 @@ pub enum Setting {
     RoomEvents,
     MixedList,
     UnreadView,
+    RoomListWidth,
+    InfoPanelWidth,
     LongMessages,
     LanguageToolServer,
     LanguageToolLanguages,
@@ -41,7 +43,7 @@ const IMAGE_MODES: [&str; 5] = ["auto", "kitty", "sixel", "blocks", "off"];
 
 impl Setting {
     /// The rows in display order.
-    pub const ALL: [Setting; 22] = [
+    pub const ALL: [Setting; 24] = [
         Self::Theme,
         Self::RoomOrder,
         Self::Pictures,
@@ -52,6 +54,8 @@ impl Setting {
         Self::RoomEvents,
         Self::MixedList,
         Self::UnreadView,
+        Self::RoomListWidth,
+        Self::InfoPanelWidth,
         Self::LongMessages,
         Self::LanguageToolServer,
         Self::LanguageToolLanguages,
@@ -91,6 +95,8 @@ impl Setting {
             Self::RoomEvents => "Join and leave messages",
             Self::MixedList => "Rooms and people",
             Self::UnreadView => "Unread view",
+            Self::RoomListWidth => "Room list width",
+            Self::InfoPanelWidth => "Room info beside",
             Self::LongMessages => "Long messages",
             Self::LanguageToolServer => "LanguageTool server",
             Self::LanguageToolLanguages => "LanguageTool languages",
@@ -134,6 +140,12 @@ impl Setting {
             Self::Updates => {
                 Some(" GitHub sees where you ask from. /update installs a new release.")
             }
+            Self::RoomListWidth => {
+                Some(" Also: drag its border, or Alt+Shift+← → in the room list.")
+            }
+            Self::InfoPanelWidth => Some(
+                " Alt+I or a click on the room's name opens it. Drag its border, or Alt+Shift+← → in it.",
+            ),
             Self::UnreadView => Some(
                 " Enter: pinned rooms in it or not. Own sections: u in the sections dialog (G).",
             ),
@@ -154,6 +166,15 @@ impl Setting {
             | Self::Spaces
             | Self::TypingNotices => None,
         }
+    }
+}
+
+/// A width two columns wider (narrower, going back).
+fn width_step(width: u16, forward: bool) -> u16 {
+    if forward {
+        width.saturating_add(2)
+    } else {
+        width.saturating_sub(2)
     }
 }
 
@@ -246,6 +267,16 @@ impl App {
                 shown(self.state.prefs.mixed_list, "one list", "separate sections")
             }
             Setting::UnreadView => self.unread_view_setting(),
+            Setting::RoomListWidth => format!("{} columns", self.state.prefs.room_list_width),
+            Setting::InfoPanelWidth => format!(
+                "{} columns, {}",
+                self.state.prefs.info_panel_width,
+                if self.state.prefs.info_panel {
+                    "open"
+                } else {
+                    "closed"
+                }
+            ),
             Setting::LongMessages if self.state.prefs.long_messages == 0 => {
                 "shown in full".to_owned()
             }
@@ -351,6 +382,18 @@ impl App {
             Setting::UnreadView => {
                 self.state.prefs.unread_pinned = !self.state.prefs.unread_pinned;
                 self.keep_cursor_listed();
+            }
+            Setting::RoomListWidth => {
+                let (narrowest, widest) = super::info_panel::LIST_WIDTHS;
+                let prefs = &mut self.state.prefs;
+                prefs.room_list_width =
+                    width_step(prefs.room_list_width, forward).clamp(narrowest, widest);
+            }
+            Setting::InfoPanelWidth => {
+                let (narrowest, widest) = super::info_panel::PANEL_WIDTHS;
+                let prefs = &mut self.state.prefs;
+                prefs.info_panel_width =
+                    width_step(prefs.info_panel_width, forward).clamp(narrowest, widest);
             }
             Setting::LongMessages => {
                 self.state.prefs.long_messages = step(

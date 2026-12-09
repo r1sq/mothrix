@@ -32,6 +32,7 @@ mod effects;
 mod emoji_picker;
 mod format_menu;
 mod help;
+mod info_panel;
 mod overlay;
 mod room_settings;
 mod roominfo;
@@ -54,6 +55,7 @@ pub use overlay::{Overlay, Overlays, RecoveryKey, ResetPrompt, SettingsDialog};
 pub use sidebar::{Badge, Cursor, SidebarRow};
 
 pub use edit_history::EditHistory;
+pub use info_panel::{Border, InfoPanel, columns};
 pub use room_settings::{RoomSettingsDialog, SettingsRow};
 pub use roominfo::{InfoAction, InfoConfirm, InfoInput, InfoMode, RoomInfo};
 
@@ -82,6 +84,8 @@ pub enum Focus {
     Sidebar,
     Timeline,
     Composer,
+    /// The room info beside the conversation.
+    Panel,
 }
 
 /// The commands of the message box: (name, what it does, takes an argument).
@@ -281,6 +285,12 @@ pub enum HitAction {
     RoomSettingSet,
     /// Drop what was chosen in the room settings, or close them.
     RoomSettingBack,
+    /// Open the room info beside the conversation, or close it.
+    ToggleInfoPanel,
+    /// Give the keys to the room info beside the conversation.
+    FocusPanel,
+    /// Begin dragging this border.
+    Border(Border),
     /// Forward the chosen message to this room (its key).
     ForwardTo(String),
     /// Change this setting.
@@ -441,6 +451,12 @@ pub struct App {
     pub hits: Vec<Hit>,
     pub sidebar_area: Rect,
     pub timeline_area: Rect,
+    /// How wide the screen was.
+    pub screen_width: u16,
+    /// The room info beside the conversation, while it is open.
+    pub panel: Option<InfoPanel>,
+    /// A border being dragged.
+    pub resizing: Option<Border>,
     /// The conversation's text as drawn, for copying part of it.
     pub timeline_text: ScreenText,
     /// A drag over the conversation, while the button is held.
@@ -521,6 +537,9 @@ impl App {
             hits: Vec::new(),
             sidebar_area: Rect::default(),
             timeline_area: Rect::default(),
+            screen_width: 0,
+            panel: None,
+            resizing: None,
             timeline_text: ScreenText::default(),
             drag: None,
             drag_click: None,
@@ -1334,6 +1353,7 @@ impl App {
 
     pub fn on_update(&mut self, update: Update) {
         self.take_update(update);
+        self.follow_panel();
         // An update can put other text into the message box (a room
         // opens with its draft, a pasted picture's path): the marks and
         // the corrections offered are for the text that is there.
@@ -1523,6 +1543,7 @@ impl App {
             Event::FocusLost => self.state.focused = false,
             _ => {}
         }
+        self.follow_panel();
         self.refresh_spelling();
         self.tell_typing();
         for command in &commands {
@@ -1593,6 +1614,18 @@ impl App {
         if self.focus == Focus::Composer && !ctrl && !alt && self.on_mention_key(key) {
             return;
         }
+        // The panel's keys are the room info's, PageUp and Down too; Tab
+        // and the shortcuts with Ctrl or Alt are what they are everywhere.
+        if self.focus == Focus::Panel
+            && !ctrl
+            && !alt
+            && !matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+        {
+            if self.panel_shown() {
+                return self.on_panel_key(key, commands);
+            }
+            self.focus = Focus::Composer;
+        }
 
         // Global shortcuts first.
         match key.code {
@@ -1629,6 +1662,12 @@ impl App {
                 return;
             }
             KeyCode::Char('m') if alt => return self.open_format_menu_at_composer(),
+            KeyCode::Char('i') if alt => return self.toggle_info_panel(commands),
+            KeyCode::Left | KeyCode::Right
+                if alt && key.modifiers.contains(KeyModifiers::SHIFT) =>
+            {
+                return self.move_border(key.code == KeyCode::Right);
+            }
             KeyCode::Up if alt => return self.open_neighbour(-1, commands),
             KeyCode::Down if alt => return self.open_neighbour(1, commands),
             KeyCode::PageUp => {
@@ -1637,12 +1676,23 @@ impl App {
             KeyCode::PageDown => {
                 return self.scroll_by(-self.viewport.page(), commands);
             }
+            // Round the parts: the room list, the message box, the panel
+            // where it is shown; Shift+Tab the other way.
             KeyCode::Tab | KeyCode::BackTab => {
                 self.filtering = false;
-                self.focus = match self.focus {
-                    Focus::Sidebar => Focus::Composer,
-                    Focus::Composer | Focus::Timeline => Focus::Sidebar,
+                let mut parts = vec![Focus::Sidebar, Focus::Composer];
+                if self.panel_shown() {
+                    parts.push(Focus::Panel);
+                }
+                if key.code == KeyCode::BackTab {
+                    parts.reverse();
+                }
+                let now = match self.focus {
+                    Focus::Timeline => Focus::Composer,
+                    focus => focus,
                 };
+                let at = parts.iter().position(|part| *part == now).unwrap_or(0);
+                self.focus = parts[(at + 1) % parts.len()];
                 return;
             }
             _ => {}
@@ -1652,6 +1702,7 @@ impl App {
             Focus::Sidebar => self.on_sidebar_key(key, commands),
             Focus::Timeline => self.on_timeline_key(key, commands),
             Focus::Composer => self.on_composer_key(key, commands),
+            Focus::Panel => self.on_panel_key(key, commands),
         }
     }
 
@@ -1733,7 +1784,7 @@ impl App {
             }
             KeyCode::Char('i') => {
                 if let Some(room_id) = self.room_under_cursor() {
-                    self.open_room_info(room_id, commands);
+                    self.show_room_info(room_id, commands);
                 }
             }
             KeyCode::Char('g') => self.open_section_picker(),
@@ -1903,7 +1954,7 @@ impl App {
                 }
                 "info" => {
                     let room_id = self.state.open_room.clone().unwrap_or_default();
-                    self.open_room_info(room_id, commands);
+                    self.show_room_info(room_id, commands);
                 }
                 "leave" => {
                     let room_id = self.state.open_room.clone().unwrap_or_default();
@@ -2152,6 +2203,18 @@ impl App {
             }
             // A drag over the conversation marks what it passes; letting
             // go copies it.
+            MouseEventKind::Drag(MouseButton::Left) if self.resizing.is_some() => {
+                // The border under the pointer: the room list's is its
+                // last column, the panel's its first.
+                match self.resizing {
+                    Some(Border::List) => self.border_to(Border::List, position.x + 1),
+                    Some(border) => self.border_to(border, position.x),
+                    None => {}
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) if self.resizing.is_some() => {
+                self.resizing = None;
+            }
             MouseEventKind::Drag(MouseButton::Left) => {
                 if let Some(drag) = self.drag.as_mut() {
                     let area = self.timeline_text.area;
@@ -2176,7 +2239,7 @@ impl App {
                 self.pointer = position;
                 // A drag whose letting go never came (the terminal lost the
                 // pointer) ends here.
-                (self.drag, self.drag_click) = (None, None);
+                (self.drag, self.drag_click, self.resizing) = (None, None, None);
                 let popup_hit = matches!(hit_at(&self.hits), Some(HitAction::MentionPick(_)));
                 if !self.dialog_open() && !popup_hit && self.composer_text_area.contains(position) {
                     // Click into the text: put the cursor there.
@@ -2321,6 +2384,9 @@ impl App {
             HitAction::RoomInfo(action) => self.room_info_action(action, commands),
             HitAction::RoomSetting(row) => self.room_setting_clicked(row),
             HitAction::RoomSettingSet => self.room_setting_set(commands),
+            HitAction::ToggleInfoPanel => self.toggle_info_panel(commands),
+            HitAction::FocusPanel => self.focus = Focus::Panel,
+            HitAction::Border(border) => self.resizing = Some(border),
             HitAction::RoomSettingBack => self.on_room_settings_key(
                 crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
                 commands,

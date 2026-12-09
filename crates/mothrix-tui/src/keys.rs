@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// The shortcuts that can be given another key: (name in the config, the
 /// built-in key).
-pub const ACTIONS: [(&str, &str); 14] = [
+pub const ACTIONS: [(&str, &str); 15] = [
     ("quit", "ctrl+q"),
     ("find_room", "ctrl+k"),
     ("search", "ctrl+f"),
@@ -17,6 +17,7 @@ pub const ACTIONS: [(&str, &str); 14] = [
     ("unread", "alt+u"),
     ("emoji", "alt+e"),
     ("format", "alt+m"),
+    ("room_info", "alt+i"),
     ("theme", "ctrl+t"),
     ("paste", "ctrl+v"),
     ("previous_room", "alt+up"),

@@ -78,9 +78,61 @@ impl RoomInfo {
     pub fn selected(&self) -> Option<&RoomMember> {
         self.details.as_ref()?.members.get(self.cursor)
     }
+
+    /// New details, if they are of this room.
+    fn take(&mut self, details: &RoomDetails) {
+        if self.room_id != details.room_id {
+            return;
+        }
+        // The cursor stays on the person it was on: the list comes
+        // anew after every invite and removal, and a "remove?" still
+        // open must not then mean whoever moved up to that row.
+        let on = self.selected().map(|member| member.user_id.clone());
+        let at = on.and_then(|on| details.members.iter().position(|m| m.user_id == on));
+        if at.is_none()
+            && matches!(
+                self.mode,
+                InfoMode::Confirm(InfoConfirm::Kick | InfoConfirm::Ban) | InfoMode::Role(_)
+            )
+        {
+            self.mode = InfoMode::List;
+        }
+        self.cursor = at
+            .unwrap_or(self.cursor)
+            .min(details.members.len().saturating_sub(1));
+        self.details = Some(details.clone());
+    }
 }
 
 impl App {
+    /// The room info the keys and clicks are for: the dialog's where it
+    /// is open, else the panel's.
+    pub(super) fn room_info(&self) -> Option<&RoomInfo> {
+        if self.overlays.is_open::<RoomInfo>() {
+            self.overlays.get::<RoomInfo>()
+        } else {
+            self.panel.as_ref().map(|panel| &panel.info)
+        }
+    }
+
+    pub(super) fn room_info_mut(&mut self) -> Option<&mut RoomInfo> {
+        if self.overlays.is_open::<RoomInfo>() {
+            self.overlays.get_mut::<RoomInfo>()
+        } else {
+            self.panel.as_mut().map(|panel| &mut panel.info)
+        }
+    }
+
+    /// Done with the room info: the dialog closes; the panel stays and
+    /// gives the keys back.
+    fn close_room_info(&mut self) {
+        if self.overlays.is_open::<RoomInfo>() {
+            self.overlays.close::<RoomInfo>();
+        } else if self.focus == super::Focus::Panel {
+            self.focus = super::Focus::Composer;
+        }
+    }
+
     /// Open the dialog for a room and ask the backend about it.
     pub(crate) fn open_room_info(&mut self, room_id: String, commands: &mut Vec<Command>) {
         self.overlays.close::<RoomMenu>();
@@ -94,26 +146,11 @@ impl App {
     }
 
     pub(super) fn on_room_details(&mut self, details: RoomDetails) {
-        if let Some(info) = self.overlays.get_mut::<RoomInfo>()
-            && info.room_id == details.room_id
-        {
-            // The cursor stays on the person it was on: the list comes
-            // anew after every invite and removal, and a "remove?" still
-            // open must not then mean whoever moved up to that row.
-            let on = info.selected().map(|member| member.user_id.clone());
-            let at = on.and_then(|on| details.members.iter().position(|m| m.user_id == on));
-            if at.is_none()
-                && matches!(
-                    info.mode,
-                    InfoMode::Confirm(InfoConfirm::Kick | InfoConfirm::Ban) | InfoMode::Role(_)
-                )
-            {
-                info.mode = InfoMode::List;
-            }
-            info.cursor = at
-                .unwrap_or(info.cursor)
-                .min(details.members.len().saturating_sub(1));
-            info.details = Some(details.clone());
+        if let Some(info) = self.overlays.get_mut::<RoomInfo>() {
+            info.take(&details);
+        }
+        if let Some(panel) = &mut self.panel {
+            panel.info.take(&details);
         }
         self.room_settings_changed(&details);
     }
@@ -132,7 +169,7 @@ impl App {
     pub(super) fn room_info_action(&mut self, action: InfoAction, commands: &mut Vec<Command>) {
         // The room's account, which need not be the open room's: its
         // user is "me" here, and it starts the chat or the verification.
-        let owner = self.overlays.get::<RoomInfo>().and_then(|info| {
+        let owner = self.room_info().and_then(|info| {
             self.state
                 .rooms
                 .iter()
@@ -145,12 +182,12 @@ impl App {
             account: owner,
             command: Box::new(command),
         };
-        let Some(info) = self.overlays.get_mut::<RoomInfo>() else {
+        let Some(info) = self.room_info_mut() else {
             return;
         };
         let Some(details) = info.details.clone() else {
             if action == InfoAction::Back {
-                self.overlays.close::<RoomInfo>();
+                self.close_room_info();
             }
             return;
         };
@@ -235,7 +272,7 @@ impl App {
                     commands.push(to(Command::VerifyUser {
                         user_id: member.user_id.clone(),
                     }));
-                    self.overlays.close::<RoomInfo>();
+                    self.close_room_info();
                 }
                 None => self.notice = Some("Choose someone else in the list first.".to_owned()),
             },
@@ -244,7 +281,7 @@ impl App {
                     commands.push(to(Command::StartDm {
                         user_id: member.user_id.clone(),
                     }));
-                    self.overlays.close::<RoomInfo>();
+                    self.close_room_info();
                 }
                 None => self.notice = Some("Choose someone else in the list first.".to_owned()),
             },
@@ -289,7 +326,7 @@ impl App {
                                 commands.push(Command::Leave {
                                     room_id: room_id.clone(),
                                 });
-                                self.overlays.close::<RoomInfo>();
+                                self.close_room_info();
                                 self.forget_room(&room_id);
                                 return;
                             }
@@ -306,7 +343,7 @@ impl App {
                 }
             }
             InfoAction::Back => match info.mode {
-                InfoMode::List => self.overlays.close::<RoomInfo>(),
+                InfoMode::List => self.close_room_info(),
                 _ => info.mode = InfoMode::List,
             },
         }
@@ -327,7 +364,7 @@ impl App {
     }
 
     pub(super) fn on_room_info_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
-        let Some(info) = self.overlays.get_mut::<RoomInfo>() else {
+        let Some(info) = self.room_info_mut() else {
             return;
         };
         let count = info

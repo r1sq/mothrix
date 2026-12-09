@@ -59,6 +59,11 @@ no settings until the file is put right.
   12 people", not their names), `link_previews`, `updates` (look for a new release daily; see
   [updates.md](updates.md))
 - `long_messages` (lines before a message folds, `0` for never)
+- `room_list_width` (columns, 16 to 60; default 32), `info_panel`
+  (`true`: the room info beside the conversation is open) and
+  `info_panel_width` (columns, 30 to 80; default 44). A narrow terminal
+  shows less of either: the conversation keeps 36 columns beside the
+  room list and 40 beside the panel, which is otherwise not shown
 - `unread_only` (`true`: the room list shows the unread view, as it was
   left with `U` or `Alt+U`)
 - what the unread view lists besides what is unread, read or not:
@@ -162,7 +167,7 @@ settings = "f9"
 ```
 
 Shortcuts that can get another key: `quit`, `find_room`, `search`,
-`settings`, `accounts`, `unread`, `emoji`, `format`, `theme`, `paste`,
+`settings`, `accounts`, `unread`, `emoji`, `format`, `room_info`, `theme`, `paste`,
 `previous_room`, `next_room`, `switch_pane`, `scroll_up`. A key needs
 Ctrl or Alt, or is an F key, so that typing stays possible, and it must
 not be one that does something already: another shortcut's key, one that

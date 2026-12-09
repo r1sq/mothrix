@@ -8176,6 +8176,8 @@
       "prefs": {
         "avatars": "pictures",
         "images": "auto",
+        "info_panel": false,
+        "info_panel_width": 44,
         "languagetool_api_key": "",
         "languagetool_languages": [],
         "languagetool_url": "",
@@ -8189,6 +8191,7 @@
         "read_receipts": true,
         "read_receipts_count": false,
         "room_events": true,
+        "room_list_width": 32,
         "sort": "recent",
         "spaces": true,
         "spell_languages": [],

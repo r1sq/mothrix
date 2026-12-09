@@ -32,7 +32,10 @@ const ROOM_LIST: &[(&str, &str)] = &[
     ),
     ("p", "pin to the top, or unpin"),
     ("l", "low priority, or normal"),
-    ("i", "the room's info"),
+    (
+        "i",
+        "the room's info (beside the conversation where it is open)",
+    ),
     ("M", "change its notifications"),
     ("U", "only unread chats, or all"),
     ("s", "sort: recent, name, unread first, your own order"),
@@ -105,6 +108,14 @@ const ROOM_INFO: &[(&str, &str)] = &[
         "settings: who may join, who reads the history, encryption, what each role may do",
     ),
     ("L", "leave the room"),
+    (
+        "Alt+I  Tab",
+        "beside the conversation: open or close it; Tab gives it the keys, Esc gives them back",
+    ),
+    (
+        "Alt+Shift+← →",
+        "move the border of the room list (of this panel, while it has the keys)",
+    ),
 ];
 
 const MESSAGE_BOX: &[(&str, &str)] = &[
@@ -151,6 +162,14 @@ const MOUSE: &[(&str, &str)] = &[
     ("click a header", "fold or unfold a section"),
     ("right-click", "a room's menu"),
     ("wheel", "scroll the room list or the conversation"),
+    (
+        "drag a border",
+        "make the room list or the room info beside the conversation wider or narrower",
+    ),
+    (
+        "click the room's name",
+        "its info beside the conversation, or not",
+    ),
     ("click a link", "open it"),
 ];
 
@@ -169,7 +188,10 @@ fn shortcut(name: &str) -> &'static str {
         "paste" => "paste a picture or text from the clipboard",
         "previous_room" => "the room above",
         "next_room" => "the room below",
-        "switch_pane" => "between the room list and the message box",
+        "switch_pane" => {
+            "between the room list, the message box and the room info beside the conversation"
+        }
+        "room_info" => "the room's info beside the conversation, or not",
         "scroll_up" => "scroll the conversation up (PgDn: down)",
         _ => "",
     }

@@ -9,7 +9,7 @@ there is to find is in [features.md](features.md); the config file in
 | Key | Action |
 |-----|--------|
 | `Alt+H`, `?` or `/help` | every key and command, narrowed by what you type (`?` not while typing) |
-| `Tab` | switch between the room list and the message box |
+| `Tab` | switch between the room list, the message box and the room info beside the conversation (`Shift+Tab` the other way) |
 | `Ctrl+K` or `/` | find a room by name, among all chats (also in the unread view or with one account shown) |
 | `Ctrl+F` | search messages |
 | `Ctrl+V` | paste a picture or text from the clipboard |
@@ -18,6 +18,8 @@ there is to find is in [features.md](features.md); the config file in
 | `Alt+U` | only unread chats, or all |
 | `Alt+E` | emoji picker: search and pick an emoji for the message box |
 | `Alt+M` | format menu (Markdown): bold, italic, strikethrough, code, code block, heading, quote, lists, link, for the word or line at the cursor |
+| `Alt+I` | the open room's info beside the conversation, or not (a dialog where the terminal is too narrow for it) |
+| `Alt+Shift+←` `→` | move the room list's border; while the room info beside the conversation has the keys, its border |
 | `Alt+↑` `Alt+↓` | previous / next room (invitations are passed over) |
 | `PgUp` `PgDn` | scroll the conversation |
 | `Ctrl+T` | next theme |
@@ -46,6 +48,16 @@ pin, `f` forward, `u` first new message, `t` open its thread (or start
 one), `y` copy code, `x` unfold or fold a long message and the names of
 who reacted or read it, `d` delete, `o` open attachment, `h` the earlier
 versions of an edited message, `Esc` back.
+
+**Beside the conversation** (`Alt+I`, or a click on the room's name
+above it): the open room's info, changing with the room you open, and its
+settings as a second page (`s`, `Esc` back). Its keys are those of the
+room info below; `Tab` gives it the keys and `Esc` gives them back, and
+`/info` or `i` on the open room open it where the terminal is wide
+enough. It stays open across restarts until `Alt+I` closes it. Drag the
+border of the room list or of this panel with the mouse to make it wider
+or narrower, or press `Alt+Shift+←` `→`; the widths are kept (settings:
+**Room list width**, **Room info beside**).
 
 **In the room info** (`i` on a room, `/info`): `↑` `↓` choose a person,
 `m` a direct chat with them, `v` verify them, `i` invite someone, `x`

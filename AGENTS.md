@@ -108,6 +108,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/viewport.rs` | which lines of the conversation are in view |
 | `app/accounts.rs` | the accounts dialog, and `App` as the accounts' `Frontend` |
 | `app/roominfo.rs` | the room info dialog: people, invite, remove, ban and let back, roles |
+| `app/info_panel.rs` | the open room's info beside the conversation (`Alt+I`): its state (`InfoPanel`, the room info and the settings as a second page, whose keys and clicks find their state there or in the dialog), following the open room; the columns of the screen (`columns`) and moving the borders (keys, a drag) |
 | `app/room_settings.rs` | the room settings dialog (`s` in the room info): a value chosen per row, set with Enter |
 | `app/edit_history.rs` | the versions of an edited message (`h`), asked from the server (`Command::EditHistory`) |
 | `app/updates.rs` | new releases as the app sees them: telling once, `/update`, the settings row (the main loop looks, installs and restarts) |

@@ -201,32 +201,66 @@ impl RoomSettingsDialog {
 }
 
 impl App {
+    /// The room's settings, over the room info they were asked from: a
+    /// dialog over the dialog, the panel's second page in the panel.
     pub(super) fn open_room_settings(&mut self, room_id: String, settings: RoomSettings) {
-        self.overlays.open(RoomSettingsDialog {
+        let dialog = RoomSettingsDialog {
             room_id,
             settings,
             cursor: 0,
             chosen: None,
-        });
+        };
+        match &mut self.panel {
+            Some(panel) if !self.overlays.is_open::<super::RoomInfo>() => {
+                panel.settings = Some(dialog);
+            }
+            _ => self.overlays.open(dialog),
+        }
+    }
+
+    /// The settings the keys and clicks are for: the dialog's where it is
+    /// open, else the panel's.
+    fn room_settings_mut(&mut self) -> Option<&mut RoomSettingsDialog> {
+        if self.overlays.is_open::<RoomSettingsDialog>() {
+            self.overlays.get_mut::<RoomSettingsDialog>()
+        } else {
+            self.panel.as_mut()?.settings.as_mut()
+        }
+    }
+
+    /// Done with the settings: back to the room info.
+    fn close_room_settings(&mut self) {
+        if self.overlays.is_open::<RoomSettingsDialog>() {
+            self.overlays.close::<RoomSettingsDialog>();
+        } else if let Some(panel) = &mut self.panel {
+            panel.settings = None;
+        }
     }
 
     /// New details of a room: the settings dialog shows them.
     pub(super) fn room_settings_changed(&mut self, details: &RoomDetails) {
-        if let Some(dialog) = self.overlays.get_mut::<RoomSettingsDialog>()
-            && dialog.room_id == details.room_id
+        let panel = self
+            .panel
+            .as_mut()
+            .and_then(|panel| panel.settings.as_mut());
+        for dialog in [self.overlays.get_mut::<RoomSettingsDialog>(), panel]
+            .into_iter()
+            .flatten()
         {
-            dialog.settings = details.settings.clone();
+            if dialog.room_id == details.room_id {
+                dialog.settings = details.settings.clone();
+            }
         }
     }
 
     pub(super) fn on_room_settings_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
-        let Some(dialog) = self.overlays.get_mut::<RoomSettingsDialog>() else {
+        let Some(dialog) = self.room_settings_mut() else {
             return;
         };
         let count = RoomSettingsDialog::rows().len();
         match key.code {
             KeyCode::Esc if dialog.chosen.is_some() => dialog.chosen = None,
-            KeyCode::Esc | KeyCode::Char('q') => self.overlays.close::<RoomSettingsDialog>(),
+            KeyCode::Esc | KeyCode::Char('q') => self.close_room_settings(),
             KeyCode::Up | KeyCode::Char('k') => {
                 dialog.chosen = None;
                 dialog.cursor = (dialog.cursor + count - 1) % count;
@@ -245,7 +279,7 @@ impl App {
     /// Set what was chosen in the row under the cursor; with nothing
     /// chosen, Enter chooses the next value.
     pub(super) fn room_setting_set(&mut self, commands: &mut Vec<Command>) {
-        let Some(dialog) = self.overlays.get_mut::<RoomSettingsDialog>() else {
+        let Some(dialog) = self.room_settings_mut() else {
             return;
         };
         match dialog.command() {
@@ -259,7 +293,7 @@ impl App {
 
     /// A click on a row: the cursor there, and its next value chosen.
     pub(super) fn room_setting_clicked(&mut self, row: usize) {
-        if let Some(dialog) = self.overlays.get_mut::<RoomSettingsDialog>() {
+        if let Some(dialog) = self.room_settings_mut() {
             if dialog.cursor != row {
                 dialog.cursor = row;
                 dialog.chosen = None;

@@ -136,13 +136,16 @@ Usage:
 Inside mothrix (Alt+H or ? shows every key and command):
   mouse        click a room, a message, a link, a poll answer, a reaction or
                the message box; right-click a room for its menu; wheel scrolls
-  Tab          switch between the room list and the message box
+  Tab          switch between the room list, the message box, the room info
   Ctrl+K       find a room             Alt+Up/Down   previous / next room
   Ctrl+F       search messages         Alt+S         settings, accounts
   Alt+A        with several accounts: show all, or one at a time
   Alt+U        only unread chats, or all
   Alt+E        all emoji: search, pick one for the message box
   Alt+M        format the word or line at the cursor (bold, code, lists …)
+  Alt+I        the open room's info beside the conversation, or not
+  Alt+Shift+Left/Right  move the room list's border (the room info's, in it);
+               or drag a border with the mouse
                (F1 to F6 still work for Alt+H, S, A, U, E, M)
   PgUp/PgDn    scroll the conversation Ctrl+T        next colour theme
   Enter        open room / send        Ctrl+Q, Ctrl+C  quit

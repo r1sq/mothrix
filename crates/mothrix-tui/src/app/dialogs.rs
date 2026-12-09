@@ -245,7 +245,7 @@ impl App {
                 // Stays open, to go on to the next choice.
                 self.overlays.open(menu);
             }
-            RoomMenuItem::Info => self.open_room_info(menu.room_id, commands),
+            RoomMenuItem::Info => self.show_room_info(menu.room_id, commands),
             RoomMenuItem::Leave => {
                 self.open_room_info(menu.room_id, commands);
                 if let Some(info) = self.overlays.get_mut::<RoomInfo>() {

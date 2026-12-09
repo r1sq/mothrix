@@ -58,13 +58,23 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     let [main, status] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);
 
-    let sidebar_width = match area.width {
-        w if w >= 90 => 32,
-        w if w >= 60 => 24,
-        _ => 0,
+    app.screen_width = area.width;
+    let columns = crate::app::columns(area.width, &app.state.prefs);
+    let sidebar_width = columns.list;
+    let panel_width = if app.panel.is_some() {
+        columns.panel
+    } else {
+        0
     };
-    let [sidebar, right] =
-        Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(20)]).areas(main);
+    let [sidebar, right, panel] = Layout::horizontal([
+        Constraint::Length(sidebar_width),
+        Constraint::Min(20),
+        Constraint::Length(panel_width),
+    ])
+    .areas(main);
+    if panel_width == 0 && app.focus == Focus::Panel {
+        app.focus = Focus::Composer;
+    }
 
     let composer_rows = composer_layout(
         app.composer.text(),
@@ -79,12 +89,24 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     if sidebar_width > 0 {
         draw_sidebar(frame, app, sidebar);
+        // Its right edge can be dragged.
+        app.hits.push(Hit {
+            rect: Rect {
+                x: sidebar.right().saturating_sub(1),
+                width: 1,
+                ..sidebar
+            },
+            action: HitAction::Border(crate::app::Border::List),
+        });
     } else {
         app.sidebar_area = Rect::default();
     }
     draw_timeline(frame, app, timeline);
     record_timeline(frame, app);
     draw_composer(frame, app, composer);
+    if panel_width > 0 {
+        draw_info_panel(frame, app, panel);
+    }
     draw_mentions(frame, app, composer);
     draw_status(frame, app, status);
     draw_overlays(frame, app, area);
@@ -646,6 +668,7 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
     let theme = app.theme;
     let mut block = panel(&theme, app.focus == Focus::Timeline);
     let mut back: Option<u16> = None;
+    let mut room_title: Option<u16> = None;
     if let Some(room) = app.open_room_entry() {
         let mut title = Vec::new();
         if app.state.open_thread.is_some() {
@@ -661,11 +684,13 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
                 Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
             ));
         }
+        let name = format!(
+            " {} ",
+            fit(&room.name, area.width.saturating_sub(6) as usize / 2)
+        );
+        room_title = Some(name.width() as u16);
         title.push(Span::styled(
-            format!(
-                " {} ",
-                fit(&room.name, area.width.saturating_sub(6) as usize / 2)
-            ),
+            name,
             Style::new().fg(theme.fg).add_modifier(Modifier::BOLD),
         ));
         let topic = room.topic.lines().next().unwrap_or_default().trim();
@@ -706,6 +731,19 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
         rect: area,
         action: HitAction::FocusTimeline,
     });
+    // The room's name opens its info beside the conversation.
+    if let Some(name) = room_title {
+        let x = area.x + 1 + back.unwrap_or(0);
+        app.hits.push(Hit {
+            rect: Rect {
+                x,
+                y: area.y,
+                width: name.min(area.right().saturating_sub(x + 1)),
+                height: 1,
+            },
+            action: HitAction::ToggleInfoPanel,
+        });
+    }
     if let Some(width) = back {
         app.hits.push(Hit {
             rect: Rect {
@@ -1623,6 +1661,7 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         Focus::Timeline => "↑↓ select · r reply · a react · c copy · e edit · d delete · ",
         Focus::Composer => "Alt+Enter new line · ↑ select message · ^F search · Alt+S settings · ",
+        Focus::Panel => "↑↓ choose · m chat · s settings · Alt+Shift+←→ width · Esc back · ",
     };
     let theme_label = format!("^T {} ", theme.name);
     let search_label = " search ";
@@ -2608,10 +2647,6 @@ fn draw_forward(frame: &mut Frame, app: &mut App, area: Rect, forward: Forward) 
 
 /// The room info dialog: what the room is and who is in it.
 fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) {
-    use crate::app::{InfoAction, InfoConfirm, InfoInput, InfoMode};
-
-    let theme = app.theme;
-    let dim = Style::new().fg(theme.dim);
     let members = info.details.as_ref().map_or(0, |d| d.members.len());
     let height = rows_for(members, 11)
         .min(area.height.saturating_sub(2))
@@ -2619,6 +2654,72 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
     let Some(inner) = dialog(frame, app, area, "Room", 76, height) else {
         return;
     };
+    room_info_content(frame, app, inner, &info);
+}
+
+/// The room info beside the conversation: the room's info and people, or
+/// its settings, in a panel of its own.
+fn draw_info_panel(frame: &mut Frame, app: &mut App, area: Rect) {
+    let Some(panel) = app.panel.clone() else {
+        return;
+    };
+    let theme = app.theme;
+    let title = if panel.settings.is_some() {
+        " Room settings "
+    } else {
+        " Room "
+    };
+    let block =
+        crate::ui::panel(&theme, app.focus == Focus::Panel).title(Line::from(Span::styled(
+            title,
+            Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
+        )));
+    let inner = block.inner(area);
+    put(frame, block, area);
+    app.hits.push(Hit {
+        rect: area,
+        action: HitAction::FocusPanel,
+    });
+    let inner = Rect {
+        x: inner.x + 1,
+        width: inner.width.saturating_sub(2),
+        ..inner
+    };
+    match &panel.settings {
+        Some(settings) => room_settings_content(frame, app, inner, settings, 3),
+        None => room_info_content(frame, app, inner, &panel.info),
+    }
+    // Its left edge can be dragged.
+    app.hits.push(Hit {
+        rect: Rect { width: 1, ..area },
+        action: HitAction::Border(crate::app::Border::Panel),
+    });
+}
+
+/// Buttons in rows of `width`, as many in a row as fit.
+fn button_rows<'a>(width: u16, buttons: &[(&'a str, HitAction)]) -> Vec<Vec<(&'a str, HitAction)>> {
+    let mut rows: Vec<Vec<(&str, HitAction)>> = Vec::new();
+    let mut x = 1;
+    for (label, action) in buttons {
+        let wide = label.width() as u16 + 2;
+        match rows.last_mut() {
+            Some(row) if x + wide <= width => row.push((label, action.clone())),
+            _ => {
+                rows.push(vec![(label, action.clone())]);
+                x = 1;
+            }
+        }
+        x += wide + 1;
+    }
+    rows
+}
+
+/// What the room info shows, inside `inner`: the dialog's or the panel's.
+fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomInfo) {
+    use crate::app::{InfoAction, InfoConfirm, InfoInput, InfoMode};
+
+    let theme = app.theme;
+    let dim = Style::new().fg(theme.dim);
     let line_at = |offset: u16| line_at(inner, offset);
     let Some(details) = &info.details else {
         put(
@@ -2688,8 +2789,50 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
         line_at(4),
     );
 
+    // What concerns the person under the cursor, then the room: the
+    // buttons below, on as many rows as they take.
+    let banned = info.selected().is_some_and(|member| member.banned);
+    let mut person: Vec<(&str, HitAction)> = vec![
+        ("m  chat", HitAction::RoomInfo(InfoAction::Message)),
+        ("v  verify", HitAction::RoomInfo(InfoAction::Verify)),
+    ];
+    if details.can_invite {
+        person.push(("i  invite", HitAction::RoomInfo(InfoAction::Invite)));
+    }
+    if banned && details.can_ban {
+        person.push(("u  let back", HitAction::RoomInfo(InfoAction::Unban)));
+    } else {
+        if details.can_kick {
+            person.push(("x  remove", HitAction::RoomInfo(InfoAction::Kick)));
+        }
+        if details.can_ban {
+            person.push(("b  ban", HitAction::RoomInfo(InfoAction::Ban)));
+        }
+        let may_roles = details.settings.own_level
+            >= details
+                .settings
+                .level(crate::room_settings::Permission::Permissions);
+        if may_roles {
+            person.push(("r  role", HitAction::RoomInfo(InfoAction::Role)));
+        }
+    }
+    let mut room: Vec<(&str, HitAction)> = Vec::new();
+    if details.can_rename {
+        room.push(("n  name", HitAction::RoomInfo(InfoAction::Rename)));
+    }
+    if details.can_set_topic {
+        room.push(("t  topic", HitAction::RoomInfo(InfoAction::Topic)));
+    }
+    room.push(("s  settings", HitAction::RoomInfo(InfoAction::Settings)));
+    room.push(("L  leave", HitAction::RoomInfo(InfoAction::Leave)));
+    let person = button_rows(inner.width, &person);
+    let room = button_rows(inner.width, &room);
+    let button_lines = (person.len() + room.len()) as u16;
+    // A blank line, a line for what is asked, the buttons.
+    let below = button_lines + 2;
+
     // The list scrolls to keep the cursor in view.
-    let rows = inner.height.saturating_sub(9) as usize;
+    let rows = inner.height.saturating_sub(5 + below) as usize;
     let first = info.cursor.saturating_sub(rows.saturating_sub(1));
     for (offset, (index, member)) in details
         .members
@@ -2750,7 +2893,8 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
         });
     }
 
-    let note = line_at(inner.height.saturating_sub(3));
+    let note_y = inner.height.saturating_sub(below - 1);
+    let note = line_at(note_y);
     let buttons = line_at(inner.height.saturating_sub(1));
     let who = info
         .selected()
@@ -2798,14 +2942,15 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
                     "y  leave",
                 ),
             };
-            put(
-                frame,
-                Paragraph::new(Span::styled(
-                    fit(&question, width),
-                    Style::new().fg(theme.unread),
-                )),
-                note,
-            );
+            // On as many lines as there are above the buttons.
+            let room = usize::from(inner.height.saturating_sub(1 + note_y)).max(1);
+            for (offset, line) in wrap(&question, width).into_iter().take(room).enumerate() {
+                put(
+                    frame,
+                    Paragraph::new(Span::styled(line, Style::new().fg(theme.unread))),
+                    line_at(note_y + offset as u16),
+                );
+            }
             draw_buttons(
                 frame,
                 app,
@@ -2856,43 +3001,10 @@ fn draw_room_info(frame: &mut Frame, app: &mut App, area: Rect, info: RoomInfo) 
             );
         }
         InfoMode::List => {
-            // What concerns the person under the cursor, then the room.
-            let banned = info.selected().is_some_and(|member| member.banned);
-            let mut person: Vec<(&str, HitAction)> = vec![
-                ("m  chat", HitAction::RoomInfo(InfoAction::Message)),
-                ("v  verify", HitAction::RoomInfo(InfoAction::Verify)),
-            ];
-            if details.can_invite {
-                person.push(("i  invite", HitAction::RoomInfo(InfoAction::Invite)));
+            let first = inner.height.saturating_sub(button_lines);
+            for (offset, row) in person.iter().chain(&room).enumerate() {
+                draw_buttons(frame, app, line_at(first + offset as u16), row);
             }
-            if banned && details.can_ban {
-                person.push(("u  let back", HitAction::RoomInfo(InfoAction::Unban)));
-            } else {
-                if details.can_kick {
-                    person.push(("x  remove", HitAction::RoomInfo(InfoAction::Kick)));
-                }
-                if details.can_ban {
-                    person.push(("b  ban", HitAction::RoomInfo(InfoAction::Ban)));
-                }
-                let may_roles = details.settings.own_level
-                    >= details
-                        .settings
-                        .level(crate::room_settings::Permission::Permissions);
-                if may_roles {
-                    person.push(("r  role", HitAction::RoomInfo(InfoAction::Role)));
-                }
-            }
-            let mut room: Vec<(&str, HitAction)> = Vec::new();
-            if details.can_rename {
-                room.push(("n  name", HitAction::RoomInfo(InfoAction::Rename)));
-            }
-            if details.can_set_topic {
-                room.push(("t  topic", HitAction::RoomInfo(InfoAction::Topic)));
-            }
-            room.push(("s  settings", HitAction::RoomInfo(InfoAction::Settings)));
-            room.push(("L  leave", HitAction::RoomInfo(InfoAction::Leave)));
-            draw_buttons(frame, app, line_at(inner.height.saturating_sub(2)), &person);
-            draw_buttons(frame, app, buttons, &room);
         }
     }
 }
@@ -2906,25 +3018,60 @@ fn draw_room_settings(
     area: Rect,
     state: &crate::app::RoomSettingsDialog,
 ) {
-    use crate::app::{RoomSettingsDialog, SettingsRow};
-    let theme = app.theme;
-    let dim = Style::new().fg(theme.dim);
-    let rows = RoomSettingsDialog::rows();
+    let rows = crate::app::RoomSettingsDialog::rows();
     let width = 76u16.min(area.width.saturating_sub(2));
-    let hint_width = usize::from(width.saturating_sub(4));
-    let hint = wrap(&state.hint(), hint_width);
     // Room for the longest hint there is, so the dialog keeps its size.
     let height = (rows.len() as u16).saturating_add(8);
     let Some(inner) = dialog(frame, app, area, "Room settings", width, height) else {
         return;
     };
-    let label_width = 30.min(usize::from(inner.width) / 2);
+    room_settings_content(frame, app, inner, state, 2);
+}
+
+/// What the room settings show, inside `inner`: the dialog's or the
+/// panel's. The hint below takes `hint_lines`, whatever it says, so that
+/// the rows do not move.
+fn room_settings_content(
+    frame: &mut Frame,
+    app: &mut App,
+    inner: Rect,
+    state: &crate::app::RoomSettingsDialog,
+    hint_lines: u16,
+) {
+    use crate::app::{RoomSettingsDialog, SettingsRow};
+    let theme = app.theme;
+    let dim = Style::new().fg(theme.dim);
+    let rows = RoomSettingsDialog::rows();
+    let hint = wrap(&state.hint(), usize::from(inner.width.saturating_sub(1)));
+    // Where a label and its value do not fit side by side, the value goes
+    // under the label.
+    let two_lines = inner.width < 56;
+    let per: u16 = if two_lines { 2 } else { 1 };
+    let label_width = if two_lines {
+        usize::from(inner.width.saturating_sub(1))
+    } else {
+        30.min(usize::from(inner.width) / 2)
+    };
+    let mut buttons = vec![("←→  choose", HitAction::RoomSetting(state.cursor))];
+    if state.chosen.is_some() {
+        buttons.push(("Enter  set", HitAction::RoomSettingSet));
+    }
+    buttons.push(("Esc  back", HitAction::RoomSettingBack));
+    // As many lines as the most buttons take.
+    let button_lines = button_rows(
+        inner.width,
+        &[
+            ("←→  choose", HitAction::RoomSettingSet),
+            ("Enter  set", HitAction::RoomSettingSet),
+            ("Esc  back", HitAction::RoomSettingBack),
+        ],
+    )
+    .len() as u16;
     // Headings between the parts: the room, then the permissions.
     let mut y = 0u16;
-    let visible = inner.height.saturating_sub(5);
-    let first = state
-        .cursor
-        .saturating_sub(usize::from(visible.saturating_sub(2)));
+    let visible = inner.height.saturating_sub(hint_lines + button_lines + 2);
+    let slots = usize::from(visible / per);
+    let first = state.cursor.saturating_sub(slots.saturating_sub(2));
     for (index, row) in rows.iter().enumerate().skip(first) {
         if index == 3 || (index == first && index > 3) {
             put(
@@ -2937,7 +3084,7 @@ fn draw_room_settings(
             );
             y += 1;
         }
-        if y >= visible {
+        if y + per > visible {
             break;
         }
         let label = match row {
@@ -2968,14 +3115,24 @@ fn draw_room_settings(
         } else {
             style
         };
-        let rect = line_at(inner, y);
-        put(
-            frame,
-            Paragraph::new(Line::from(vec![
-                Span::styled(
-                    format!(" {:<label_width$} ", fit(label, label_width)),
-                    style,
-                ),
+        let label = Span::styled(
+            format!(" {:<label_width$} ", fit(label, label_width)),
+            style,
+        );
+        let lines = if two_lines {
+            vec![
+                Line::from(label),
+                Line::from(Span::styled(
+                    format!(
+                        "   {}",
+                        fit(&value, usize::from(inner.width.saturating_sub(3)))
+                    ),
+                    value_style,
+                )),
+            ]
+        } else {
+            vec![Line::from(vec![
+                label,
                 Span::styled(
                     fit(
                         &value,
@@ -2983,18 +3140,20 @@ fn draw_room_settings(
                     ),
                     value_style,
                 ),
-            ]))
-            .style(style),
-            rect,
-        );
-        app.hits.push(Hit {
-            rect,
-            action: HitAction::RoomSetting(index),
-        });
-        y += 1;
+            ])]
+        };
+        for line in lines {
+            let rect = line_at(inner, y);
+            put(frame, Paragraph::new(line).style(style), rect);
+            app.hits.push(Hit {
+                rect,
+                action: HitAction::RoomSetting(index),
+            });
+            y += 1;
+        }
     }
-    let below = inner.height.saturating_sub(4);
-    for (offset, line) in hint.iter().take(2).enumerate() {
+    let below = inner.height.saturating_sub(button_lines + 1 + hint_lines);
+    for (offset, line) in hint.iter().take(usize::from(hint_lines)).enumerate() {
         let style = if state.chosen.is_some() {
             Style::new().fg(theme.unread)
         } else {
@@ -3006,17 +3165,15 @@ fn draw_room_settings(
             line_at(inner, below + offset as u16),
         );
     }
-    let mut buttons = vec![("←→  choose", HitAction::RoomSetting(state.cursor))];
-    if state.chosen.is_some() {
-        buttons.push(("Enter  set", HitAction::RoomSettingSet));
+    let first_button = inner.height.saturating_sub(button_lines);
+    for (offset, row) in button_rows(inner.width, &buttons).iter().enumerate() {
+        draw_buttons(
+            frame,
+            app,
+            line_at(inner, first_button + offset as u16),
+            row,
+        );
     }
-    buttons.push(("Esc  back", HitAction::RoomSettingBack));
-    draw_buttons(
-        frame,
-        app,
-        line_at(inner, inner.height.saturating_sub(1)),
-        &buttons,
-    );
 }
 
 /// The versions of an edited message, oldest first, each under when it
@@ -4581,6 +4738,70 @@ mod tests {
 
     fn click(app: &mut App, needle: &str, screen: &str) -> Vec<Command> {
         click_at(app, needle, screen, MouseButton::Left)
+    }
+
+    #[test]
+    fn the_room_info_beside_the_conversation_and_the_borders_by_mouse() {
+        use crate::model::RoomDetails;
+        let mut app = sample();
+        let room_id = app.state.rooms[0].id.clone();
+        app.state.open_room = Some(room_id.clone());
+        let name = app.open_room_entry().unwrap().name.clone();
+        let screen = render_to_text(&mut app, 160, 30);
+        // A click on the room's name opens its info beside the conversation.
+        click(&mut app, &format!(" {name} "), &screen);
+        assert!(app.state.prefs.info_panel && app.focus == Focus::Panel);
+        app.on_update(Update::RoomDetails(RoomDetails {
+            room_id: room_id.clone(),
+            name: "Lunch".into(),
+            topic: "Where we eat".into(),
+            ..RoomDetails::default()
+        }));
+        let screen = render_to_text(&mut app, 160, 30);
+        assert!(screen.contains("Where we eat"), "{screen}");
+        // Its buttons go on as many rows as they need.
+        assert!(
+            screen.contains("s  settings") && screen.contains("L  leave"),
+            "{screen}"
+        );
+        // Its settings, a label over its value where it is narrow.
+        click(&mut app, "s  settings", &screen);
+        let screen = render_to_text(&mut app, 160, 30);
+        assert!(screen.contains("Room settings"), "{screen}");
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = lines
+            .iter()
+            .position(|line| line.contains("Who may join"))
+            .expect("the first row");
+        assert!(lines[at + 1].contains("only who is invited"), "{screen}");
+        click(&mut app, "Esc  back", &screen);
+        assert!(app.panel.as_ref().unwrap().settings.is_none());
+
+        // The room list's border, dragged to column 40, and the panel's.
+        let drag = |app: &mut App, from: u16, to: u16| {
+            for (kind, column) in [
+                (MouseEventKind::Down(MouseButton::Left), from),
+                (MouseEventKind::Drag(MouseButton::Left), to),
+                (MouseEventKind::Up(MouseButton::Left), to),
+            ] {
+                app.on_event(Event::Mouse(MouseEvent {
+                    kind,
+                    column,
+                    row: 10,
+                    modifiers: KeyModifiers::NONE,
+                }));
+            }
+        };
+        render_to_text(&mut app, 160, 30);
+        drag(&mut app, 31, 40);
+        assert_eq!(app.state.prefs.room_list_width, 41);
+        render_to_text(&mut app, 160, 30);
+        drag(&mut app, 160 - 44, 160 - 50);
+        assert_eq!(app.state.prefs.info_panel_width, 50);
+        // A click on the name again closes it.
+        let screen = render_to_text(&mut app, 160, 30);
+        click(&mut app, &format!(" {name} "), &screen);
+        assert!(!app.state.prefs.info_panel && app.panel.is_none());
     }
 
     #[test]

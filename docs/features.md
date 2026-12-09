@@ -139,6 +139,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 
 ## Rooms and people
 
+- The open room's info beside the conversation (`Alt+I` or a click on
+  its name), following the room you open, with its settings as a second
+  page; where the terminal is too narrow for it, a dialog
 - Room info (`i`, `/info` or the right-click menu): topic, address,
   encryption, and everyone in the room with their role; from there invite,
   start a direct chat, rename the room, set its topic, leave; where you
@@ -202,6 +205,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Mouse for everything: click rooms, messages, poll answers, reactions,
   buttons; the wheel scrolls either pane
 - The keyboard for everything as well
+- The room list as wide as you like: drag its border or press
+  `Alt+Shift+←` `→`; the room info beside the conversation the same way
 - Seven colour themes, by default `mothrix` (the logo's colours), and
   your own (see [configuration.md](configuration.md)); the terminal's own
   background is left alone

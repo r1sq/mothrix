@@ -144,10 +144,29 @@ pub struct Prefs {
     /// default), "initials", or "off". The terminal shows none.
     #[serde(default = "default_avatars")]
     pub avatars: String,
+    /// The terminal's room list, in columns (default 32). A narrower
+    /// terminal shows less of it, or none.
+    #[serde(default = "default_room_list_width")]
+    pub room_list_width: u16,
+    /// The terminal's room info beside the conversation, open or not
+    /// (default closed).
+    #[serde(default)]
+    pub info_panel: bool,
+    /// Its width in columns (default 44).
+    #[serde(default = "default_info_panel_width")]
+    pub info_panel_width: u16,
 }
 
 fn default_avatars() -> String {
     "pictures".to_owned()
+}
+
+fn default_room_list_width() -> u16 {
+    32
+}
+
+fn default_info_panel_width() -> u16 {
+    44
 }
 
 impl Default for Prefs {
