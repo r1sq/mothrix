@@ -34,7 +34,7 @@ import {
   formatted,
   items,
   linkPreviews,
-  members,
+  mentions,
   onDesktop,
   opened,
   openMedia,
@@ -107,16 +107,6 @@ const paneWidth = signal(windowSize().width);
  * emoji taken most). */
 function react(m: Message, key: string) {
   act("react", { event_id: m.event_id, key });
-}
-
-/** The first link of a message: only what Rust made a link of (its rules
- * say which addresses are one). */
-function firstLink(m: Message): string | null {
-  for (const block of m.blocks) {
-    if (block.type !== "text") continue;
-    for (const run of block.runs) if (run.link?.startsWith("http")) return run.link;
-  }
-  return null;
 }
 
 /** Links whose preview was asked for (Rust asks the server once too). */
@@ -314,7 +304,7 @@ function Bubble(props: {
     if (can.thread) entries.push({ id: "thread", label: m.thread ? "Open thread" : "Reply in thread", icon: "bubble.left.and.bubble.right" });
     if (can.edit) entries.push({ id: "edit", label: "Edit", icon: "pencil" });
     if (can.copy) entries.push({ id: "copy", label: "Copy", icon: "doc.on.doc" });
-    if (can.copy && typeof m.kind === "string") entries.push({ id: "select", label: "Select text", icon: "selection.pin.in.out" });
+    if (can.select) entries.push({ id: "select", label: "Select text", icon: "selection.pin.in.out" });
     if (can.copy_code) entries.push({ id: "code", label: "Copy code", icon: "chevron.left.forwardslash.chevron.right" });
     if (can.open_link) entries.push({ id: "link", label: "Open link", icon: "link" });
     if (can.history) entries.push({ id: "edits", label: "Earlier versions", icon: "clock.arrow.circlepath" });
@@ -336,8 +326,8 @@ function Bubble(props: {
     else if (id === "select") props.onPage({ name: "text", body: m.copy });
     else if (id === "code") void Clipboard.writeText(m.code);
     else if (id === "link") {
-      const url = firstLink(m);
-      if (url) openUrl(url);
+      // The address Rust says "open link" opens (a mail address too).
+      if (m.link) openUrl(m.link);
     } else if (id === "edits") props.onPage({ name: "edits", event_id: m.event_id });
     else if (id === "open") openMedia(m.event_id);
     else if (id === "pin") act("toggle_pin", { event_id: m.event_id });
@@ -409,10 +399,7 @@ function Bubble(props: {
               ) : (
                 <Text class={`text-[16px] leading-[21px] ${textClass}`}>{m.body}</Text>
               )}</Folded>
-              {(() => {
-                const url = m.kind === "Text" || m.kind === "Notice" ? firstLink(m) : null;
-                return url ? <LinkCard url={url} own={own} /> : null;
-              })()}
+              {m.preview_link ? <LinkCard url={m.preview_link} own={own} /> : null}
               <View class="flex-row justify-end items-center gap-1 mt-0.5">
                 {m.pinned ? <Text class={`text-[11px] ${faint}`}>📌</Text> : null}
                 {m.warning ? <Text class="text-[11px] text-destructive">⚠ {m.warning}</Text> : null}
@@ -580,12 +567,6 @@ function VoiceBar(props: { onDone: () => void }) {
   );
 }
 
-/** The @-word being written at the end of the text, if any. */
-function mentionQuery(text: string): string | null {
-  const match = text.match(/(?:^|\s)@([^\s@]*)$/);
-  return match ? match[1] : null;
-}
-
 function Composer(props: {
   room: string;
   thread: string | null;
@@ -728,27 +709,32 @@ function Composer(props: {
   // Who was completed with @: sent as mentioned while their name stays.
   let mentioned: Member[] = [];
   const recording = signal(false);
+  // Who the @-word at the caret is for is Rust's to say (as in the
+  // terminal: at the caret, others than oneself, who start with it
+  // first): asked at each change of the text or the caret, shown only for
+  // the text and caret it was answered for.
+  effect(() => {
+    const now = text();
+    const at = Math.min(caret(), now.length);
+    untracked(() => act("mention", { text: now, cursor: at }));
+  });
   const suggestions = computed(() => {
-    const query = mentionQuery(text());
-    if (query === null) return [];
-    const q = query.toLowerCase();
-    return members()
-      .filter((member) => member.name.toLowerCase().includes(q) || member.user_id.toLowerCase().includes(q))
-      .slice(0, 5);
+    const told = mentions();
+    const now = text();
+    return told && told.text === now && told.cursor === Math.min(caret(), now.length) ? told.members : [];
   });
   const mention = (member: Member) => {
-    // Only the "@…" being written is replaced: the caret stays after it
-    // (replacing all of the text left what was typed next selected).
-    const current = untracked(text);
-    const query = mentionQuery(current) ?? "";
-    const start = current.length - query.length - 1;
+    const told = untracked(mentions);
+    if (!told) return;
+    // Only the "@…" Rust found at the caret is replaced (as a spelling
+    // correction is): the caret goes after the name.
     const inserted = `@${member.name} `;
+    const now = told.text;
     // The list's press took the focus: back to the box first.
     box?.focus();
-    box?.select(start, current.length);
-    box?.insert(inserted);
-    // The insert lands a moment later, selected: the caret goes after it.
-    setTimeout(() => box?.select(start + inserted.length, start + inserted.length), 80);
+    give(now.slice(0, told.start) + inserted + now.slice(told.cursor));
+    const after = told.start + inserted.length;
+    setTimeout(() => box?.select(after, after), 80);
     if (!mentioned.some((m) => m.user_id === member.user_id)) mentioned.push(member);
   };
   // Others are told when writing starts and stops, not at every key.

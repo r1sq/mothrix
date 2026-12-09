@@ -540,9 +540,8 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
         }
 
         // What is behind the first link, when the homeserver told us.
-        if matches!(item.kind, ItemKind::Text | ItemKind::Notice)
-            && !link_previews.is_empty()
-            && let Some(url) = inline::parse_links(&item.body).1.into_iter().next()
+        if !link_previews.is_empty()
+            && let Some(url) = crate::message::preview_link(item)
             && let Some((title, description)) = link_previews.get(&url)
             && !title.is_empty()
         {

@@ -483,6 +483,35 @@ impl ClientState {
         Some((self.open_room.clone()?, self.open_thread.clone()))
     }
 
+    /// Who of the open room's members an @-word being written (`query`,
+    /// in lower case) is for, best first, without the account that
+    /// writes ([`crate::message::mention_matches`]).
+    pub fn mention_matches(&self, query: &str) -> Vec<Member> {
+        let own = self
+            .accounts
+            .get(self.active_account(None))
+            .map_or("", |account| account.user_id.as_str());
+        crate::message::mention_matches(&self.members, query, own)
+    }
+
+    /// The rooms a message can be forwarded to, of every account: the
+    /// rooms of the open room's account first (the copy goes out as the
+    /// account of the room it goes into), each part in the order of the
+    /// list of rooms; narrowed to the names that have what was typed
+    /// (`filter`). Spaces and invitations are none.
+    pub fn forward_targets(&self, filter: &str) -> Vec<&RoomEntry> {
+        let account = self.active_account(None);
+        let needle = filter.trim().to_lowercase();
+        let mut targets: Vec<&RoomEntry> = self
+            .rooms
+            .iter()
+            .filter(|room| !room.is_space && !room.is_invite)
+            .filter(|room| needle.is_empty() || room.name.to_lowercase().contains(&needle))
+            .collect();
+        targets.sort_by_key(|room| room.account != account);
+        targets
+    }
+
     /// Whether the open room's pinned messages are shown: nothing can be
     /// written there.
     pub fn pinned_view(&self) -> bool {
@@ -738,6 +767,47 @@ mod tests {
         rooms[2].account = 1;
         state.set_rooms(rooms);
         state
+    }
+
+    #[test]
+    fn forwarding_offers_the_open_rooms_account_first_and_no_spaces_or_invitations() {
+        let mut state = two_accounts();
+        let mut space = room("!space", 0);
+        space.is_space = true;
+        let mut invite = room("!invite", 0);
+        invite.is_invite = true;
+        state.rooms.extend([space, invite]);
+        let ids = |state: &ClientState, filter: &str| -> Vec<String> {
+            state
+                .forward_targets(filter)
+                .into_iter()
+                .map(|room| room.id.clone())
+                .collect()
+        };
+        assert_eq!(ids(&state, ""), ["!a", "!b", "work/!c"]);
+        state.open_room = Some("work/!c".into());
+        assert_eq!(ids(&state, ""), ["work/!c", "!a", "!b"]);
+        // By name, whatever its case.
+        assert_eq!(ids(&state, " b "), ["!b"]);
+    }
+
+    #[test]
+    fn an_at_word_is_not_for_the_account_that_writes() {
+        let mut state = two_accounts();
+        state.open_room = Some("work/!c".into());
+        state.members = ["@me:work", "@me:default", "@amy:x"]
+            .map(|user_id| Member {
+                user_id: user_id.into(),
+                name: user_id.into(),
+            })
+            .into();
+        let found: Vec<String> = state
+            .mention_matches("")
+            .into_iter()
+            .map(|member| member.user_id)
+            .collect();
+        // The room's account is "work": the other account is someone else here.
+        assert_eq!(found, ["@amy:x", "@me:default"]);
     }
 
     #[test]

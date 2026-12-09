@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The rules about one message, alike in both front ends: what can be
-//! done to it, what "copy" takes, which poll answers a vote sends, what
-//! a new poll needs, which mentions go out with a text.
+//! done to it, what "copy" takes, which link "open link" opens, which
+//! poll answers a vote sends, what a new poll needs, who an @-word is
+//! for and which mentions go out with a text.
 
 use crate::model::{Item, ItemKind, Member, Poll};
 
@@ -21,6 +22,9 @@ pub struct Offered {
     /// Its text has a link to open.
     pub open_link: bool,
     pub copy: bool,
+    /// Part of its text can be selected to copy (a file's copy is its
+    /// name, taken whole).
+    pub select: bool,
     /// Its text has a code block to copy alone.
     pub copy_code: bool,
     pub pin: bool,
@@ -52,8 +56,9 @@ pub fn offered(item: &Item, in_thread: bool) -> Offered {
         edit: item.can_edit && matches!(item.kind, ItemKind::Text | ItemKind::Emote),
         delete: item.can_delete && alive,
         open_media: media,
-        open_link: !media && readable && !crate::inline::parse_links(&item.body).1.is_empty(),
+        open_link: link(item).is_some(),
         copy: readable,
+        select: readable && !media,
         copy_code: matches!(item.kind, ItemKind::Text | ItemKind::Notice)
             && !crate::codeblock::code_blocks(&item.body).is_empty(),
         pin: alive,
@@ -66,6 +71,34 @@ pub fn offered(item: &Item, in_thread: bool) -> Offered {
         end_poll: matches!(&item.kind, ItemKind::Poll(poll) if item.is_own && !poll.is_ended),
         history: item.edited && alive && !item.event_id.is_empty(),
     }
+}
+
+/// The address "open link" opens for a message: the first link of its
+/// text, whatever its kind (a `mailto:` one too). None for a file, which
+/// is opened itself, and where nothing can be read.
+pub fn link(item: &Item) -> Option<String> {
+    let readable = !matches!(
+        item.kind,
+        ItemKind::State
+            | ItemKind::DateDivider
+            | ItemKind::ReadMarker
+            | ItemKind::Redacted
+            | ItemKind::Undecryptable
+            | ItemKind::Media
+    );
+    readable
+        .then(|| crate::inline::parse_links(&item.body).1.into_iter().next())
+        .flatten()
+}
+
+/// The address whose preview is shown under a message (and asked for):
+/// the first link of a text or a notice, where it is a web address. One
+/// whose first link is a `mailto:` shows none.
+pub fn preview_link(item: &Item) -> Option<String> {
+    matches!(item.kind, ItemKind::Text | ItemKind::Notice)
+        .then(|| link(item))
+        .flatten()
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
 }
 
 /// What "copy" puts on the clipboard for a message: its text, and for a
@@ -209,6 +242,44 @@ pub fn mentions_kept(text: &str, mentions: Vec<Member>) -> Vec<Member> {
         }
     }
     kept
+}
+
+/// The `@word` written right before the cursor (`before`: the text up to
+/// it): the char index of its `@`, and the word after it in lower case.
+/// Only at the start or after a space, so that an e-mail address is none.
+pub fn mention_query(before: &str) -> Option<(usize, String)> {
+    let at = before.rfind('@')?;
+    let query = &before[at + 1..];
+    let boundary = before[..at]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    if !boundary || query.contains(char::is_whitespace) {
+        return None;
+    }
+    Some((before[..at].chars().count(), query.to_lowercase()))
+}
+
+/// Who of `members` an @-word (`query`, in lower case, without the `@`)
+/// may be for, best first: those whose name or user name starts with it,
+/// then those whose name has it elsewhere, each in the order of their
+/// names. The account writing (`own`, its user id) is not among them.
+pub fn mention_matches(members: &[Member], query: &str, own: &str) -> Vec<Member> {
+    let mut matches: Vec<(bool, &Member)> = members
+        .iter()
+        .filter(|member| member.user_id != own)
+        .filter_map(|member| {
+            let name = member.name.to_lowercase();
+            let local = member.user_id.trim_start_matches('@').to_lowercase();
+            let starts = name.starts_with(query) || local.starts_with(query);
+            (starts || name.contains(query)).then_some((!starts, member))
+        })
+        .collect();
+    matches.sort_by_key(|(not_prefix, member)| (*not_prefix, member.name.to_lowercase()));
+    matches
+        .into_iter()
+        .map(|(_, member)| member.clone())
+        .collect()
 }
 
 /// Whether what is in the message box is a command, not a message being
@@ -482,6 +553,79 @@ mod tests {
 
         // Inside a thread there is no thread to open.
         assert!(!offered(&item(ItemKind::Text, "hi"), true).thread);
+    }
+
+    #[test]
+    fn part_of_a_text_is_selected_and_a_file_is_copied_whole() {
+        assert!(offered(&item(ItemKind::Text, "hi"), false).select);
+        assert!(offered(&item(ItemKind::Notice, "hi"), false).select);
+        // A poll's question with its answers is text too.
+        assert!(offered(&item(ItemKind::Poll(poll(1, &[])), "Lunch?"), false).select);
+        let file = offered(&item(ItemKind::Media, "a.png"), false);
+        assert!(file.copy && !file.select);
+        assert!(!offered(&item(ItemKind::Undecryptable, ""), false).select);
+    }
+
+    #[test]
+    fn open_link_opens_the_first_link_and_a_preview_is_of_a_web_address() {
+        let mail = item(ItemKind::Text, "write to [Amy](mailto:amy@example.org)");
+        assert_eq!(link(&mail).as_deref(), Some("mailto:amy@example.org"));
+        assert!(offered(&mail, false).open_link);
+        // A mail address first: no preview, not even of a web address after it.
+        assert_eq!(preview_link(&mail), None);
+        let both = item(
+            ItemKind::Text,
+            "[Amy](mailto:amy@example.org) or https://example.org",
+        );
+        assert_eq!(link(&both).as_deref(), Some("mailto:amy@example.org"));
+        assert_eq!(preview_link(&both), None);
+        let web = item(
+            ItemKind::Notice,
+            "see https://example.org/a and https://b.example",
+        );
+        assert_eq!(link(&web).as_deref(), Some("https://example.org/a"));
+        assert_eq!(preview_link(&web).as_deref(), Some("https://example.org/a"));
+        // An emote's link opens, and shows no preview (as in the terminal).
+        let emote = item(ItemKind::Emote, "likes https://example.org");
+        assert!(link(&emote).is_some() && preview_link(&emote).is_none());
+        // A file's name is no link to open: the file is opened.
+        assert_eq!(link(&item(ItemKind::Media, "https://example.org")), None);
+        assert_eq!(link(&item(ItemKind::Text, "no link")), None);
+    }
+
+    #[test]
+    fn an_at_word_is_for_others_who_start_with_it_first() {
+        let member = |user_id: &str, name: &str| Member {
+            user_id: user_id.into(),
+            name: name.into(),
+        };
+        let members = [
+            member("@zoe:x", "Zoe Anna"),
+            member("@anna:x", "Anna"),
+            member("@me:x", "Annabel"),
+            member("@bob:x", "Bob"),
+            member("@ann2:x", "Ann"),
+        ];
+        let names = |found: Vec<Member>| -> Vec<String> {
+            found.into_iter().map(|member| member.name).collect()
+        };
+        // Prefix matches (by name or user name) first, each by name; not
+        // the one writing.
+        assert_eq!(
+            names(mention_matches(&members, "ann", "@me:x")),
+            ["Ann", "Anna", "Zoe Anna"]
+        );
+        assert_eq!(names(mention_matches(&members, "bo", "@me:x")), ["Bob"]);
+        assert_eq!(names(mention_matches(&members, "", "@me:x")).len(), 4);
+
+        // The word right before the cursor, from its `@`.
+        assert_eq!(mention_query("hi @An"), Some((3, "an".into())));
+        assert_eq!(mention_query("@"), Some((0, String::new())));
+        assert_eq!(mention_query("hä @Zo"), Some((3, "zo".into())));
+        // An e-mail address, or a word finished: none.
+        assert_eq!(mention_query("amy@example"), None);
+        assert_eq!(mention_query("@Ann and"), None);
+        assert_eq!(mention_query("no at"), None);
     }
 
     #[test]

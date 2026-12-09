@@ -11,7 +11,7 @@ import { effect, mount, Notifications, Text, untracked, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { Application, currentWindow } from "nsh/desktop";
 import proc, { platform, spawn } from "process";
-import { accounts, act, lines, notice, openRoom, settings, start, started, useTransport } from "../ui/src/bridge";
+import { accounts, act, notice, openRoom, settings, start, started, useTransport } from "../ui/src/bridge";
 import { askBox, toNewestMessage } from "../ui/src/Conversation";
 import { chooseAccount, RoomList } from "../ui/src/RoomList";
 import { followShortcuts } from "./Shortcuts";
@@ -117,14 +117,6 @@ function Desktop() {
   // A new recovery key shows in the settings, as on the iPhone.
   showRecoveryKey(detail, () => show({ name: "settings" }));
 
-  // The room above or below the open one in the list (the first without).
-  const step = (by: number) => {
-    const keys = untracked(lines).flatMap((line) => (line.target.type === "room" ? [line.target.key] : []));
-    if (!keys.length) return;
-    const at = keys.indexOf(untracked(openRoom) ?? "");
-    const next = at < 0 ? 0 : Math.min(keys.length - 1, Math.max(0, at + by));
-    if (keys[next] !== untracked(openRoom)) act("open", { room: keys[next] });
-  };
   followShortcuts({
     settings: () => show({ name: "settings" }),
     search: () => show({ name: "search", everywhere: true }),
@@ -144,8 +136,10 @@ function Desktop() {
       const at = now.themes.findIndex((name) => name.toLowerCase() === now.theme.name.toLowerCase());
       act("theme", { name: now.themes[(at + 1) % now.themes.length] });
     },
-    previous_room: () => step(-1),
-    next_room: () => step(1),
+    // The room above or below the open one: Rust's rule (round at the
+    // ends, past invitations, which a second open would join).
+    previous_room: () => act("open_neighbour", { down: false }),
+    next_room: () => act("open_neighbour", { down: true }),
   });
 
   return (

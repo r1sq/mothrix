@@ -134,8 +134,12 @@ Everything the terminal client can do, by topic. Keys and commands are in
   line at the cursor, by core's rules (`format::apply_to`); "Emoji" in
   the `+` sheet puts one from the picker into the box (favourites first);
   a message's menu has "Select text" (a page to select part of it and
-  copy), "Copy code", "Open link" and "Earlier versions"; long messages
-  fold as the setting says, with "Show more"
+  copy; texts and polls, not files), "Copy code", "Open link" (the first
+  link, a mail address too) and "Earlier versions"; long messages
+  fold as the setting says, with "Show more". `@` suggests members as in
+  the terminal: the word at the cursor, others than yourself, those whose
+  name starts with it first; forwarding lists the open room's account's
+  rooms first. Core decides all of these for both front ends
 - What is written and not sent stays as each room's (and thread's) draft,
   across restarts: in the terminal, and in the nsh screens of the iPhone
   and the desktop, where it is there again after iOS ended the app in
@@ -248,7 +252,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   settings (**Keys**: press the new key) or the config file; a key given
   to one is taken from what had it. The desktop GUI has the shortcuts
   that work everywhere with the same keys (Ctrl+K finds a room by name,
-  Alt+↑ ↓ go through the rooms, Alt+M and Alt+E format and pick an emoji
+  Alt+↑ ↓ go through the rooms, round at the ends and past invitations,
+  as in the terminal, Alt+M and Alt+E format and pick an emoji
   from the message box, …), listed in its settings
 - A settings dialog (`Alt+S`) for theme, room order, pictures,
   notifications, spell checking, and the rest; it says which mothrix

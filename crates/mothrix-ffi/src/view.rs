@@ -191,7 +191,26 @@ pub enum Event {
     Problems {
         problems: Vec<Problem>,
     },
+    /// Who the @-word right before the message box's cursor may be for
+    /// (answering `mention`, for its `text` and `cursor`), best first;
+    /// none where no @-word is written there. A pick replaces what lies
+    /// from `start` (its `@`) to `cursor` (UTF-16 units).
+    Mentions {
+        text: String,
+        cursor: usize,
+        start: usize,
+        members: Vec<Member>,
+    },
+    /// The rooms a message can be forwarded to (answering
+    /// `forward_targets`, for its `query`), by key, in their order.
+    ForwardTargets {
+        query: String,
+        rooms: Vec<String>,
+    },
 }
+
+/// At most this many people are offered for an @-word.
+const MENTIONS_OFFERED: usize = 5;
 
 /// An account that is on the phone but did not start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -215,6 +234,11 @@ pub struct Message {
     /// What can be done to it, and what "copy" takes.
     pub can: Offered,
     pub copy: String,
+    /// What "open link" opens ([`message::link`]).
+    pub link: Option<String>,
+    /// The link whose preview is shown under it, and asked for
+    /// ([`message::preview_link`]).
+    pub preview_link: Option<String>,
     /// What "copy code" takes: its code blocks, one after the other
     /// (empty where it has none).
     pub code: String,
@@ -282,6 +306,7 @@ impl Message {
             .map(|(item, continues)| {
                 let can = message::offered(item, in_thread);
                 let copy = message::copy_text(item);
+                let (link, preview_link) = (message::link(item), message::preview_link(item));
                 let code = if can.copy_code {
                     message::copyable(&codeblock::code_blocks(&item.body).join("\n\n"))
                 } else {
@@ -302,6 +327,8 @@ impl Message {
                     can,
                     copy,
                     code,
+                    link,
+                    preview_link,
                     continues,
                     sender_color: theme.sender_color(&item.sender_id).to_string(),
                     blocks: match item.kind {
@@ -464,6 +491,12 @@ pub enum Action {
     Open {
         room: String,
     },
+    /// The room below the open one in the room list (above: not `down`),
+    /// going round at the ends and passing over invitations
+    /// ([`ClientState::neighbour`]).
+    OpenNeighbour {
+        down: bool,
+    },
     /// "Join" in the app's own question about an invitation: opens (and
     /// so joins) it without asking again.
     AcceptInvitation {
@@ -516,11 +549,16 @@ pub enum Action {
     OpenMedia {
         event_id: String,
     },
-    /// Send this message of the open room on to another room (of the
-    /// same account).
+    /// Send this message of the open room on to another room (of any
+    /// account).
     Forward {
         event_id: String,
         room: String,
+    },
+    /// The rooms to forward to, narrowed by what was typed (`query`):
+    /// answered with `forward_targets`.
+    ForwardTargets {
+        query: String,
     },
     PreviewLink {
         url: String,
@@ -778,6 +816,12 @@ pub enum Action {
     IgnoreWord {
         word: String,
     },
+    /// The message box's text and its cursor (UTF-16 units), as either
+    /// changed: answered with `mentions`.
+    Mention {
+        text: String,
+        cursor: usize,
+    },
     /// The earlier versions of an edited message of the open
     /// conversation; answered with `edit_history`.
     EditHistory {
@@ -832,6 +876,9 @@ impl Action {
             | Self::CreatePoll { .. }
             | Self::PreviewLink { .. } => true,
             Self::Open { .. }
+            | Self::OpenNeighbour { .. }
+            | Self::ForwardTargets { .. }
+            | Self::Mention { .. }
             | Self::AcceptInvitation { .. }
             | Self::Delete { .. }
             | Self::React { .. }
@@ -1627,6 +1674,37 @@ impl View {
         };
         match action {
             Action::Open { room } => return self.open(room),
+            Action::OpenNeighbour { down } => {
+                if let Some(room) = self.state.neighbour("", if down { 1 } else { -1 }) {
+                    return self.open(room);
+                }
+            }
+            Action::Mention { text, cursor } => {
+                let before: String = text.chars().take(chars_at(&text, cursor)).collect();
+                let (start, members) = match message::mention_query(&before) {
+                    Some((at, query)) => {
+                        let mut found = self.state.mention_matches(&query);
+                        found.truncate(MENTIONS_OFFERED);
+                        (units_at(&text, at), members_shown(&found))
+                    }
+                    None => (cursor, Vec::new()),
+                };
+                self.events.push(Event::Mentions {
+                    text,
+                    cursor,
+                    start,
+                    members,
+                });
+            }
+            Action::ForwardTargets { query } => {
+                let rooms = self
+                    .state
+                    .forward_targets(&query)
+                    .into_iter()
+                    .map(|room| room.id.clone())
+                    .collect();
+                self.events.push(Event::ForwardTargets { query, rooms });
+            }
             Action::AcceptInvitation { room } => {
                 let opening = self.state.accept(&room);
                 return self.opened(opening);
@@ -3797,12 +3875,25 @@ mod tests {
                     this_device: true,
                 }],
             },
+            Event::Mentions {
+                text: "hi @am".into(),
+                cursor: 6,
+                start: 3,
+                members: vec![Member {
+                    user_id: "@amy:example.org".into(),
+                    name: "Amy".into(),
+                }],
+            },
+            Event::ForwardTargets {
+                query: "".into(),
+                rooms: vec!["!a".into(), "work/!b".into()],
+            },
         ]);
         // Every kind of event has to be among them. A new variant does
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its decoding in
         // `ios/App/Models.swift`).
-        const KINDS: usize = 29;
+        const KINDS: usize = 31;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -3833,6 +3924,8 @@ mod tests {
             Event::Formatted { .. } => 26,
             Event::Checked { .. } => 27,
             Event::Pushers { .. } => 28,
+            Event::Mentions { .. } => 29,
+            Event::ForwardTargets { .. } => 30,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -5121,6 +5214,153 @@ mod tests {
         assert_eq!(
             json["target"],
             serde_json::json!({"type": "fold", "key": "@default"})
+        );
+    }
+
+    #[test]
+    fn the_next_room_goes_round_and_never_onto_an_invitation() {
+        let mut view = view();
+        let invitation = RoomEntry {
+            is_invite: true,
+            ..room("!invited", 0)
+        };
+        view.on_update(Update::Rooms(vec![
+            room("!a", 0),
+            invitation,
+            room("work/!b", 1),
+        ]));
+        view.act(Action::Open { room: "!a".into() });
+        view.take_events();
+        // Down and down again: round to the first, past the invitation,
+        // which a second open would have joined.
+        let mut opened = Vec::new();
+        for _ in 0..4 {
+            let commands = act(
+                &mut view,
+                serde_json::json!({"type": "open_neighbour", "down": true}),
+            );
+            assert!(matches!(&commands[..], [Command::Open(_)]), "{commands:?}");
+            opened.push(view.state.open_room.clone().unwrap());
+        }
+        assert_eq!(opened, ["work/!b", "!a", "work/!b", "!a"]);
+        view.act(Action::OpenNeighbour { down: false });
+        assert_eq!(view.state.open_room.as_deref(), Some("work/!b"));
+    }
+
+    #[test]
+    fn a_message_says_which_link_opens_and_whether_its_text_can_be_selected() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.on_update(Update::Timeline {
+            room_id: "!a".into(),
+            items: vec![
+                Item {
+                    event_id: "$mail".into(),
+                    ..item("write to [Amy](mailto:amy@example.org), see https://example.org")
+                },
+                Item {
+                    event_id: "$web".into(),
+                    ..item("see https://example.org")
+                },
+                Item {
+                    event_id: "$file".into(),
+                    kind: ItemKind::Media,
+                    ..item("https://example.org.pdf")
+                },
+            ],
+        });
+        let items = view.snapshot().items;
+        let [mail, web, file] = &items[..] else {
+            panic!("three messages: {items:?}");
+        };
+        // The mail address is the first link: it is what opens, and no
+        // preview is shown (as in the terminal).
+        assert!(mail.can.open_link && mail.can.select);
+        assert_eq!(mail.link.as_deref(), Some("mailto:amy@example.org"));
+        assert_eq!(mail.preview_link, None);
+        assert_eq!(web.link.as_deref(), Some("https://example.org"));
+        assert_eq!(web.preview_link.as_deref(), Some("https://example.org"));
+        // A file is opened and copied whole, not selected in part.
+        assert!(file.can.copy && !file.can.select && !file.can.open_link);
+        assert_eq!(file.link, None);
+    }
+
+    #[test]
+    fn an_at_word_at_the_cursor_is_answered_with_others_who_start_with_it_first() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        let member = |user_id: &str, name: &str| Member {
+            user_id: user_id.into(),
+            name: name.into(),
+        };
+        view.on_update(Update::Members {
+            room_id: "!a".into(),
+            members: vec![
+                member("@me:default", "Me"),
+                member("@zoe:x", "Zoe Anders"),
+                member("@anna:x", "Anna"),
+                member("@amy:x", "Amy"),
+            ],
+        });
+        view.take_events();
+        let mut mention = |text: &str, cursor: usize| {
+            view.act(Action::Mention {
+                text: text.into(),
+                cursor,
+            });
+            match &view.take_events()[..] {
+                [Event::Mentions { start, members, .. }] => (
+                    *start,
+                    members
+                        .iter()
+                        .map(|member| member.name.clone())
+                        .collect::<Vec<_>>(),
+                ),
+                other => panic!("{other:?}"),
+            }
+        };
+        // UTF-16 units: the butterfly is two.
+        assert_eq!(
+            mention("🦋 hi @an", 9),
+            (6, vec!["Anna".into(), "Zoe Anders".into()])
+        );
+        // At the cursor, not at the end; never the account writing.
+        assert_eq!(
+            mention("@ and more", 1),
+            (0, vec!["Amy".into(), "Anna".into(), "Zoe Anders".into()])
+        );
+        // No @-word there: nobody.
+        assert_eq!(mention("mail amy@x", 10), (10, vec![]));
+        assert_eq!(mention("@amy done", 9), (9, vec![]));
+    }
+
+    #[test]
+    fn forward_targets_come_with_the_open_rooms_account_first() {
+        let mut view = view();
+        view.act(Action::Open {
+            room: "work/!b".into(),
+        });
+        view.take_events();
+        let mut targets = |query: &str| {
+            act(
+                &mut view,
+                serde_json::json!({"type": "forward_targets", "query": query}),
+            );
+            view.take_events()
+        };
+        assert_eq!(
+            targets(""),
+            [Event::ForwardTargets {
+                query: String::new(),
+                rooms: vec!["work/!b".into(), "!a".into()],
+            }]
+        );
+        assert_eq!(
+            targets("!A"),
+            [Event::ForwardTargets {
+                query: "!A".into(),
+                rooms: vec!["!a".into()],
+            }]
         );
     }
 }

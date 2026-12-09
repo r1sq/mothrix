@@ -859,22 +859,13 @@ impl App {
     }
 
     /// The rooms a message can be forwarded to, of every account (the open
-    /// room's first), narrowed by what was typed.
+    /// room's first), narrowed by what was typed
+    /// ([`ClientState::forward_targets`]).
     pub fn forward_targets(&self) -> Vec<&RoomEntry> {
         let Some(forward) = self.overlays.get::<Forward>() else {
             return Vec::new();
         };
-        let account = self.active_account();
-        let needle = forward.filter.text().trim().to_lowercase();
-        let mut targets: Vec<&RoomEntry> = self
-            .state
-            .rooms
-            .iter()
-            .filter(|room| !room.is_space && !room.is_invite)
-            .filter(|room| needle.is_empty() || room.name.to_lowercase().contains(&needle))
-            .collect();
-        targets.sort_by_key(|room| room.account != account);
-        targets
+        self.state.forward_targets(forward.filter.text())
     }
 
     fn forward_to(&mut self, room_id: String, commands: &mut Vec<Command>) {
@@ -942,9 +933,7 @@ impl App {
             .iter()
             .rev()
             .take(40)
-            .filter(|item| matches!(item.kind, ItemKind::Text | ItemKind::Notice))
-            .filter_map(|item| crate::inline::parse_links(&item.body).1.into_iter().next())
-            .filter(|url| url.starts_with("http"))
+            .filter_map(crate::message::preview_link)
             .collect();
         // Of the open room: its account's homeserver is the one to ask.
         let Some(room_id) = self.state.open_room.clone() else {
@@ -1018,27 +1007,9 @@ impl App {
     /// Invitations are passed over: the open room stays the same while
     /// one only asks, so the same key again would join it.
     fn open_neighbour(&mut self, delta: isize, commands: &mut Vec<Command>) {
-        let mut ids = self.visible_room_ids();
-        ids.retain(|id| {
-            !self
-                .state
-                .rooms
-                .iter()
-                .any(|room| room.id == *id && room.is_invite)
-        });
-        if ids.is_empty() {
-            return;
+        if let Some(room) = self.state.neighbour(self.filter.text(), delta) {
+            self.open(room, commands);
         }
-        let current = self
-            .state
-            .open_room
-            .as_ref()
-            .and_then(|id| ids.iter().position(|candidate| candidate == id));
-        let next = match current {
-            Some(index) => (index as isize + delta).rem_euclid(ids.len() as isize) as usize,
-            None => 0,
-        };
-        self.open(ids[next].clone(), commands);
     }
 
     fn toggle_pin(&mut self, room_id: &str, commands: &mut Vec<Command>) {
@@ -1316,7 +1287,7 @@ impl App {
             }
             // No attachment: the first link of the message.
             BarAction::Open => {
-                if let Some(address) = crate::inline::parse_links(&item.body).1.into_iter().next() {
+                if let Some(address) = crate::message::link(&item) {
                     commands.push(Command::OpenLink(address));
                 }
                 self.done_with_message();

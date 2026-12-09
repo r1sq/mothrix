@@ -66,7 +66,10 @@ updates itself (Settings, Update; [updates.md](updates.md)).
   (`shortcuts`); the window binds them in nsh's app-wide keymap, before
   the focused message box and in text fields too, as in the terminal.
   This needs `"application": true` in `nsh.json`. Ctrl+K opens a page
-  that finds a room by name (`FindRoom` in `ui/src/Search.tsx`).
+  that finds a room by name (`FindRoom` in `ui/src/Search.tsx`). The
+  room above or below (`open_neighbour`) is Rust's to find
+  (`ClientState::neighbour`): round at the ends, never an invitation,
+  which a second open would join.
 - Not on the desktop (yet): the camera, voice messages, the classic
   screens.
 

@@ -41,9 +41,7 @@ impl App {
         offer(can.open_media, A::Open, Act::Open, "Open");
         offer(can.open_link, A::Open, Act::Open, "Open link");
         offer(can.copy, A::Copy, Act::Copy, "Copy");
-        // Part of a text; a file's copy is its name, taken whole.
-        let text = !matches!(item.kind, ItemKind::Media);
-        offer(can.copy && text, A::SelectText, Act::SelectText, "Select");
+        offer(can.select, A::SelectText, Act::SelectText, "Select");
         offer(can.copy_code, A::CopyCode, Act::CopyCode, "Copy code");
         // Whether there is more of it to show is the layout's to say.
         let expanded = self.expanded.contains(&item.event_id);

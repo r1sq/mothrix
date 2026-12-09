@@ -7882,6 +7882,7 @@
           "pin": true,
           "react": true,
           "reply": true,
+          "select": true,
           "thread": true,
           "vote": false
         },
@@ -7898,8 +7899,10 @@
         "is_own": false,
         "key": "",
         "kind": "Text",
+        "link": "https://example.org",
         "pending": false,
         "pinned": false,
+        "preview_link": "https://example.org",
         "reactions": [
           {
             "count": 2,
@@ -7946,6 +7949,7 @@
           "pin": true,
           "react": true,
           "reply": true,
+          "select": true,
           "thread": true,
           "vote": false
         },
@@ -7962,8 +7966,10 @@
         "is_own": true,
         "key": "",
         "kind": "Text",
+        "link": null,
         "pending": false,
         "pinned": false,
+        "preview_link": null,
         "reactions": [],
         "read_by": [],
         "reply": [
@@ -8001,6 +8007,7 @@
           "pin": true,
           "react": true,
           "reply": true,
+          "select": false,
           "thread": true,
           "vote": false
         },
@@ -8017,8 +8024,10 @@
         "is_own": false,
         "key": "",
         "kind": "Media",
+        "link": null,
         "pending": false,
         "pinned": false,
+        "preview_link": null,
         "reactions": [],
         "read_by": [],
         "reply": null,
@@ -8047,6 +8056,7 @@
           "pin": true,
           "react": true,
           "reply": true,
+          "select": true,
           "thread": true,
           "vote": true
         },
@@ -8088,8 +8098,10 @@
             "voter_count": 0
           }
         },
+        "link": null,
         "pending": false,
         "pinned": false,
+        "preview_link": null,
         "reactions": [],
         "read_by": [],
         "reply": null,
@@ -8118,6 +8130,7 @@
           "pin": false,
           "react": false,
           "reply": false,
+          "select": false,
           "thread": false,
           "vote": false
         },
@@ -8134,8 +8147,10 @@
         "is_own": false,
         "key": "",
         "kind": "DateDivider",
+        "link": null,
         "pending": false,
         "pinned": false,
+        "preview_link": null,
         "reactions": [],
         "read_by": [],
         "reply": null,

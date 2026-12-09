@@ -51,7 +51,8 @@ enum MothrixEvent: Decodable {
     case linkPreview(url: String, title: String, description: String)
     case problems([Problem])
     /// What only the nsh screens show (earlier versions of a message, a
-    /// formatted text, spelling, push targets): the classic screens go
+    /// formatted text, spelling, push targets, who an @-word is for, where
+    /// to forward to): the classic screens go
     /// without it.
     case nshOnly(String)
     /// Something the app does not show yet.
@@ -134,7 +135,8 @@ enum MothrixEvent: Decodable {
                 room: try c.decode(String.self, forKey: .room),
                 members: try c.decode([Member].self, forKey: .members))
         case "problems": self = .problems(try c.decode([Problem].self, forKey: .problems))
-        case "edit_history", "formatted", "checked", "pushers": self = .nshOnly(type)
+        case "edit_history", "formatted", "checked", "pushers", "mentions", "forward_targets":
+            self = .nshOnly(type)
         default: self = .other(type)
         }
     }

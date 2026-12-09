@@ -56,14 +56,14 @@ the TUI they are `crate::matrix` and so on, like its own.
 | File | What is in it |
 |------|---------------|
 | `accounts.rs` | several accounts at once: merges their updates, routes commands; restoring, signing in (`SignIn::from_form`, `start_sign_in`) and signing out; `Frontend` is what it needs of a UI (its `ClientState`, `on_update`, two small hooks) |
-| `client_state.rs` | `ClientState`: what both front ends know about the accounts and rooms (each holds one as `state`), and what is decided on it alike: when to notify, which account a command goes to, swapping and signing out accounts, opening rooms and threads (`Opening`), closing, what an update changes of the conversation shown (`take`, `Taken`), goto, what the config file keeps (`shown`, `config_dirty`) |
+| `client_state.rs` | `ClientState`: what both front ends know about the accounts and rooms (each holds one as `state`), and what is decided on it alike: when to notify, which account a command goes to, swapping and signing out accounts, opening rooms and threads (`Opening`), closing, what an update changes of the conversation shown (`take`, `Taken`), goto, what the config file keeps (`shown`, `config_dirty`), who an @-word in the open room is for (`mention_matches`), where a message can be forwarded (`forward_targets`) |
 | `matrix.rs` | the backend of one account: login, sync, timelines, every `Command` |
 | `convert.rs` | timeline items of the SDK to `model::Item` |
 | `room_watch.rs` | decisions about the open room: read receipts, polls to read, pictures to fetch |
 | `stable_polls.rs` | polls in the event formats the SDK does not tally |
 | `verify.rs` | emoji verification, with own devices and with other people |
 | `model.rs` | the plain data the UI shows |
-| `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which answers a vote sends, what a new poll needs, which mentions go out, what is a command and no text (`is_command`), which reaction counts as an emoji taken (`takes_emoji`), and other people's words made fit for printing past the drawn screen (`for_terminal`) |
+| `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, which mentions go out, what is a command and no text (`is_command`), which reaction counts as an emoji taken (`takes_emoji`), and other people's words made fit for printing past the drawn screen (`for_terminal`) |
 | `forward.rs` | forwarding: what the copy of a message says (who wrote it, without the HTML it came with), and taking its file along to the homeserver of the account that sends the copy (`carry`) |
 | `prefs.rs` | `Prefs`: the preferences, with their defaults |
 | `keys.rs` | the keys the user can change: each one's name, where it works (`Place`), built-in keys and words (`BINDINGS`); keys by their canonical names (`canonical`), which may not be given (`refused`), and the config's `[keys]` resolved (`resolve`) for the terminal and the desktop GUI alike |
@@ -72,7 +72,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `theme_files.rs` | the themes other programs keep, followed while running: Omarchy's, and each file in the themes folder (`~/.config/mothrix/themes/NAME.toml`, a `[[themes]]` entry without its name; Noctalia's template for it is in `packaging/noctalia/mothrix/`); `stamp` says when to read them again |
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
-| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view, one account alone, a room into an own section or moved among its rooms (`Moved`), a pin; `ClientState::sidebar` builds the `Sidebar` |
+| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view, one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`); `ClientState::sidebar` builds the `Sidebar` |
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
 | `emoji.rs` | finding emoji by name, all of them by group, and `Usage`: the ones the user takes most (`emoji.json`) |

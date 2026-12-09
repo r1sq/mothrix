@@ -230,17 +230,7 @@ impl App {
     /// `@`, the text after it). Only at the start or after whitespace, so
     /// e-mail addresses do not trigger it.
     fn mention_query(&self) -> Option<(usize, String)> {
-        let before = self.composer.before_cursor();
-        let at = before.rfind('@')?;
-        let query = &before[at + 1..];
-        let boundary = before[..at]
-            .chars()
-            .next_back()
-            .is_none_or(char::is_whitespace);
-        if !boundary || query.contains(char::is_whitespace) {
-            return None;
-        }
-        Some((before[..at].chars().count(), query.to_lowercase()))
+        crate::message::mention_query(self.composer.before_cursor())
     }
 
     /// Members matching the `@word` under the cursor, best first; empty
@@ -252,24 +242,9 @@ impl App {
         let Some((_, query)) = self.mention_query() else {
             return Vec::new();
         };
-        let mut matches: Vec<(bool, &Member)> = self
-            .state
-            .members
-            .iter()
-            .filter(|member| member.user_id != self.account().user_id)
-            .filter_map(|member| {
-                let name = member.name.to_lowercase();
-                let local = member.user_id.trim_start_matches('@').to_lowercase();
-                let starts = name.starts_with(&query) || local.starts_with(&query);
-                (starts || name.contains(&query)).then_some((!starts, member))
-            })
-            .collect();
-        matches.sort_by_key(|(not_prefix, member)| (*not_prefix, member.name.to_lowercase()));
+        let mut matches = self.state.mention_matches(&query);
+        matches.truncate(MENTION_ROWS);
         matches
-            .into_iter()
-            .take(MENTION_ROWS)
-            .map(|(_, member)| member.clone())
-            .collect()
     }
 
     pub(super) fn mention_edited(&mut self) {

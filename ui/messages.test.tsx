@@ -134,3 +134,25 @@ test("scrolled up, a button goes back to the newest message", async () => {
   await app.press("label:To the newest message");
   await app.waitUntil(() => !app.shows("label:To the newest message"));
 });
+
+test("an @-word is Rust's to answer, at the caret, and a pick replaces only it", async () => {
+  const app = await started();
+  await app.type("id:composer", "hi @am");
+  // Asked with the text and where the caret is (UTF-16 units).
+  await app.waitUntil(() => sent(app).some((action) => action.type === "mention" && action.text === "hi @am"));
+  const asked = sent(app).filter((action) => action.type === "mention").pop();
+  expect(asked.cursor).toBe(6);
+  const amy = { user_id: "@amy:example.org", name: "Amy" };
+  // An answer for another text is not shown.
+  await app.host.send("event", JSON.stringify({ type: "mentions", text: "hi @a", cursor: 5, start: 3, members: [amy] }));
+  expect(app.shows("text:@amy:example.org")).toBe(false);
+  await app.host.send("event", JSON.stringify({ type: "mentions", text: "hi @am", cursor: 6, start: 3, members: [amy] }));
+  await app.waitFor("text:@amy:example.org");
+  await app.press("text:@amy:example.org");
+  await app.waitUntil(() => app.value("id:composer") === "hi @Amy ");
+  // Sent with the message, as mentioned.
+  await app.press("text:↑");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "send"));
+  const message = sent(app).find((action) => action.type === "send");
+  expect(message.mentions).toEqual([amy]);
+});

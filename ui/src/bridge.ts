@@ -121,6 +121,10 @@ export interface Message {
   copy: string;
   /** What Copy code takes: its code blocks; empty where it has none. */
   code: string;
+  /** What Open link opens (Rust's `message::link`; a mail address too). */
+  link: string | null;
+  /** The link whose preview is shown under it, and asked for. */
+  preview_link: string | null;
   /** It goes on under the name above it: sender and time are not shown again. */
   continues: boolean;
   /** A voice message. */
@@ -408,8 +412,20 @@ export interface Unsent {
  * conversation took its text. */
 export const unsent = signal<Unsent[]>([]);
 export const problems = signal<Problem[]>([]);
-/** The open room's members (for @-mentions). */
+/** The open room's members. */
 export const members = signal<Member[]>([]);
+/** Who the @-word at the message box's cursor may be for, as Rust
+ * answered `mention` for that text and cursor: a pick replaces `start`
+ * (its `@`) to `cursor` (UTF-16 units). */
+export interface Mentions {
+  text: string;
+  cursor: number;
+  start: number;
+  members: Member[];
+}
+export const mentions = signal<Mentions | null>(null);
+/** The rooms to forward to (their keys, in Rust's order), as answered for `query`. */
+export const forwardTargets = signal<{ query: string; rooms: string[] } | null>(null);
 /** Link previews by address: (title, description). */
 export const linkPreviews = signal<Record<string, [string, string]>>({});
 export const emojiGroups = signal<EmojiGroup[]>([]);
@@ -577,6 +593,12 @@ function handle(event: Event) {
       break;
     case "members":
       if (event.room === openRoom()) members.set(event.members);
+      break;
+    case "mentions":
+      mentions.set({ text: event.text, cursor: event.cursor, start: event.start, members: event.members });
+      break;
+    case "forward_targets":
+      forwardTargets.set({ query: event.query, rooms: event.rooms });
       break;
     case "link_preview":
       linkPreviews.update((all) => ({ ...all, [event.url]: [event.title, event.description] }));

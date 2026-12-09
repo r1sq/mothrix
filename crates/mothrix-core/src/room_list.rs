@@ -2,7 +2,8 @@
 
 //! What the user does to the room list, alike in every front end: folding
 //! a section, the unread view, one account shown alone, a room put into
-//! an own section or moved among that section's rooms, a pin. Each with
+//! an own section or moved among that section's rooms, a pin, the room
+//! above or below the open one. Each with
 //! its rule; a front end maps a key, a click or an action onto one of
 //! these and words what came of it.
 
@@ -144,6 +145,38 @@ impl ClientState {
             }
             _ => Moved::Stays,
         }
+    }
+
+    /// The room `by` places below the open one (above, where negative)
+    /// among the rooms the list shows (`filter` as in [`Self::sidebar`]),
+    /// going round at either end; the first one where the open room is
+    /// not listed. Invitations are passed over: opening one asks, and a
+    /// second open soon after joins it, so two presses of "next room"
+    /// would join a stranger's room. None where no room is listed.
+    pub fn neighbour(&self, filter: &str, by: isize) -> Option<String> {
+        let rooms: Vec<&str> = self
+            .sidebar(filter)
+            .rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                Row::Room { index } => self.rooms.get(index),
+                Row::Header { .. } | Row::Folded { .. } | Row::Account { .. } => None,
+            })
+            .filter(|room| !room.is_invite)
+            .map(|room| room.id.as_str())
+            .collect();
+        if rooms.is_empty() {
+            return None;
+        }
+        let open = self
+            .open_room
+            .as_deref()
+            .and_then(|open| rooms.iter().position(|room| *room == open));
+        let next = match open {
+            Some(at) => (at as isize + by).rem_euclid(rooms.len() as isize) as usize,
+            None => 0,
+        };
+        Some(rooms[next].to_owned())
     }
 
     /// Pin a room or take its pin away, shown at once; the account's
@@ -307,5 +340,33 @@ mod tests {
         assert!(state.set_low_priority("!a", true));
         assert!(state.rooms[0].low_priority);
         assert!(!state.set_favourite("!gone", true));
+    }
+
+    #[test]
+    fn the_next_room_goes_round_and_passes_over_invitations() {
+        let mut state = state();
+        // Listed: Team (!a, !b, !c), then !x, which is an invitation.
+        state.rooms[3].is_invite = true;
+        // Nothing open: the first.
+        assert_eq!(state.neighbour("", 1).as_deref(), Some("!a"));
+        state.open_room = Some("!b".into());
+        assert_eq!(state.neighbour("", 1).as_deref(), Some("!c"));
+        assert_eq!(state.neighbour("", -1).as_deref(), Some("!a"));
+        // Past the end: round to the first, never onto the invitation.
+        state.open_room = Some("!c".into());
+        assert_eq!(state.neighbour("", 1).as_deref(), Some("!a"));
+        state.open_room = Some("!a".into());
+        assert_eq!(state.neighbour("", -1).as_deref(), Some("!c"));
+        // The invitation open (asked about): the first room.
+        state.open_room = Some("!x".into());
+        assert_eq!(state.neighbour("", 1).as_deref(), Some("!a"));
+        // Among what the filter leaves.
+        state.open_room = Some("!a".into());
+        assert_eq!(state.neighbour("c", 1).as_deref(), Some("!c"));
+        // Only invitations: none.
+        for room in &mut state.rooms {
+            room.is_invite = true;
+        }
+        assert_eq!(state.neighbour("", 1), None);
     }
 }
