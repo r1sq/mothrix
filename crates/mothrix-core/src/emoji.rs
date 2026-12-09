@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Emoji: finding them by their short name (`:tada:` style) for completion
-//! in the message box, all of them by group for pickers, and which ones
-//! the user takes most ([`Usage`]).
+//! in the message box, all of them by group for pickers, finding them by
+//! their words in a picker ([`search`], for every front end), and which
+//! ones the user takes most ([`Usage`]).
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf, sync::OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +107,74 @@ pub fn groups() -> Vec<Group> {
                 })
                 .collect(),
         })
+        .collect()
+}
+
+/// [`groups`], worked out once.
+pub fn all_groups() -> &'static [Group] {
+    static GROUPS: OnceLock<Vec<Group>> = OnceLock::new();
+    GROUPS.get_or_init(groups)
+}
+
+/// How well an emoji's `words` fit the typed `query` (lower case): 0 when
+/// every term is one of the words, 1 when every term at least starts one,
+/// 2 when some term is only somewhere inside; `None` when a term is not
+/// there at all, or nothing was typed.
+pub fn rank(words: &str, query: &str) -> Option<u8> {
+    let words = words.to_lowercase();
+    let pieces: Vec<&str> = words
+        .split(|c: char| !c.is_alphanumeric() && c != '+')
+        .filter(|piece| !piece.is_empty())
+        .collect();
+    let mut worst = None;
+    for term in query.split_whitespace() {
+        let fit = if pieces.contains(&term) {
+            0
+        } else if pieces.iter().any(|piece| piece.starts_with(term)) {
+            1
+        } else if words.contains(term) {
+            2
+        } else {
+            return None;
+        };
+        worst = Some(worst.map_or(fit, |known: u8| known.max(fit)));
+    }
+    worst
+}
+
+/// What a picker finds for what was typed into its search (`query`): the
+/// emoji whose words have every term of it, in any order ("heart red"),
+/// the best fits first ([`rank`]: whole words, then their starts, then
+/// anywhere inside); among equals the user's `favourites` first (in their
+/// order, see [`Usage::favourites`]), then the usual order of pickers.
+/// Each with the words it is found by. Nothing typed finds nothing: the
+/// pickers show every group then.
+pub fn search(query: &str, favourites: &[String]) -> Vec<(&'static str, &'static str)> {
+    search_in(all_groups(), query, favourites)
+}
+
+fn search_in<'a>(
+    groups: &'a [Group],
+    query: &str,
+    favourites: &[String],
+) -> Vec<(&'static str, &'a str)> {
+    let query = query.trim().to_lowercase();
+    let mut found = Vec::new();
+    for group in groups {
+        for (emoji, words) in &group.emoji {
+            if let Some(fit) = rank(words, &query) {
+                let favourite = favourites
+                    .iter()
+                    .position(|favourite| favourite == emoji)
+                    .unwrap_or(usize::MAX);
+                found.push((fit, favourite, *emoji, words.as_str()));
+            }
+        }
+    }
+    found.sort_by_key(|(fit, favourite, _, _)| (*fit, *favourite));
+    found
+        .into_iter()
+        .map(|(_, _, emoji, words)| (emoji, words))
         .collect()
 }
 
@@ -247,6 +316,74 @@ mod tests {
         usage.add("🍕", 99 * day);
         // Two uses yesterday beat five long ago; the defaults fill up.
         assert_eq!(usage.favourites_at(4, 100 * day), ["🍕", "🦋", "👍", "❤️"]);
+    }
+
+    #[test]
+    fn whole_words_rank_before_starts_before_insides() {
+        assert_eq!(rank("cat face cat", "cat"), Some(0));
+        assert_eq!(rank("category", "cat"), Some(1));
+        assert_eq!(rank("bobcat", "cat"), Some(2));
+        assert_eq!(rank("dog face", "cat"), None);
+        // Every term has to be there; the worst one counts.
+        assert_eq!(rank("red heart heart", "red hea"), Some(1));
+        assert_eq!(rank("red heart heart", "red cat"), None);
+        // Short names with underscores are split into words.
+        assert_eq!(rank("smiling cat smiley_cat", "smiley"), Some(0));
+        assert_eq!(rank("cat", ""), None);
+
+        let groups = vec![Group {
+            title: "Test",
+            emoji: vec![
+                ("a", "bobcat".to_owned()),
+                ("b", "category thing".to_owned()),
+                ("c", "dog".to_owned()),
+                ("d", "cat face".to_owned()),
+                ("e", "cat".to_owned()),
+            ],
+        }];
+        let order = |query: &str, favourites: &[String]| -> Vec<&str> {
+            search_in(&groups, query, favourites)
+                .into_iter()
+                .map(|(emoji, _)| emoji)
+                .collect()
+        };
+        assert_eq!(order("Cat", &[]), ["d", "e", "b", "a"]);
+        // Among equals, what the user takes comes first.
+        assert_eq!(order("Cat", &["e".to_owned()]), ["e", "d", "b", "a"]);
+        assert_eq!(
+            order(" cat ", &["a".to_owned(), "b".to_owned()]),
+            ["d", "e", "b", "a"]
+        );
+        // Nothing typed finds nothing: the groups are shown then.
+        assert!(order("  ", &[]).is_empty());
+    }
+
+    #[test]
+    fn every_term_is_looked_for_in_any_order() {
+        let found = |query: &str, favourites: &[String]| -> Vec<&str> {
+            search(query, favourites)
+                .into_iter()
+                .map(|(emoji, _)| emoji)
+                .collect()
+        };
+        let red = found("heart red", &[]);
+        assert_eq!(red[0], "❤️", "{red:?}");
+        assert_eq!(found("red heart", &[])[0], "❤️");
+        assert!(found("heart red cat", &[]).is_empty());
+        // Whole words first, then starts, then insides.
+        let cat = search("cat", &[]);
+        assert_eq!(cat[0].0, "😺", "{cat:?}");
+        let fits: Vec<u8> = cat
+            .iter()
+            .map(|(_, words)| rank(words, "cat").unwrap())
+            .collect();
+        assert!(fits.is_sorted(), "{fits:?}");
+        assert_eq!(fits.first(), Some(&0));
+        assert_eq!(fits.last(), Some(&2), "{cat:?}");
+        // A favourite goes before its equals, not before better fits.
+        let favourite = found("cat", &["🐈".to_owned()]);
+        assert_eq!(favourite[0], "🐈");
+        assert!(found("", &defaults()).is_empty());
     }
 
     #[test]

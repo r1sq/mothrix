@@ -7,7 +7,7 @@
 
 import { Clipboard, computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { AlertDialog, Input, Switch } from "nsh/base";
-import { accounts, act, ask, editHistory, emojiGroups, favourites, forwardTargets, place, rooms, type Room } from "./bridge";
+import { accounts, act, apply, ask, editHistory, emojiGroups, favourites, forwardTargets, foundEmoji, place, rooms, type Room } from "./bridge";
 import { clock, day } from "./format";
 import { Page } from "./Page";
 import { Group, Row } from "./Settings";
@@ -77,19 +77,25 @@ export function ForwardPage(props: { event_id: string; onDone: () => void }) {
   );
 }
 
-/** Every emoji by group, found by its words; the favourites first. */
+/** The emoji found for what is typed, as Rust found them (every word
+ * typed, in any order; whole words first, the favourites first among
+ * equals: the terminal's picker's order) answering the last question
+ * (asked at each change of the text): none until it answered. */
+export function emojiFound(): string[] {
+  return foundEmoji()?.emoji ?? [];
+}
+
+/** Every emoji by group, the favourites first; with words typed, what
+ * Rust found for them. */
 export function EmojiPage(props: { reaction: boolean; onPick: (emoji: string) => void }) {
   const query = signal("");
+  effect(() => {
+    const now = query().trim();
+    untracked(() => (now ? ask("find_emoji", { query: now }) : apply({ type: "forget", kind: "find_emoji", by: "" })));
+  });
   const cell = Math.floor((windowSize().width - 24) / 8);
   const shown = computed(() => {
-    const q = query().trim().toLowerCase();
-    if (q) {
-      const hits = emojiGroups()
-        .flatMap((group) => group.emoji)
-        .filter(([, words]) => words.includes(q))
-        .map(([emoji]) => emoji);
-      return [{ title: "Found", emoji: hits.slice(0, 120) }];
-    }
+    if (query().trim()) return [{ title: "Found", emoji: emojiFound() }];
     return [
       { title: "Taken most", emoji: favourites() },
       ...emojiGroups().map((group) => ({ title: group.title, emoji: group.emoji.map(([emoji]) => emoji) })),

@@ -88,6 +88,8 @@ export const {
   problems,
   mentions,
   forwardTargets,
+  foundEmoji,
+  foundRooms,
   linkPreviews,
   emojiGroups,
   formats,

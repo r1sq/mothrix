@@ -77,10 +77,10 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `theme_choice.rs` | `ThemeChoice`, which theme is shown, held by both front ends: the name chosen (kept while its theme is not there) or none (then the first followed theme, else the default), all themes in one order (followed, built-in, own; a followed one wins over an own one of its name), going round them (`step`), what a change of the followed ones changes (`follow`), and the name the config keeps (`saved`: empty for none) |
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
-| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`); `ClientState::sidebar` builds the `Sidebar` |
+| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`), rooms found by name in the list's order (`find_rooms`: the terminal's filter and Enter, the screens' "Find a room"); `ClientState::sidebar` builds the `Sidebar` |
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
-| `emoji.rs` | finding emoji by name, all of them by group, and `Usage`: the ones the user takes most (`emoji.json`) |
+| `emoji.rs` | finding emoji by short name (`:name`), all of them by group (`all_groups`), a picker's search (`search`, `rank`: every word typed, whole words before starts before insides, favourites first among equals; the terminal's picker and the screens' emoji page, through `find_emoji`), and `Usage`: the ones the user takes most (`emoji.json`) |
 | `room_settings.rs` | a room's settings (who may join, who reads the history, encryption, the level each permission needs) and the rules of who may change which, and which roles one may give (`RoomSettings`); in `RoomDetails`. Its rows as every front end shows them (`rows`): each choice with what it means and whether to ask before it, a note where a row cannot be changed; a choice made a command (`change`) |
 | `push.rs` | pushers: where the homeserver sends push notifications for phones (`mothrix pushers`, the iOS app) |
 | `store_key.rs` | the passphrase of an account's store, in the system keyring (`session.json` says `"store_key": "keyring"`), or handed over by the iPhone app from its Keychain (`"app"`) |
@@ -108,7 +108,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/suggestions.rs` | the popup above the message box (commands, files, @, emoji, spelling) |
 | `app/select_text.rs` | copying part of a message: a drag over the conversation and a double-click on a word (on what `ui::draw` recorded of it, `ScreenText`), and the `v` dialog (`TextSelect`) |
 | `app/spell_languages.rs` | the spelling languages dialog (the settings' row): installed and downloadable dictionaries, ticking (`spell_languages`, a preference) and downloading; dictionaries loaded again at once (`Effect::LoadSpelling`) |
-| `app/emoji_picker.rs` | the emoji picker dialog: search, the grid by group, reacting or putting one in |
+| `app/emoji_picker.rs` | the emoji picker dialog: the grid by group, or what core's `emoji::search` found for its search line; reacting or putting one in |
 | `app/actions.rs` | what can be done to the selected message, with keys and labels |
 | `app/format_menu.rs` | the format menu (`Alt+M`, `+ format`), and double-clicks opening files and pictures (tests) |
 | `app/help.rs` | the help dialog (`Alt+H`, `?`, `/help`): the keys that can be given elsewhere (with the user's) and slash commands from their tables, the rest written there |

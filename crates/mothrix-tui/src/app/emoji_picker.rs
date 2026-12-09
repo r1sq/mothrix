@@ -5,10 +5,8 @@
 //! message (opened from the reaction bar) or puts the emoji into the
 //! message box (the `+ emoji` button, `Alt+E`).
 
-use std::sync::OnceLock;
-
 use super::*;
-use crate::emoji::{self, Group};
+use crate::emoji::{self, all_groups};
 
 /// Terminal columns per emoji in the grid (an emoji is two wide).
 pub const CELL_WIDTH: u16 = 4;
@@ -77,12 +75,6 @@ pub struct PickerGrid {
 /// Title of the user's favourites in the picker.
 pub const USED_OFTEN: &str = "Used often";
 
-/// Every emoji by group, worked out once.
-fn all_groups() -> &'static [Group] {
-    static GROUPS: OnceLock<Vec<Group>> = OnceLock::new();
-    GROUPS.get_or_init(emoji::groups)
-}
-
 /// The words an emoji is found by, if it is one of [`all_groups`].
 fn words_of(emoji: &str) -> &'static str {
     let bare = emoji.trim_end_matches('\u{fe0f}');
@@ -92,59 +84,6 @@ fn words_of(emoji: &str) -> &'static str {
         .find(|(known, _)| *known == emoji || known.trim_end_matches('\u{fe0f}') == bare)
         .map(|(_, words)| words.as_str())
         .unwrap_or("")
-}
-
-/// How well an emoji's `words` fit the typed `query` (lower case): 0 when
-/// every term is one of the words, 1 when every term at least starts one,
-/// 2 when some term is only somewhere inside; `None` when a term is not
-/// there at all.
-pub fn rank(words: &str, query: &str) -> Option<u8> {
-    let words = words.to_lowercase();
-    let pieces: Vec<&str> = words
-        .split(|c: char| !c.is_alphanumeric() && c != '+')
-        .filter(|piece| !piece.is_empty())
-        .collect();
-    let mut worst = None;
-    for term in query.split_whitespace() {
-        let fit = if pieces.contains(&term) {
-            0
-        } else if pieces.iter().any(|piece| piece.starts_with(term)) {
-            1
-        } else if words.contains(term) {
-            2
-        } else {
-            return None;
-        };
-        worst = Some(worst.map_or(fit, |known: u8| known.max(fit)));
-    }
-    worst
-}
-
-/// The emoji of `groups` whose words fit `query`, the best fits first;
-/// among equals, `favourites` first, then the usual order.
-pub fn search<'a>(
-    groups: &'a [Group],
-    query: &str,
-    favourites: &[String],
-) -> Vec<(&'static str, &'a str)> {
-    let query = query.trim().to_lowercase();
-    let mut found = Vec::new();
-    for group in groups {
-        for (emoji, words) in &group.emoji {
-            if let Some(fit) = rank(words, &query) {
-                let favourite = favourites
-                    .iter()
-                    .position(|favourite| favourite == emoji)
-                    .unwrap_or(usize::MAX);
-                found.push((fit, favourite, *emoji, words.as_str()));
-            }
-        }
-    }
-    found.sort_by_key(|(fit, favourite, _, _)| (*fit, *favourite));
-    found
-        .into_iter()
-        .map(|(_, _, emoji, words)| (emoji, words))
-        .collect()
 }
 
 impl PickerGrid {
@@ -174,7 +113,7 @@ impl PickerGrid {
                 );
             }
         } else {
-            let found: Vec<(String, &'static str)> = search(all_groups(), query, favourites)
+            let found: Vec<(String, &'static str)> = emoji::search(query, favourites)
                 .into_iter()
                 .map(|(emoji, words)| (emoji.to_owned(), words))
                 .collect();
@@ -381,39 +320,6 @@ mod tests {
 
     fn under_cursor(app: &App) -> String {
         app.emoji_grid().emoji[picker(app).cursor].0.clone()
-    }
-
-    #[test]
-    fn whole_words_rank_before_starts_before_insides() {
-        assert_eq!(rank("cat face cat", "cat"), Some(0));
-        assert_eq!(rank("category", "cat"), Some(1));
-        assert_eq!(rank("bobcat", "cat"), Some(2));
-        assert_eq!(rank("dog face", "cat"), None);
-        // Every term has to be there; the worst one counts.
-        assert_eq!(rank("red heart heart", "red hea"), Some(1));
-        assert_eq!(rank("red heart heart", "red cat"), None);
-        // Short names with underscores are split into words.
-        assert_eq!(rank("smiling cat smiley_cat", "smiley"), Some(0));
-
-        let groups = vec![Group {
-            title: "Test",
-            emoji: vec![
-                ("a", "bobcat".to_owned()),
-                ("b", "category thing".to_owned()),
-                ("c", "dog".to_owned()),
-                ("d", "cat face".to_owned()),
-                ("e", "cat".to_owned()),
-            ],
-        }];
-        let order = |favourites: &[String]| -> Vec<String> {
-            search(&groups, "Cat", favourites)
-                .into_iter()
-                .map(|(emoji, _)| emoji.to_owned())
-                .collect()
-        };
-        assert_eq!(order(&[]), ["d", "e", "b", "a"]);
-        // Among equals, what the user takes comes first.
-        assert_eq!(order(&["e".to_owned()]), ["e", "d", "b", "a"]);
     }
 
     #[test]

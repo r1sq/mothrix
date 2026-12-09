@@ -105,7 +105,8 @@ are sent as Markdown, so typing the marks yourself works the same.
 and on a word of a text message copies the word.
 
 **In the emoji picker** (`Alt+E`, the `+ emoji` button, or `0` on the
-reaction row): type to search by name (`heart`, `party`, `tada`), arrows
+reaction row): type to search by name (`heart`, `party`, `tada`; several
+words in any order, `heart red`), arrows
 move, `PgUp` `PgDn` `Home` `End` jump, `Enter` or a click picks, `Esc`
 closes.
 

@@ -542,6 +542,10 @@ export type Event =
   | { type: "problems"; problems: Problem[] }
   | ({ type: "mentions" } & Mentions)
   | { type: "forward_targets"; asked: number; query: string; rooms: string[] }
+  // The emoji found for what was typed into the emoji page's search, best first.
+  | { type: "found_emoji"; asked: number; query: string; emoji: string[] }
+  // The rooms found by name, by key, in the room list's order.
+  | { type: "found_rooms"; asked: number; query: string; rooms: string[] }
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
   | { type: "raise" };
@@ -560,6 +564,8 @@ export type Asking =
   | "open_media"
   | "pushers"
   | "forward_targets"
+  | "find_emoji"
+  | "find_room"
   | "format"
   | "check"
   | "mention"
@@ -574,6 +580,8 @@ const ANSWERS: Record<Asking, (keyof State)[]> = {
   open_media: [],
   pushers: [],
   forward_targets: ["forwardTargets"],
+  find_emoji: ["foundEmoji"],
+  find_room: ["foundRooms"],
   format: ["formatted"],
   check: ["checked"],
   mention: ["mentions"],
@@ -696,6 +704,10 @@ export interface State {
   mentions: Mentions | null;
   /** The rooms to forward to (their keys, in Rust's order), as answered for `query`. */
   forwardTargets: { query: string; rooms: string[] } | null;
+  /** The emoji found for `query` (Rust's ranking, the terminal's), best first. */
+  foundEmoji: { query: string; emoji: string[] } | null;
+  /** The rooms found by name for `query` (their keys, in the room list's order). */
+  foundRooms: { query: string; rooms: string[] } | null;
   /** Link previews by address: (title, description). */
   linkPreviews: Record<string, [string, string]>;
   emojiGroups: EmojiGroup[];
@@ -746,6 +758,8 @@ export function initialState(): State {
     problems: [],
     mentions: null,
     forwardTargets: null,
+    foundEmoji: null,
+    foundRooms: null,
     linkPreviews: {},
     emojiGroups: [],
     formats: [],
@@ -920,6 +934,12 @@ export function reduce(state: State, event: Input): Step {
     case "forward_targets":
       if (!answers(state, "forward_targets", event.asked)) return next({});
       return next({ forwardTargets: { query: event.query, rooms: event.rooms } });
+    case "found_emoji":
+      if (!answers(state, "find_emoji", event.asked)) return next({});
+      return next({ foundEmoji: { query: event.query, emoji: event.emoji } });
+    case "found_rooms":
+      if (!answers(state, "find_room", event.asked)) return next({});
+      return next({ foundRooms: { query: event.query, rooms: event.rooms } });
     case "link_preview":
       return next({ linkPreviews: { ...state.linkPreviews, [event.url]: [event.title, event.description] } });
     case "verify":

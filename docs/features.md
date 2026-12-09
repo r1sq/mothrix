@@ -125,6 +125,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   mention that notifies them
 - `:name` suggests emoji (`:tada` → 🎉), the ones you take most first; an
   emoji picker (`Alt+E`) with every emoji by group and a search line
+  (every word typed, in any order: `heart red`; whole words first, then
+  the ones that start so, your favourites first among equals; the
+  iPhone app and the desktop GUI find the same, in the same order)
 - A format menu (`Alt+M`, `+ format`): bold, italic, strikethrough, code,
   code blocks, headings, quotes, lists and links for the word or line at
   the cursor
@@ -279,7 +282,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   conversation and the selected message, get other keys or none, in the
   settings (**Keys**: press the new key) or the config file; a key given
   to one is taken from what had it. The desktop GUI has the shortcuts
-  that work everywhere with the same keys (Ctrl+K finds a room by name,
+  that work everywhere with the same keys (Ctrl+K finds a room by name
+  as the terminal's filter does: in the room list's order, invitations
+  too, folded sections and the unread view set aside,
   Alt+↑ ↓ go through the rooms, round at the ends and past invitations,
   as in the terminal, Alt+M and Alt+E format and pick an emoji
   from the message box, …), listed in its settings

@@ -3,23 +3,33 @@
 // Searching messages: in the open room or in all chats. A hit opens its
 // room, scrolled to it (Rust's `show_hit`, then `reveal`).
 
-import { computed, List, signal, Text, View } from "nsh";
+import { computed, effect, List, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
-import { accounts, act, apply, ask, openRoom, room as roomOf, rooms, searchHits, type Room } from "./bridge";
+import { accounts, act, apply, ask, foundRooms, openRoom, room as roomOf, rooms, searchHits, type Room } from "./bridge";
 import { Page } from "./Page";
 import { when } from "./format";
 import { header } from "./theme";
 
+/** The rooms found by name for what is typed, as Rust found them (the
+ * terminal's filter: in the room list's order, invitations too, folds
+ * and the unread view set aside) answering the last question (asked at
+ * each change of the text): none until it answered. */
+export function foundRoomList(): Room[] {
+  const told = foundRooms();
+  if (!told) return [];
+  const all = rooms();
+  return told.rooms.flatMap((key) => all.filter((room) => room.id === key));
+}
+
 /** A room found by its name, as the terminal's Ctrl+K: Enter opens the
- * first. */
+ * first (an invitation asks first, as everywhere). */
 export function FindRoom(props: { onDone: () => void }) {
   const query = signal("");
-  const found = computed(() => {
-    const words = query().trim().toLowerCase();
-    return rooms()
-      .filter((room) => !room.is_space && room.name.toLowerCase().includes(words))
-      .slice(0, 50);
+  effect(() => {
+    const now = query();
+    untracked(() => ask("find_room", { query: now }));
   });
+  const found = computed(() => foundRoomList());
   const open = (room: Room | undefined) => {
     if (!room) return;
     props.onDone();

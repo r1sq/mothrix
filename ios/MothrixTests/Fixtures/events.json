@@ -1523,5 +1523,21 @@
       "work/!b"
     ],
     "type": "forward_targets"
+  },
+  {
+    "asked": 11,
+    "emoji": [
+      "❤️"
+    ],
+    "query": "heart red",
+    "type": "found_emoji"
+  },
+  {
+    "asked": 12,
+    "query": "st",
+    "rooms": [
+      "work/!b"
+    ],
+    "type": "found_rooms"
   }
 ]

@@ -298,6 +298,7 @@ impl App {
     }
 
     /// Sidebar contents in display order (see [`Sidebar::rows`]).
+    #[cfg(test)]
     pub(super) fn sidebar_rows(&self) -> Vec<SidebarRow> {
         self.sidebar().rows()
     }
@@ -373,15 +374,13 @@ impl App {
         self.state.config_dirty = true;
     }
 
+    /// The rooms listed, in order: what is found for the filter
+    /// ([`ClientState::find_rooms`]); Enter opens the first.
     pub(super) fn visible_room_ids(&self) -> Vec<String> {
-        self.sidebar_rows()
+        self.state
+            .find_rooms(self.filter.text())
             .into_iter()
-            .filter_map(|row| match row {
-                SidebarRow::Room { index } => Some(self.state.rooms[index].id.clone()),
-                SidebarRow::Header { title: _ }
-                | SidebarRow::Folded { .. }
-                | SidebarRow::Account { index: _ } => None,
-            })
+            .map(|room| room.id.clone())
             .collect()
     }
 

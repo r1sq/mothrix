@@ -243,6 +243,22 @@ pub enum Event {
         query: String,
         rooms: Vec<String>,
     },
+    /// The emoji found for what was typed into the emoji page's search
+    /// (answering `find_emoji`, for its `query`, with its `asked`), the
+    /// best first ([`emoji::search`], as the terminal's picker).
+    FoundEmoji {
+        asked: u64,
+        query: String,
+        emoji: Vec<String>,
+    },
+    /// The rooms found by name (answering `find_room`, for its `query`,
+    /// with its `asked`), by key, in the room list's order: Enter opens
+    /// the first ([`ClientState::find_rooms`], as the terminal's filter).
+    FoundRooms {
+        asked: u64,
+        query: String,
+        rooms: Vec<String>,
+    },
 }
 
 /// At most this many people are offered for an @-word.
@@ -591,6 +607,20 @@ pub enum Action {
         asked: u64,
         query: String,
     },
+    /// The emoji for what was typed into the emoji page's search:
+    /// answered with `found_emoji`.
+    FindEmoji {
+        #[serde(default)]
+        asked: u64,
+        query: String,
+    },
+    /// The rooms for what was typed to find one by name: answered with
+    /// `found_rooms`.
+    FindRoom {
+        #[serde(default)]
+        asked: u64,
+        query: String,
+    },
     PreviewLink {
         url: String,
     },
@@ -932,6 +962,8 @@ impl Action {
             | Self::Open { .. }
             | Self::OpenNeighbour { .. }
             | Self::ForwardTargets { .. }
+            | Self::FindEmoji { .. }
+            | Self::FindRoom { .. }
             | Self::Mention { .. }
             | Self::AcceptInvitation { .. }
             | Self::Delete { .. }
@@ -1751,6 +1783,30 @@ impl View {
                     .map(|room| room.id.clone())
                     .collect();
                 self.events.push(Event::ForwardTargets {
+                    asked,
+                    query,
+                    rooms,
+                });
+            }
+            Action::FindEmoji { asked, query } => {
+                let emoji = emoji::search(&query, &self.favourites())
+                    .into_iter()
+                    .map(|(emoji, _)| emoji.to_owned())
+                    .collect();
+                self.events.push(Event::FoundEmoji {
+                    asked,
+                    query,
+                    emoji,
+                });
+            }
+            Action::FindRoom { asked, query } => {
+                let rooms = self
+                    .state
+                    .find_rooms(&query)
+                    .into_iter()
+                    .map(|room| room.id.clone())
+                    .collect();
+                self.events.push(Event::FoundRooms {
                     asked,
                     query,
                     rooms,
@@ -4730,12 +4786,22 @@ mod tests {
                 query: "".into(),
                 rooms: vec!["!a".into(), "work/!b".into()],
             },
+            Event::FoundEmoji {
+                asked: 11,
+                query: "heart red".into(),
+                emoji: vec!["❤️".into()],
+            },
+            Event::FoundRooms {
+                asked: 12,
+                query: "st".into(),
+                rooms: vec!["work/!b".into()],
+            },
         ]);
         // Every kind of event has to be among them. A new variant does
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its decoding in
         // `ios/App/Models.swift`).
-        const KINDS: usize = 31;
+        const KINDS: usize = 33;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -4768,6 +4834,8 @@ mod tests {
             Event::Pushers { .. } => 28,
             Event::Mentions { .. } => 29,
             Event::ForwardTargets { .. } => 30,
+            Event::FoundEmoji { .. } => 31,
+            Event::FoundRooms { .. } => 32,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -6373,6 +6441,63 @@ mod tests {
         );
     }
     #[test]
+    fn emoji_and_rooms_are_found_as_the_terminal_finds_them() {
+        let mut view = view();
+        view.take_events();
+        act(
+            &mut view,
+            serde_json::json!({"type": "find_emoji", "asked": 4, "query": "heart red"}),
+        );
+        let events = view.take_events();
+        let [
+            Event::FoundEmoji {
+                asked: 4,
+                query,
+                emoji,
+            },
+        ] = &events[..]
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(query, "heart red");
+        // Every term, in any order; the terminal's picker finds the same.
+        let terminal: Vec<String> = emoji::search("heart red", &view.favourites())
+            .into_iter()
+            .map(|(emoji, _)| emoji.to_owned())
+            .collect();
+        assert_eq!(emoji[0], "❤️");
+        assert_eq!(*emoji, terminal);
+
+        // By name, in the room list's order; with words typed, every
+        // account's, also where one account is shown alone.
+        view.state.show_account(Some(1));
+        view.take_events();
+        let mut found = |query: &str| {
+            act(
+                &mut view,
+                serde_json::json!({"type": "find_room", "asked": 5, "query": query}),
+            );
+            view.take_events()
+        };
+        assert_eq!(
+            found("!"),
+            [Event::FoundRooms {
+                asked: 5,
+                query: "!".into(),
+                rooms: vec!["!a".into(), "work/!b".into()],
+            }]
+        );
+        assert_eq!(
+            found(""),
+            [Event::FoundRooms {
+                asked: 5,
+                query: String::new(),
+                rooms: vec!["work/!b".into()],
+            }]
+        );
+    }
+
+    #[test]
     fn each_answer_brings_back_the_number_of_the_question_it_answers() {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
@@ -6400,6 +6525,16 @@ mod tests {
             serde_json::json!({"type": "forward_targets", "asked": 11, "query": ""}),
         );
         assert_eq!(answered(&mut view, "forward_targets"), [11]);
+        act(
+            &mut view,
+            serde_json::json!({"type": "find_emoji", "asked": 21, "query": "cat"}),
+        );
+        assert_eq!(answered(&mut view, "found_emoji"), [21]);
+        act(
+            &mut view,
+            serde_json::json!({"type": "find_room", "asked": 22, "query": "a"}),
+        );
+        assert_eq!(answered(&mut view, "found_rooms"), [22]);
 
         // The same words here, then in all chats: the room's late answer
         // answers no question asked now.

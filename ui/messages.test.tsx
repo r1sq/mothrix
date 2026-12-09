@@ -76,6 +76,29 @@ test("an emoji from the picker goes into the box and counts as used", async () =
   expect(sent(app).some((action) => action.type === "used_emoji" && action.emoji === "🦋")).toBe(true);
 });
 
+test("the emoji page shows what Rust found for the words typed, and only for the last", async () => {
+  const app = await started();
+  app.onDialog((dialog) => (dialog.buttons.includes("Emoji") ? "Emoji" : null));
+  await app.press("text:+");
+  await app.waitFor("text:TAKEN MOST");
+  await app.type("text:Find an emoji", "heart red");
+  const asked = () => sent(app).filter((action) => action.type === "find_emoji");
+  await app.waitUntil(() => asked().some((action) => action.query === "heart red"));
+  const question = asked().pop();
+  // Every word, in any order: the screens never matched "heart red" themselves.
+  const answer = (number: number, emoji: string[]) =>
+    app.host.send("event", JSON.stringify({ type: "found_emoji", asked: number, query: "heart red", emoji }));
+  // An answer to a question before (fewer letters) is not shown.
+  await answer(asked()[0].asked, ["🐈"]);
+  expect(app.shows("label:🐈")).toBe(false);
+  await answer(question.asked, ["❤️", "💘"]);
+  await app.waitFor("label:❤️");
+  expect(app.shows("label:💘")).toBe(true);
+  expect(app.shows("text:TAKEN MOST")).toBe(false);
+  await app.press("label:❤️");
+  await app.waitUntil(() => (app.value("id:composer") ?? "").includes("❤️"));
+});
+
 test("a marked word in the box is corrected with a tap", async () => {
   const told = JSON.parse(JSON.stringify(snapshot));
   // The box is asked about once typing pauses; Rust says what is marked

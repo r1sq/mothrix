@@ -3,11 +3,12 @@
 //! What the user does to the room list, alike in every front end: folding
 //! a section, the unread view, one account shown alone, a room put into
 //! an own section or moved among that section's rooms, a pin, the room
-//! above or below the open one. Each with
+//! above or below the open one, a room found by its name. Each with
 //! its rule; a front end maps a key, a click or an action onto one of
 //! these and words what came of it.
 
 use crate::client_state::ClientState;
+use crate::model::RoomEntry;
 use crate::prefs::SortMode;
 use crate::sidebar::{Row, Sidebar, Target};
 
@@ -159,6 +160,25 @@ impl ClientState {
         }
     }
 
+    /// The rooms the list shows for `query` typed to find a chat by name
+    /// (the terminal's filter, Ctrl+K; the screens' "Find a room"), in
+    /// its order: what the user sees and goes down, Enter opening the
+    /// first. With words, every account's rooms whose name has them,
+    /// whatever its case, the folds, the unread view and an account shown
+    /// alone set aside ([`Sidebar::rows`]); invitations among them (a
+    /// space's too, which opening asks about), joined spaces not. Without,
+    /// the list as it is shown.
+    pub fn find_rooms(&self, query: &str) -> Vec<&RoomEntry> {
+        self.sidebar(query)
+            .rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                Row::Room { index } => self.rooms.get(index),
+                Row::Header { .. } | Row::Folded { .. } | Row::Account { .. } => None,
+            })
+            .collect()
+    }
+
     /// The room `by` places below the open one (above, where negative)
     /// among the rooms the list shows (`filter` as in [`Self::sidebar`]),
     /// going round at either end; the first one where the open room is
@@ -167,13 +187,8 @@ impl ClientState {
     /// would join a stranger's room. None where no room is listed.
     pub fn neighbour(&self, filter: &str, by: isize) -> Option<String> {
         let rooms: Vec<&str> = self
-            .sidebar(filter)
-            .rows()
+            .find_rooms(filter)
             .into_iter()
-            .filter_map(|row| match row {
-                Row::Room { index } => self.rooms.get(index),
-                Row::Header { .. } | Row::Folded { .. } | Row::Account { .. } => None,
-            })
             .filter(|room| !room.is_invite)
             .map(|room| room.id.as_str())
             .collect();
@@ -372,6 +387,56 @@ mod tests {
         assert!(state.set_low_priority("!a", true));
         assert!(state.rooms[0].low_priority);
         assert!(!state.set_favourite("!gone", true));
+    }
+
+    #[test]
+    fn a_room_is_found_by_name_in_the_lists_order_past_folds_and_views() {
+        let mut state = state();
+        // Listed: Team (!a, !b, !c), then !x.
+        for (room, name) in
+            state
+                .rooms
+                .iter_mut()
+                .zip(["Lunch", "Board", "lunch club", "Late Lunch"])
+        {
+            room.name = name.into();
+        }
+        let mut space = room("!s");
+        space.name = "Lunch space".into();
+        space.is_space = true;
+        let mut invited = room("!i");
+        invited.name = "Lunch invitation".into();
+        invited.is_space = true;
+        invited.is_invite = true;
+        state.rooms.extend([space, invited]);
+        let found = |state: &ClientState, query: &str| -> Vec<String> {
+            state
+                .find_rooms(query)
+                .into_iter()
+                .map(|room| room.id.clone())
+                .collect()
+        };
+        // Invitations first, as the list has them; the joined space not.
+        assert_eq!(found(&state, ""), ["!i", "!a", "!b", "!c", "!x"]);
+        assert_eq!(found(&state, " LUNCH "), ["!i", "!a", "!c", "!x"]);
+        // A folded section hides its rooms from the list, not from a
+        // search by name; nor does the unread view.
+        let team = state
+            .sidebar("")
+            .lines()
+            .into_iter()
+            .find(|line| line.label.eq_ignore_ascii_case("team"))
+            .map(|line| line.target)
+            .unwrap();
+        let Target::Fold(key) = team else {
+            panic!("Team folds")
+        };
+        assert!(state.fold(&key));
+        assert_eq!(found(&state, ""), ["!i", "!x"]);
+        assert_eq!(found(&state, "lunch"), ["!i", "!a", "!c", "!x"]);
+        state.set_unread_only(true);
+        assert_eq!(found(&state, ""), ["!i"]);
+        assert_eq!(found(&state, "lunch"), ["!i", "!a", "!c", "!x"]);
     }
 
     #[test]

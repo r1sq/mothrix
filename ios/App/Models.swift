@@ -141,7 +141,8 @@ enum MothrixEvent: Decodable {
                 room: try c.decode(String.self, forKey: .room),
                 members: try c.decode([Member].self, forKey: .members))
         case "problems": self = .problems(try c.decode([Problem].self, forKey: .problems))
-        case "edit_history", "formatted", "checked", "pushers", "mentions", "forward_targets":
+        case "edit_history", "formatted", "checked", "pushers", "mentions", "forward_targets", "found_emoji",
+             "found_rooms":
             self = .nshOnly(type)
         default: self = .other(type)
         }
