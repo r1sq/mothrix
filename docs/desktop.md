@@ -2,9 +2,10 @@
 
 Built on the iPhone's nsh screens ([nsh-spike.md](nsh-spike.md)). The
 terminal client stays as it is; this is a second way to use the same
-accounts. Releases 0.5.1 to 0.9.0 carried it for Linux
-(`mothrix-gui-VERSION-x86_64-linux`); later ones do not: build it with
-`dev/gui-build.sh` (below). It does not update itself.
+accounts. Releases carry it for Linux and Windows
+(`mothrix-gui-VERSION-x86_64-linux`, `mothrix-gui-VERSION-x86_64-windows.exe`;
+0.5.1 to 0.9.0 for Linux only, 0.9.1 to 0.11.0 not at all), and it
+updates itself (Settings, Update; [updates.md](updates.md)).
 
 ![the desktop GUI: the room list beside a conversation](screenshots/desktop.png)
 
@@ -63,21 +64,31 @@ accounts. Releases 0.5.1 to 0.9.0 carried it for Linux
 
 - `mothrix-gui` is one program: built by `dev/gui-build.sh`, it carries
   nsh's runner and the screens (`nsh package --target linux` of
-  `desktop/`, packed in by its `build.rs`). Started, it unpacks them once
-  per build into `~/.cache/mothrix/gui/<build>/`, puts a link to itself
-  there as `mothrix-engine`, and runs the runner with that folder first
-  on its `PATH`; started under that name, it is the engine. A build
-  without them (`cargo build`) is the engine alone.
+  `desktop/`, or `--target windows`, packed in by its `build.rs`).
+  Started, it unpacks them once per build into
+  `~/.cache/mothrix/gui/<build>/` (the copies of other builds go), puts a
+  link to itself there as `mothrix-engine` (on Windows a copy,
+  `mothrix-engine.exe`), and runs the runner with that folder first on
+  its `PATH` and its own path in `MOTHRIX_GUI_EXE` (what an update
+  replaces); started under that name, it is the engine. A build without
+  them (`cargo build`) is the engine alone.
+- Updates (`crates/mothrix-gui/src/updates.rs`) run in the engine, as
+  the terminal client's do (`mothrix_core::update`, `Program::Gui`): it
+  tells the screens `{"type": "release", …}` (`ui/src/bridge.ts`,
+  `release`), and installs on `{"type": "update"}`.
 
 ## Building it
 
 ```sh
-dev/gui-build.sh      # target/release/mothrix-gui, one file (about 120 MB)
+dev/gui-build.sh          # target/release/mothrix-gui, one file (about 120 MB)
+dev/gui-build.sh windows  # target/x86_64-pc-windows-gnu/release/mothrix-gui.exe (MinGW)
 ```
 
 `dev/fetch-nsh.sh` fetches the nsh it is made with (Linux x86_64, checked
-against a sha256 written there) and prints the folder to put on `PATH`.
-The release workflow on GitHub builds it the same way.
+against a sha256 written there) and prints the folder to put on `PATH`;
+`dev/fetch-nsh.sh windows` also nsh's Windows runner, so that the Windows
+GUI is packaged on Linux. The release workflow on GitHub builds both the
+same way (jobs `linux-gui`, `windows-gui`).
 
 It runs where GTK 4 and WebKitGTK 6 are installed (Debian, Ubuntu:
 `libgtk-4-1 libwebkitgtk-6.0-4`; Arch: `gtk4 webkitgtk-6.0`); nsh is only
@@ -111,7 +122,9 @@ back.
 - Never run on a real desktop: GTK on Wayland or X with a window
   manager, Windows at all (nsh's Win32 runner, and whether it finds
   `mothrix-engine` beside it), the file dialog (no portal in docker).
-- Windows: `mothrix-gui` would pack nsh's Windows package the same way
-  and copy itself as `mothrix-engine.exe` beside it; never built.
+- Windows: built (cross-compiled, packaged on Linux) but never run:
+  whether nsh's Win32 runner finds `mothrix-engine.exe` on the `PATH` it
+  was given, notifications (nsh's own there), the file dialog.
+- An update installed for real (needs two releases with the GUI).
 - nsh's own sheets (the "+" and confirmation dialogs) are drawn light,
   not in the theme.

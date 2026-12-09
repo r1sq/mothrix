@@ -261,6 +261,26 @@ export const settings = signal<Settings | null>(null);
 export const signIn = signal<SignIn>({ busy: false, error: null, lines: [] });
 export const favourites = signal<string[]>([]);
 export const notice = signal<string | null>(null);
+
+/** A newer release of the desktop GUI, from its engine (only there):
+ * crates/mothrix-gui/src/updates.rs. */
+export interface Release {
+  version: string;
+  page: string;
+  /** This build can install it itself. */
+  installable: boolean;
+  /** What installing does now, in words. */
+  step: string | null;
+  error: string | null;
+  /** Installed: it runs from the next start. */
+  installed: boolean;
+}
+export const release = signal<Release | null>(null);
+
+/** Install the newest release (the desktop GUI's engine does it). */
+export function installRelease() {
+  act("update", {});
+}
 export const searchHits = signal<{ query: string; hits: SearchHit[] } | null>(null);
 export const roomDetails = signal<RoomDetails | null>(null);
 /** The message whose file was asked for (`openMedia`), until it came. */
@@ -389,6 +409,16 @@ function handle(event: Event) {
     case "notice":
       notice.set(event.text);
       break;
+    case "release": {
+      const { type: _, ...rest } = event;
+      const before = release();
+      release.set(rest as Release);
+      if (!before) notice.set(`mothrix-gui ${event.version} is out: Settings, Update.`);
+      else if (event.installed && !before.installed)
+        notice.set(`mothrix-gui ${event.version} is installed: it runs from the next start.`);
+      else if (event.error && event.error !== before.error) notice.set(`Not updated: ${event.error}`);
+      break;
+    }
     case "not_sent": {
       // Back into the message box it was written in, if that conversation
       // is on the screen (the room's box stays under an open thread);

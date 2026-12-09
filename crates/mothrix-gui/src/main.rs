@@ -8,9 +8,15 @@
 // each line on stdin is an action (as the iPhone app sends them) or one of
 // the engine's own; each event goes out on stdout (see `frame`). When
 // stdin ends (the GUI closed), so does it. Nothing else may write to
-// stdout: logs go to mothrix-gui.log.
+// stdout: logs go to mothrix-gui.log. A release build updates itself
+// (`updates`).
+
+// No console window beside the GUI on Windows; the engine's stdin and
+// stdout are the pipes the screens start it with.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod lines;
+mod updates;
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -118,6 +124,12 @@ fn main() {
                 .map(|stem| stem.to_string_lossy().into_owned())
         })
         .unwrap_or_default();
+    // What the updater asks of a new program before it takes this one's
+    // place.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("mothrix-gui {}", mothrix_ffi::mothrix_version());
+        return;
+    }
     if started_as == ENGINE || std::env::args().any(|arg| arg == "--engine") {
         engine();
     } else if let Err(error) = launch() {
@@ -144,15 +156,17 @@ fn launch() -> Result<(), String> {
         .join("mothrix")
         .join("gui")
         .join(env!("MOTHRIX_GUI_HASH"));
-    if !dir.join("mothrix").join("mothrix").exists() {
+    let runner = dir.join("mothrix").join(RUNNER);
+    if !runner.exists() {
         unpack(&dir)
             .map_err(|error| format!("could not unpack into {}: {error}", dir.display()))?;
+        forget_other_builds(&dir);
     }
     let app = dir.join("mothrix");
     // The engine is this program, under the name the screens start.
     let me = std::env::current_exe().map_err(|error| error.to_string())?;
     let link = app.join(ENGINE);
-    if std::fs::read_link(&link).ok().as_deref() != Some(me.as_path()) {
+    if !links_to(&me, &link) {
         let _ = std::fs::remove_file(&link);
         link_to(&me, &link)
             .map_err(|error| format!("could not link {}: {error}", link.display()))?;
@@ -165,13 +179,52 @@ fn launch() -> Result<(), String> {
         ),
     )
     .map_err(|error| error.to_string())?;
-    let status = std::process::Command::new(app.join("mothrix"))
+    let status = std::process::Command::new(runner)
         .args(std::env::args_os().skip(1))
         .env("PATH", path)
+        // Which program an update replaces: the engine may be a copy.
+        .env("MOTHRIX_GUI_EXE", &me)
         .current_dir(&app)
         .status()
         .map_err(|error| format!("could not start the GUI: {error}"))?;
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// The runner's name in nsh's package.
+const RUNNER: &str = if cfg!(windows) {
+    "mothrix.exe"
+} else {
+    "mothrix"
+};
+
+/// The unpacked copies of other builds (an update leaves the old one's),
+/// taken away; one in use stays where the system will not let it go.
+fn forget_other_builds(dir: &Path) {
+    let Some(parent) = dir.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        // Not a half-unpacked one of another start (".hash-pid").
+        if path != dir && !name.to_string_lossy().starts_with('.') && path.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// Whether `link` already is the engine for `me`: a link to it (Unix),
+/// or a copy of the same size and age (Windows).
+fn links_to(me: &Path, link: &Path) -> bool {
+    if cfg!(unix) {
+        return std::fs::read_link(link).ok().as_deref() == Some(me);
+    }
+    let copy = link.with_extension("exe");
+    let (Ok(a), Ok(b)) = (std::fs::metadata(me), std::fs::metadata(&copy)) else {
+        return false;
+    };
+    a.len() == b.len() && a.modified().ok() <= b.modified().ok()
 }
 
 /// Unpack into a folder beside `dir` first and rename it: a start that
@@ -379,6 +432,10 @@ fn engine() {
         });
         let _ = NOTIFICATIONS.set(Mutex::new(send));
     }
+    let install = {
+        let listener = listener.clone();
+        updates::start(move |line| listener.on_event(line))
+    };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let Some(input) = lines::parse(&line) else {
@@ -389,6 +446,9 @@ fn engine() {
             lines::Input::Focus(focused) => mothrix.focus(focused),
             lines::Input::Clicked(room) => mothrix.open_from_notification(room),
             lines::Input::Pick(asked) => pick(mothrix.clone(), asked),
+            lines::Input::Update => {
+                let _ = install.send(());
+            }
             lines::Input::Act(json) => {
                 if let Err(error) = mothrix.act(json) {
                     notice(error.to_string());

@@ -18,6 +18,8 @@ pub enum Input {
     Clicked(String),
     /// The system's file dialog, for what is said.
     Pick(Pick),
+    /// Install the newest release (`{"type": "update"}`, `updates.rs`).
+    Update,
     /// An action, as the iPhone app sends them (`{"type": "send", …}`):
     /// `Mothrix::act` reads it.
     Act(String),
@@ -26,6 +28,7 @@ pub enum Input {
 /// The View's `{"type": "notify", "room", "title", "body"}`: a room's
 /// news, with what a notification says of it.
 #[derive(Debug, Deserialize, PartialEq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Notification {
     pub room: String,
     pub title: String,
@@ -34,6 +37,7 @@ pub struct Notification {
 
 /// The notification an event of the View asks for, if it is one. (On
 /// Linux the engine shows it itself, and the screens never see it.)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn notification(event: &str) -> Option<Notification> {
     // The kind comes first in what the View writes: most events are
     // told apart without being read.
@@ -114,6 +118,9 @@ pub fn parse(line: &str) -> Option<Input> {
     if let Some(room) = line.strip_prefix("clicked ") {
         return serde_json::from_str(room).ok().map(Input::Clicked);
     }
+    if serde_json::from_str::<Kind>(line).is_ok_and(|kind| kind.kind == "update") {
+        return Some(Input::Update);
+    }
     if serde_json::from_str::<Kind>(line).is_ok_and(|kind| kind.kind == "pick")
         && let Ok(pick) = serde_json::from_str(line)
     {
@@ -130,6 +137,7 @@ pub enum Output {
     /// A line for the user.
     Notice { text: String },
     /// Bring the window forward (its notification was clicked).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Raise,
 }
 
@@ -147,6 +155,7 @@ mod tests {
     fn the_screens_lines_are_read() {
         assert_eq!(parse("  "), None);
         assert_eq!(parse("refresh"), Some(Input::Refresh));
+        assert_eq!(parse(r#"{"type": "update"}"#), Some(Input::Update));
         assert_eq!(parse("focus true"), Some(Input::Focus(true)));
         assert_eq!(parse("focus false"), Some(Input::Focus(false)));
         assert_eq!(

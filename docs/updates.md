@@ -16,6 +16,15 @@ its version. On Linux mothrix then starts again by itself, in the same terminal,
 with the same arguments. On Windows it says the new one is installed and
 ends: start it again.
 
+The **desktop GUI** (`mothrix-gui`, Linux and Windows) does the same in
+its engine: 20 seconds after starting and once a day, unless `updates`
+is off. A release it finds is said once and shown at the top of
+**Settings** (**Update**): a press installs it, the row says each step,
+and a failure is said with its reason. The new one is tried
+(`mothrix-gui --version`) before it takes the old one's place, and runs
+from the next start: close the GUI and start it again. Each program
+updates only itself, with its own file of the release.
+
 - A **package** (the `.deb`, the PKGBUILD) only says that a release is
   out; your package manager updates it. That too takes a build at a
   release's tag: the PKGBUILD (like `just deb`) builds the checkout it

@@ -361,7 +361,9 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   in `crates/mothrix-core/src/release_key.pub` (empty until
   `cargo run -p mothrix-release -- keygen FILE`) nothing looks either.
   `dev/release` signs releases and depends on nothing of mothrix, so the
-  signing job builds it quickly. After installing, Linux `exec`s the new
+  signing job builds it quickly. The desktop GUI updates itself the same way, from
+  its engine (`crates/mothrix-gui/src/updates.rs`, `update::Program::Gui`,
+  its own file in each release); the iPhone app does not. After installing, Linux `exec`s the new
   program once the terminal is restored (the account locks go with the
   old process); Windows cannot, and says to start it again.
 - **Versions** are SemVer, in one place: `[workspace.package] version`

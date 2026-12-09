@@ -197,12 +197,34 @@ impl Releases {
     }
 }
 
-/// The file a release has for this system, if it builds one.
-pub fn file_name(version: &str) -> Option<String> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some(format!("mothrix-{version}-x86_64-linux")),
-        ("windows", "x86_64") => Some(format!("mothrix-{version}-x86_64-windows.exe")),
-        _ => None,
+/// Which of the released programs updates itself: each has its own file
+/// in a release, and says its own name with its version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    /// The terminal client, `mothrix`.
+    Terminal,
+    /// The desktop GUI, `mothrix-gui`.
+    Gui,
+}
+
+impl Program {
+    /// Its name, before its version in a file's name and in what
+    /// `--version` says.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Terminal => "mothrix",
+            Self::Gui => "mothrix-gui",
+        }
+    }
+
+    /// The file a release has of it for this system, if it builds one.
+    pub fn file_name(self, version: &str) -> Option<String> {
+        let name = self.name();
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("linux", "x86_64") => Some(format!("{name}-{version}-x86_64-linux")),
+            ("windows", "x86_64") => Some(format!("{name}-{version}-x86_64-windows.exe")),
+            _ => None,
+        }
     }
 }
 
@@ -211,6 +233,7 @@ pub fn file_name(version: &str) -> Option<String> {
 /// an error, not "nothing new".
 pub async fn check(
     fetch: &impl Fetch,
+    program: Program,
     repository: &str,
     current: &str,
     key: &VerifyingKey,
@@ -245,7 +268,7 @@ pub async fn check(
             manifest.version
         );
     }
-    let file = file_name(&version).and_then(|name| {
+    let file = program.file_name(&version).and_then(|name| {
         let sha256 = manifest.files.get(&name)?.clone();
         Some((name.clone(), format!("{base}/{name}"), sha256))
     });
@@ -390,12 +413,13 @@ pub fn install(exe: &Path, data: &[u8]) -> Result<Installed> {
 pub fn install_tried(
     exe: &Path,
     data: &[u8],
+    program: Program,
     version: &str,
     progress: impl Fn(Step),
 ) -> Result<Installed> {
     install_if(exe, data, |new| {
         progress(Step::Trying);
-        says_version(new, version, TRIAL)?;
+        says_version(new, program, version, TRIAL)?;
         progress(Step::Installing);
         Ok(())
     })
@@ -408,7 +432,12 @@ const TRIAL: std::time::Duration = std::time::Duration::from_secs(10);
 /// `version`, within `limit`: a program that hangs instead (waiting for
 /// a library, a terminal, anything) must not keep the running mothrix
 /// waiting for ever, and is not one to put in the old one's place.
-fn says_version(new: &Path, version: &str, limit: std::time::Duration) -> Result<()> {
+fn says_version(
+    new: &Path,
+    program: Program,
+    version: &str,
+    limit: std::time::Duration,
+) -> Result<()> {
     use std::process::Stdio;
     let stays = "the old one stays";
     let mut child = std::process::Command::new(new)
@@ -435,8 +464,9 @@ fn says_version(new: &Path, version: &str, limit: std::time::Duration) -> Result
     let output = child.wait_with_output()?;
     let said = String::from_utf8_lossy(&output.stdout);
     let said = said.lines().next().unwrap_or_default().trim();
+    let name = program.name();
     if said
-        .strip_prefix("mothrix ")
+        .strip_prefix(&format!("{name} "))
         .is_some_and(|rest| rest.starts_with(version))
     {
         Ok(())
@@ -447,7 +477,7 @@ fn says_version(new: &Path, version: &str, limit: std::time::Duration) -> Result
         )
     } else {
         let said: String = said.chars().take(60).collect();
-        bail!("the new mothrix says \"{said}\", not mothrix {version}; {stays}")
+        bail!("the new mothrix says \"{said}\", not {name} {version}; {stays}")
     }
 }
 
@@ -647,7 +677,9 @@ mod tests {
     /// this system holding `data`, signed with `signer`.
     fn release(tag: &str, version: &str, data: &[u8], signer: &SigningKey) -> Stand {
         let base = format!("https://github.com/r1sq/mothrix/releases/download/{tag}");
-        let name = file_name(version).unwrap_or_else(|| "none".into());
+        let name = Program::Terminal
+            .file_name(version)
+            .unwrap_or_else(|| "none".into());
         let manifest = Manifest {
             version: version.into(),
             files: BTreeMap::from([(name.clone(), hex::encode(Sha256::digest(data)))]),
@@ -677,10 +709,16 @@ mod tests {
         let signer = key(1);
         let big = vec![7u8; 3_500_000];
         let stand = release("v0.2.0", "0.2.0", &big, &signer);
-        let available = run(check(&stand, REPO, "0.1.0", &signer.verifying_key()))
-            .unwrap()
-            .expect("newer");
-        if file_name("0.2.0").is_none() {
+        let available = run(check(
+            &stand,
+            Program::Terminal,
+            REPO,
+            "0.1.0",
+            &signer.verifying_key(),
+        ))
+        .unwrap()
+        .expect("newer");
+        if Program::Terminal.file_name("0.2.0").is_none() {
             return;
         }
         let heard = Mutex::new(Vec::new());
@@ -702,15 +740,21 @@ mod tests {
     fn a_newer_signed_release_is_offered_and_its_file_checked() {
         let signer = key(1);
         let stand = release("v0.2.0", "0.2.0", b"new mothrix", &signer);
-        let available = run(check(&stand, REPO, "0.1.0", &signer.verifying_key()))
-            .unwrap()
-            .expect("newer");
+        let available = run(check(
+            &stand,
+            Program::Terminal,
+            REPO,
+            "0.1.0",
+            &signer.verifying_key(),
+        ))
+        .unwrap()
+        .expect("newer");
         assert_eq!(available.version, "0.2.0");
         assert_eq!(
             available.page,
             "https://github.com/r1sq/mothrix/releases/tag/v0.2.0"
         );
-        if file_name("0.2.0").is_some() {
+        if Program::Terminal.file_name("0.2.0").is_some() {
             assert_eq!(
                 run(download(&stand, &available, &|_| {})).unwrap(),
                 b"new mothrix"
@@ -719,7 +763,14 @@ mod tests {
         // Not newer: nothing, and no manifest fetched.
         let stand = release("v0.1.0", "0.1.0", b"same", &signer);
         assert_eq!(
-            run(check(&stand, REPO, "0.1.0", &signer.verifying_key())).unwrap(),
+            run(check(
+                &stand,
+                Program::Terminal,
+                REPO,
+                "0.1.0",
+                &signer.verifying_key()
+            ))
+            .unwrap(),
             None
         );
         assert_eq!(stand.asked.lock().unwrap().len(), 1);
@@ -734,7 +785,14 @@ mod tests {
             LATEST.into(),
             "https://github.com/r1sq/mothrix/releases".into(),
         );
-        let error = run(check(&stand, REPO, "0.1.0", &signer.verifying_key())).unwrap_err();
+        let error = run(check(
+            &stand,
+            Program::Terminal,
+            REPO,
+            "0.1.0",
+            &signer.verifying_key(),
+        ))
+        .unwrap_err();
         assert!(error.to_string().contains("no latest release"), "{error}");
         // A page of another repository, or a tag that is no plain name.
         for elsewhere in [
@@ -743,7 +801,16 @@ mod tests {
             page("v0.2.0?x=1"),
         ] {
             stand.redirects.insert(LATEST.into(), elsewhere);
-            assert!(run(check(&stand, REPO, "0.1.0", &signer.verifying_key())).is_err());
+            assert!(
+                run(check(
+                    &stand,
+                    Program::Terminal,
+                    REPO,
+                    "0.1.0",
+                    &signer.verifying_key()
+                ))
+                .is_err()
+            );
         }
         // GitHub's API is not asked.
         assert!(
@@ -761,7 +828,14 @@ mod tests {
         let signer = key(1);
         let stranger = key(2);
         let stand = release("v0.2.0", "0.2.0", b"x", &stranger);
-        let error = run(check(&stand, REPO, "0.1.0", &signer.verifying_key())).unwrap_err();
+        let error = run(check(
+            &stand,
+            Program::Terminal,
+            REPO,
+            "0.1.0",
+            &signer.verifying_key(),
+        ))
+        .unwrap_err();
         assert!(error.to_string().contains("not signed"), "{error}");
 
         // 0.1.5's signed manifest, published as v0.2.0.
@@ -773,15 +847,28 @@ mod tests {
             let body = stand.bodies[&format!("{old}/{name}")].clone();
             stand.bodies.insert(format!("{new}/{name}"), body);
         }
-        let error = run(check(&stand, REPO, "0.1.0", &signer.verifying_key())).unwrap_err();
+        let error = run(check(
+            &stand,
+            Program::Terminal,
+            REPO,
+            "0.1.0",
+            &signer.verifying_key(),
+        ))
+        .unwrap_err();
         assert!(error.to_string().contains("signed as 0.1.5"), "{error}");
 
         // The file changed after signing.
-        if let Some(name) = file_name("0.2.0") {
+        if let Some(name) = Program::Terminal.file_name("0.2.0") {
             let mut stand = release("v0.2.0", "0.2.0", b"good", &signer);
-            let available = run(check(&stand, REPO, "0.1.0", &signer.verifying_key()))
-                .unwrap()
-                .unwrap();
+            let available = run(check(
+                &stand,
+                Program::Terminal,
+                REPO,
+                "0.1.0",
+                &signer.verifying_key(),
+            ))
+            .unwrap()
+            .unwrap();
             stand
                 .bodies
                 .insert(format!("{new}/{name}"), b"evil".to_vec());
@@ -822,21 +909,21 @@ mod tests {
         install(&exe, b"newer").unwrap();
         // What does not start and say it is that version is not put in
         // the old one's place.
-        assert!(install_tried(&exe, b"not a program", "9.0.0", |_| {}).is_err());
+        assert!(install_tried(&exe, b"not a program", Program::Terminal, "9.0.0", |_| {}).is_err());
         assert_eq!(std::fs::read(&exe).unwrap(), b"newer");
         #[cfg(unix)]
         {
             let script = b"#!/bin/sh\necho mothrix 9.0.0\n";
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
-            install_tried(&exe, script, "9.0.0", |_| {}).unwrap();
+            install_tried(&exe, script, Program::Terminal, "9.0.0", |_| {}).unwrap();
             assert_eq!(std::fs::read(&exe).unwrap(), script);
             // With the old one's mode.
             assert_eq!(
                 std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777,
                 0o700
             );
-            assert!(install_tried(&exe, script, "9.1.0", |_| {}).is_err());
+            assert!(install_tried(&exe, script, Program::Terminal, "9.1.0", |_| {}).is_err());
         }
         std::fs::write(&exe, b"newer").unwrap();
         cleanup(&exe);
@@ -889,7 +976,7 @@ mod tests {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let started = std::time::Instant::now();
         let limit = std::time::Duration::from_millis(300);
-        let error = says_version(&program, "9.0.0", limit).unwrap_err();
+        let error = says_version(&program, Program::Terminal, "9.0.0", limit).unwrap_err();
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
         assert!(
             error
@@ -897,22 +984,35 @@ mod tests {
                 .contains("did not say its version within 0 s")
         );
         std::fs::write(&program, "#!/bin/sh\necho mothrix 9.0.0\n").unwrap();
-        says_version(&program, "9.0.0", std::time::Duration::from_secs(10)).unwrap();
+        says_version(
+            &program,
+            Program::Terminal,
+            "9.0.0",
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
         // What went wrong is said, so that a user can tell us.
         let limit = std::time::Duration::from_secs(10);
         std::fs::write(&program, "#!/bin/sh\necho mothrix 8.0.0\n").unwrap();
-        let error = says_version(&program, "9.0.0", limit).unwrap_err();
+        let error = says_version(&program, Program::Terminal, "9.0.0", limit).unwrap_err();
         assert_eq!(
             error.to_string(),
             "the new mothrix says \"mothrix 8.0.0\", not mothrix 9.0.0; the old one stays"
         );
+        // The GUI says its own name: one program is not taken for the other.
+        std::fs::write(&program, "#!/bin/sh\necho mothrix-gui 9.0.0\n").unwrap();
+        says_version(&program, Program::Gui, "9.0.0", limit).unwrap();
+        assert!(says_version(&program, Program::Terminal, "9.0.0", limit).is_err());
+        std::fs::write(&program, "#!/bin/sh\necho mothrix 9.0.0\n").unwrap();
+        assert!(says_version(&program, Program::Gui, "9.0.0", limit).is_err());
         std::fs::write(&program, "#!/bin/sh\nexit 3\n").unwrap();
-        let error = says_version(&program, "9.0.0", limit).unwrap_err();
+        let error = says_version(&program, Program::Terminal, "9.0.0", limit).unwrap_err();
         assert!(
             error.to_string().contains("ended (exit status: 3)"),
             "{error}"
         );
-        let error = says_version(&dir.join("nothing"), "9.0.0", limit).unwrap_err();
+        let error =
+            says_version(&dir.join("nothing"), Program::Terminal, "9.0.0", limit).unwrap_err();
         assert!(
             error.to_string().contains("could not be started"),
             "{error}"

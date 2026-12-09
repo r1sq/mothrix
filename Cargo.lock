@@ -3278,12 +3278,15 @@ dependencies = [
 name = "mothrix-gui"
 version = "0.11.0"
 dependencies = [
+ "anyhow",
  "flate2",
+ "mothrix-core",
  "mothrix-ffi",
  "rfd",
  "serde",
  "serde_json",
  "tar",
+ "tokio",
  "zbus",
 ]
 

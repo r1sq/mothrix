@@ -29,6 +29,7 @@
         "APPDATA",
         "LOCALAPPDATA",
         "MOTHRIX_NSH_NOTIFICATIONS",
+        "MOTHRIX_GUI_EXE",
         "NIRI_SOCKET"
       ]
     },

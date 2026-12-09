@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
 #
-# A release of the terminal client, when a tag `vX.Y.Z` naming Cargo.toml's
-# version is pushed: the Linux binary and the Windows .exe (cross-compiled
-# with MinGW, as it is tried), built side by side, signed for the
-# self-updater (crates/mothrix-core/src/update.rs) and published. The
-# .deb (`just deb`) and the desktop GUI (dev/gui-build.sh) are built where
-# they are wanted, not here. Every installed copy
+# A release, when a tag `vX.Y.Z` naming Cargo.toml's version is pushed:
+# the terminal client and the desktop GUI (dev/gui-build.sh, nsh's runner
+# and the screens packed in), each for Linux and for Windows
+# (cross-compiled with MinGW, as it is tried), built side by side, signed
+# for the self-updater (crates/mothrix-core/src/update.rs; both programs
+# update themselves) and published. The .deb (`just deb`) is built where
+# it is wanted, not here. Every installed copy
 # will offer it, so signing runs in the "release" environment: add required
 # reviewers there (Settings > Environments) to make publishing take an
 # approval. Nothing is built in the job that signs: the files and the
@@ -86,6 +87,73 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # The desktop GUI for Linux, at the same time: nsh from its release,
+  # checked against the sha256 in dev/fetch-nsh.sh, packages the screens
+  # with its prebuilt runner; mothrix-gui carries them.
+  linux-gui:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: What the build uses
+        run: sudo apt-get update && sudo apt-get install -y cmake clang
+      - name: nsh
+        run: dev/fetch-nsh.sh
+      - name: Build
+        run: dev/gui-build.sh --locked
+      - name: The tag is Cargo.toml's version
+        run: |
+          shown=$(target/release/mothrix-gui --version)
+          echo "$shown"
+          test "$shown" = "mothrix-gui ${GITHUB_REF_NAME#v}" || {
+            echo "::error::the tag $GITHUB_REF_NAME does not name this build's version ($shown)"
+            exit 1
+          }
+      - name: The release's file
+        run: |
+          mkdir dist
+          cp target/release/mothrix-gui "dist/mothrix-gui-${GITHUB_REF_NAME#v}-x86_64-linux"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-linux-gui
+          path: dist/
+          if-no-files-found: error
+
+  # The desktop GUI for Windows: packaged on Linux with nsh's Windows
+  # runner (fetched and checked the same way), cross-compiled with MinGW.
+  windows-gui:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rust (rust-toolchain.toml) and the Windows target
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-gnu
+      - name: What the build uses
+        run: sudo apt-get update && sudo apt-get install -y cmake clang mingw-w64 unzip
+      - name: nsh, with its Windows runner
+        run: dev/fetch-nsh.sh windows
+      - name: Build
+        run: dev/gui-build.sh windows --locked
+      - name: The release's file
+        run: |
+          mkdir dist
+          cp target/x86_64-pc-windows-gnu/release/mothrix-gui.exe "dist/mothrix-gui-${GITHUB_REF_NAME#v}-x86_64-windows.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-windows-gui
+          path: dist/
+          if-no-files-found: error
+
   # The signing tool (dev/release), in a job of its own with no secrets
   # and no environment: the build scripts and macros of its dependencies
   # run where there is no key, and not on the machine that will hold it
@@ -112,7 +180,7 @@ jobs:
   # Holds the key, and runs only what the jobs before it made: no
   # checkout, no compiler.
   release:
-    needs: [linux, windows, signer]
+    needs: [linux, windows, linux-gui, windows-gui, signer]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -143,4 +211,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "mothrix ${GITHUB_REF_NAME#v}" \
-            --notes "The terminal client for Linux (x86_64) and Windows (x86_64). Both update themselves (/update, or mothrix update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight."
+            --notes "The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight."

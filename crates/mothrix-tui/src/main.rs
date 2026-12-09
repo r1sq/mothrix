@@ -1023,6 +1023,7 @@ async fn look_for_release(
 ) -> Result<Option<update::Available>, String> {
     update::check(
         fetch,
+        update::Program::Terminal,
         env!("CARGO_PKG_REPOSITORY"),
         env!("CARGO_PKG_VERSION"),
         key,
@@ -1059,9 +1060,10 @@ async fn install_newest(
     let exe = program()?;
     let version = newest.version.clone();
     // Off the async threads: the new program is started once to try it.
-    let installed =
-        tokio::task::spawn_blocking(move || update::install_tried(&exe, &data, &version, tell))
-            .await??;
+    let installed = tokio::task::spawn_blocking(move || {
+        update::install_tried(&exe, &data, update::Program::Terminal, &version, tell)
+    })
+    .await??;
     Ok((newest.version, installed))
 }
 
@@ -1078,8 +1080,14 @@ async fn update_command(paths: &Paths) -> Result<()> {
     Config::read(&paths.config_file)?;
     let fetch = release_fetch(paths);
     let repository = env!("CARGO_PKG_REPOSITORY");
-    let Some(available) =
-        update::check(&fetch, repository, env!("CARGO_PKG_VERSION"), &key).await?
+    let Some(available) = update::check(
+        &fetch,
+        update::Program::Terminal,
+        repository,
+        env!("CARGO_PKG_VERSION"),
+        &key,
+    )
+    .await?
     else {
         println!("mothrix {VERSION} is the newest release.");
         return Ok(());
@@ -1115,7 +1123,13 @@ async fn update_command(paths: &Paths) -> Result<()> {
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         println!();
     }
-    update::install_tried(&program()?, &data?, &available.version, say)?;
+    update::install_tried(
+        &program()?,
+        &data?,
+        update::Program::Terminal,
+        &available.version,
+        say,
+    )?;
     println!(
         "mothrix {} is installed; start it again.",
         available.version

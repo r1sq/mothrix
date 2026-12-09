@@ -18,6 +18,10 @@ path = "src/main.rs"
 
 [dependencies]
 mothrix-ffi = { path = "../mothrix-ffi" }
+# Updates: looking for releases, installing them (`updates.rs`).
+mothrix-core.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # The system's file dialog: through the desktop portal on Linux (no GTK

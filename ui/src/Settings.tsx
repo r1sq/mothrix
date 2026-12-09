@@ -3,9 +3,9 @@
 // Settings: the accounts (signing in and out), the theme, and the
 // switches. Rust keeps every preference; this page only shows and asks.
 
-import { Clipboard, effect, host, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Clipboard, effect, host, openUrl, Scroll, signal, Text, View, type JSX } from "nsh";
 import { AlertDialog, Avatar, Input, Switch } from "nsh/base";
-import { act, accounts, avatars, onDesktop, pickAvatar, problems, recoveryKey, settings, signIn, type Account, type Problem } from "./bridge";
+import { act, accounts, avatars, installRelease, onDesktop, pickAvatar, problems, recoveryKey, release, settings, signIn, type Account, type Problem } from "./bridge";
 import { Page } from "./Page";
 import { colorOf, header } from "./theme";
 
@@ -280,6 +280,7 @@ export function SettingsPage() {
     <Page headerStyle={header()} title="Settings" headerBackTitle="mothrix">
       <Scroll class="flex-1 bg-background" contentClass="pb-12">
         <NewRecoveryKey />
+        <Update />
         <Group title="Accounts" footer={`${onDesktop() ? "Click" : "Tap"} an account for your picture and its keys: verifying this device, key backup, the recovery key.`}>
           {() =>
             accounts().map((account, index) => (
@@ -380,6 +381,31 @@ export function SettingsPage() {
       </Scroll>
     </Page>
   );
+}
+
+/** A newer release of the desktop GUI, and installing it. */
+function Update() {
+  return () => {
+    const newer = release();
+    if (!newer || !onDesktop()) return null;
+    const label = newer.installed
+      ? `${newer.version} is installed`
+      : newer.step ?? (newer.installable ? `Install ${newer.version}` : `${newer.version} is out`);
+    const footer = newer.installed
+      ? "It runs from the next start: close mothrix and start it again."
+      : newer.error
+        ? `Not updated: ${newer.error}`
+        : "The release is checked against its signature before it takes this one's place.";
+    const busy = newer.installed || newer.step !== null || !newer.installable;
+    return (
+      <Group title="Update" footer={footer}>
+        <Row label={label} onPress={busy ? undefined : installRelease} />
+        <Row label="What is new" onPress={() => openUrl(newer.page)} last>
+          <Text class="text-muted-foreground text-[17px]">›</Text>
+        </Row>
+      </Group>
+    );
+  };
 }
 
 /** The first screen on a phone without an account. */
