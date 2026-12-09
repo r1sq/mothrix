@@ -28,6 +28,11 @@ there is to find is in [features.md](features.md); the config file in
 `F1` to `F6`, the keys of earlier versions, still do what `Alt+H`, `Alt+S`,
 `Alt+A`, `Alt+U`, `Alt+E` and `Alt+M` do.
 
+These are the built-in keys. Any of them, and the letters below (but for
+moving, `Enter` and `Esc`), can get other keys or none: settings
+(`Alt+S`), **Keys**. The help (`Alt+H`) and the status bar show the keys
+as you set them.
+
 **In the room list:** `↑` `↓` / `j` `k` move, `Enter` opens, `p` pins or
 unpins, `l` toggles low priority, `i` shows the room's info, `M` changes
 its notifications, `s` changes the sort order (recent, name, unread
@@ -101,7 +106,9 @@ reaction row): type to search by name (`heart`, `party`, `tada`), arrows
 move, `PgUp` `PgDn` `Home` `End` jump, `Enter` or a click picks, `Esc`
 closes.
 
-Every shortcut in the table can get a second key of your choice: see
+Every key in the table, and the letters of the room list, the conversation
+and the selected message, can get keys of your choice instead, or none:
+in the settings (**Keys**) or in the config file, see
 [configuration.md](configuration.md#your-own-keys).
 
 ## Commands

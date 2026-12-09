@@ -102,7 +102,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/emoji_picker.rs` | the emoji picker dialog: search, the grid by group, reacting or putting one in |
 | `app/actions.rs` | what can be done to the selected message, with keys and labels |
 | `app/format_menu.rs` | the format menu (`Alt+M`, `+ format`), and double-clicks opening files and pictures (tests) |
-| `app/help.rs` | the help dialog (`Alt+H`, `?`, `/help`): the rebindable shortcuts and slash commands from their tables, the rest written there |
+| `app/help.rs` | the help dialog (`Alt+H`, `?`, `/help`): the keys that can be given elsewhere (with the user's) and slash commands from their tables, the rest written there |
+| `app/keys_dialog.rs` | the keys dialog (settings, Keys): a key pressed is given to the row's binding (`keys::bind`), saved as the config's `[keys]` (`App::key_config`) |
 | `app/dialogs.rs` | search, spelling, sections, the room menu |
 | `app/effects.rs` | `Effect`: what `App` asks of the world outside |
 | `app/viewport.rs` | which lines of the conversation are in view |
@@ -117,7 +118,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `ui/conversation.rs` | the conversation's layout: messages as rows at a width, with click targets and picture rows (`Layout::of`, tested without a screen); `can_expand` |
 | `input.rs` | the text field |
 | `format.rs` | Markdown formats for the message box, at the cursor (the format menu) |
-| `keys.rs` | key bindings, built in and from the config |
+| `keys.rs` | what each key does and where (`BINDINGS`: name, `Place`, built-in keys, words); `Keymap`, the keys as the config's `[keys]` leaves them (a key named there replaces the built-in ones, and is taken from others where both work); `bind`, a change from the keys dialog |
 | `theme.rs` | the core's themes (and the config's own) in ratatui colours |
 | `pictures.rs` | `Pictures`: the pictures on the terminal, which way they are drawn (`Graphics`), their rows in a layout (`drawn`), what to write to the terminal for them (kitty copies, the Sixel repaint) |
 | `kitty.rs`, `sixel.rs` | the two picture protocols' escape sequences |
@@ -193,11 +194,14 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   asked for (`Update::GoTo`) opens without asking, and so does one the
   front end asked about itself (`ClientState::accept`, the iPhone's
   "join").
-- **A new key** goes into the help too (`app/help.rs`): rebindable
-  shortcuts (`keys::ACTIONS`) and slash commands (`COMMANDS`) appear by
-  themselves, with a test that each has its text; the room list,
-  conversation, message box, emoji picker and mouse are tables written
-  there, and a test checks every message action is in them.
+- **A new key** is a `keys::BINDINGS` entry with its `Act` (where it
+  works, its built-in keys, its words), handled by matching the `Act`
+  (`keymap.act(place, &key)`), never the key itself: then the keys
+  dialog, the config and the help have it by themselves, and a test
+  checks that no built-in key meets another where both work. Keys that
+  stay as they are (moving, `Enter`, `Esc`) are matched as keys and
+  written into the help's tables (`app/help.rs`); slash commands
+  (`COMMANDS`) appear there by themselves.
 - **A new setting** is a field of `Prefs` with its default (`prefs.rs`;
   `app.state.prefs` holds them, the config file stores them as they are) and
   a `Setting` variant for its row (`app/settings.rs`; the compiler asks

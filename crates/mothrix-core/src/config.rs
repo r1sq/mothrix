@@ -43,12 +43,45 @@ pub struct Config {
     /// Your own sidebar sections (mixed list), in display order.
     #[serde(default)]
     pub sections: Vec<Section>,
-    /// Other keys for the terminal's shortcuts, like `search = "ctrl+s"`.
+    /// The terminal's keys where they are not the built-in ones, like
+    /// `search = "ctrl+s"`, `reply = ["r", "R"]`, or `theme = ""` (none).
     #[serde(default)]
-    pub keys: BTreeMap<String, String>,
+    pub keys: BTreeMap<String, Keys>,
     /// Your own colour themes.
     #[serde(default)]
     pub themes: Vec<CustomTheme>,
+}
+
+/// The keys of one shortcut in the config file: one, several, or none
+/// (`""`, `[]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Keys {
+    One(String),
+    Several(Vec<String>),
+}
+
+impl Keys {
+    /// The keys as written, without the empty ones.
+    pub fn specs(&self) -> Vec<&str> {
+        match self {
+            Self::One(spec) => vec![spec.as_str()],
+            Self::Several(specs) => specs.iter().map(String::as_str).collect(),
+        }
+        .into_iter()
+        .map(str::trim)
+        .filter(|spec| !spec.is_empty())
+        .collect()
+    }
+
+    /// As the file says them best: one key as a word, none as `""`.
+    pub fn of(specs: Vec<String>) -> Self {
+        match <[String; 1]>::try_from(specs) {
+            Ok([one]) => Self::One(one),
+            Err(specs) if specs.is_empty() => Self::One(String::new()),
+            Err(specs) => Self::Several(specs),
+        }
+    }
 }
 
 /// A theme in the config file: a name, optionally the built-in theme it
@@ -631,7 +664,7 @@ mod tests {
         });
         assert!(saved.unread_only);
         assert_eq!(saved.theme, "nord");
-        assert_eq!(saved.keys.get("search").map(String::as_str), Some("ctrl+s"));
+        assert_eq!(saved.keys.get("search"), Some(&Keys::One("ctrl+s".into())));
         assert!(saved.prefs.mixed_list);
         assert_eq!(saved.account, "work");
         assert_eq!(saved.account_order, ["default", "work"]);

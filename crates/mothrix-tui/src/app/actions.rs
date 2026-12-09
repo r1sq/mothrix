@@ -5,20 +5,17 @@
 //! button, its key and what happens cannot disagree.
 
 use super::*;
+use crate::keys::Act;
 
 /// One thing that can be done to the selected message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageAction {
     pub action: BarAction,
-    /// The key that does it, shown before the label.
-    pub key: char,
+    /// What its key is given to (`keys::BINDINGS`).
+    pub act: Act,
+    /// Its key as shown before the label; none where it has none.
+    pub key: Option<String>,
     pub label: &'static str,
-}
-
-impl MessageAction {
-    fn new(action: BarAction, key: char, label: &'static str) -> Self {
-        Self { action, key, label }
-    }
 }
 
 impl App {
@@ -27,62 +24,73 @@ impl App {
         use BarAction as A;
         let can = crate::message::offered(item, self.state.open_thread.is_some());
         let mut actions = Vec::new();
-        let mut offer = |wanted: bool, action: BarAction, key: char, label: &'static str| {
+        let mut offer = |wanted: bool, action: BarAction, act: Act, label: &'static str| {
             if wanted {
-                actions.push(MessageAction::new(action, key, label));
+                actions.push(MessageAction {
+                    action,
+                    act,
+                    key: self.keymap.short(act),
+                    label,
+                });
             }
         };
-        offer(can.reply, A::Reply, 'r', "Reply");
-        offer(can.react, A::React, 'a', "React");
-        offer(can.edit, A::Edit, 'e', "Edit");
-        offer(can.delete, A::Delete, 'd', "Delete");
-        offer(can.open_media, A::Open, 'o', "Open");
-        offer(can.open_link, A::Open, 'o', "Open link");
-        offer(can.copy, A::Copy, 'c', "Copy");
+        offer(can.reply, A::Reply, Act::Reply, "Reply");
+        offer(can.react, A::React, Act::React, "React");
+        offer(can.edit, A::Edit, Act::Edit, "Edit");
+        offer(can.delete, A::Delete, Act::Delete, "Delete");
+        offer(can.open_media, A::Open, Act::Open, "Open");
+        offer(can.open_link, A::Open, Act::Open, "Open link");
+        offer(can.copy, A::Copy, Act::Copy, "Copy");
         // Part of a text; a file's copy is its name, taken whole.
         let text = !matches!(item.kind, ItemKind::Media);
-        offer(can.copy && text, A::SelectText, 'v', "Select");
-        offer(can.copy_code, A::CopyCode, 'y', "Copy code");
+        offer(can.copy && text, A::SelectText, Act::SelectText, "Select");
+        offer(can.copy_code, A::CopyCode, Act::CopyCode, "Copy code");
         // Whether there is more of it to show is the layout's to say.
         let expanded = self.expanded.contains(&item.event_id);
         offer(
             crate::ui::can_expand(self, item),
             A::Expand,
-            'x',
+            Act::Expand,
             if expanded { "Less" } else { "More" },
         );
         offer(
             can.pin,
             A::Pin,
-            'p',
+            Act::PinMessage,
             if item.pinned { "Unpin" } else { "Pin" },
         );
-        offer(can.forward, A::Forward, 'f', "Forward");
-        offer(can.thread, A::Thread, 't', "Thread");
-        offer(can.history, A::History, 'h', "Edits");
+        offer(can.forward, A::Forward, Act::Forward, "Forward");
+        offer(can.thread, A::Thread, Act::Thread, "Thread");
+        offer(can.history, A::History, Act::Edits, "Edits");
         actions
     }
 
-    /// The action a key stands for on the selected message, if any. `y`
-    /// copies the whole message where there is no code to copy.
-    pub(super) fn message_action_for_key(&self, key: char) -> Option<BarAction> {
+    /// The action a key's `act` stands for on the selected message, if
+    /// any. Copying code copies the whole message where there is none.
+    pub(super) fn message_action_for(&self, act: Act) -> Option<BarAction> {
         let item = self.selected_item()?;
         let actions = self.message_actions(item);
-        let find = |key: char| {
+        let find = |act: Act| {
             actions
                 .iter()
-                .find(|action| action.key == key)
+                .find(|action| action.act == act)
                 .map(|action| action.action.clone())
         };
-        find(key).or_else(|| if key == 'y' { find('c') } else { None })
+        find(act).or_else(|| {
+            if act == Act::CopyCode {
+                find(Act::Copy)
+            } else {
+                None
+            }
+        })
     }
 
     /// Why a key does nothing on the selected message, where that is
     /// worth saying.
-    pub(super) fn unavailable_notice(key: char) -> Option<&'static str> {
-        match key {
-            'f' => Some("Only messages and files can be forwarded."),
-            'o' => Some("Nothing to open in this message."),
+    pub(super) fn unavailable_notice(act: Act) -> Option<&'static str> {
+        match act {
+            Act::Forward => Some("Only messages and files can be forwarded."),
+            Act::Open => Some("Nothing to open in this message."),
             _ => None,
         }
     }
@@ -104,7 +112,10 @@ mod tests {
     }
 
     fn keys(app: &App, item: &Item) -> String {
-        app.message_actions(item).iter().map(|a| a.key).collect()
+        app.message_actions(item)
+            .iter()
+            .filter_map(|a| a.key.clone())
+            .collect()
     }
 
     #[test]

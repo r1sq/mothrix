@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The help dialog (`Alt+H`, `?`, `/help`): every key and command, in
-//! sections, narrowed by what is typed. The shortcuts that can be rebound
-//! and the slash commands come from their own tables ([`crate::keys::ACTIONS`]
-//! with the user's bindings, [`COMMANDS`]); the rest is written here, and
-//! the tests check that every message action and command is in it.
+//! sections, narrowed by what is typed. The keys that can be given
+//! elsewhere and the slash commands come from their own tables
+//! ([`crate::keys::BINDINGS`] with the user's keys, [`COMMANDS`]); the
+//! rest is written here, and the tests check that every message action
+//! and command is in it.
 
 use super::*;
 
@@ -23,74 +24,19 @@ pub enum HelpLine {
     Entry { keys: String, what: String },
 }
 
+/// The room list's keys that are not given elsewhere; the others come
+/// from `keys::BINDINGS`.
 const ROOM_LIST: &[(&str, &str)] = &[
     ("↑ ↓  j k", "move"),
     ("Enter", "open the room"),
-    (
-        "/",
-        "find a room by name, among all chats (also in the unread view)",
-    ),
-    ("p", "pin to the top, or unpin"),
-    ("l", "low priority, or normal"),
-    (
-        "i",
-        "the room's info (beside the conversation where it is open)",
-    ),
-    ("M", "change its notifications"),
-    ("U", "only unread chats, or all"),
-    ("s", "sort: recent, name, unread first, your own order"),
-    (
-        "< >  Shift+↑ ↓",
-        "move the room up or down in its section (your own sections, in your own order)",
-    ),
-    ("a", "go through the accounts"),
-    ("m", "rooms and people in one list, or two"),
-    ("g", "put the room into one of your sections"),
-    (
-        "G",
-        "rename, reorder or remove your sections, or keep one in the unread view",
-    ),
-    ("J K", "to the next or previous section's header"),
-    (
-        "z",
-        "fold the section the cursor is in; on its header (Enter too): unfold it again",
-    ),
-    ("Z", "unfold all"),
     ("right-click", "the room's menu"),
 ];
 
 const CONVERSATION: &[(&str, &str)] = &[
     ("↑", "from the message box: select the newest message"),
     ("↑ ↓  j k", "select another message"),
-    ("End  G", "back to the newest, nothing selected"),
-    ("u", "the first new message"),
     ("Enter", "reply to the selected message"),
-    ("i", "back to the message box"),
     ("Esc", "a step back"),
-];
-
-/// What can be done to the selected message (`message_actions`; each
-/// only where it works).
-const MESSAGE: &[(&str, &str)] = &[
-    ("r", "reply"),
-    ("a", "react: then 1-9 your favourites, 0 all emoji"),
-    ("e", "edit (your own)"),
-    ("d", "delete (asks first)"),
-    ("o", "open the attachment or the link"),
-    ("c", "copy the text"),
-    (
-        "v",
-        "copy part of it: arrows (Ctrl by words) with Shift mark, Enter copies (the word at the cursor where nothing is marked)",
-    ),
-    ("y", "copy a code block"),
-    (
-        "x",
-        "show a long message in full, or fold it; who reacted or read it",
-    ),
-    ("p", "pin for everyone, or unpin"),
-    ("f", "forward"),
-    ("t", "open its thread, or start one"),
-    ("h", "its earlier versions, where it was edited"),
 ];
 
 const ROOM_INFO: &[(&str, &str)] = &[
@@ -173,30 +119,6 @@ const MOUSE: &[(&str, &str)] = &[
     ("click a link", "open it"),
 ];
 
-/// What each shortcut that can be rebound does ([`crate::keys::ACTIONS`]).
-fn shortcut(name: &str) -> &'static str {
-    match name {
-        "quit" => "quit",
-        "find_room" => "find a room by name",
-        "search" => "search messages",
-        "settings" => "settings",
-        "accounts" => "with several accounts: all of them, or one at a time",
-        "unread" => "only unread chats, or all",
-        "emoji" => "the emoji picker, for the message box",
-        "format" => "the format menu: bold, code, headings, lists … at the cursor",
-        "theme" => "the next theme",
-        "paste" => "paste a picture or text from the clipboard",
-        "previous_room" => "the room above",
-        "next_room" => "the room below",
-        "switch_pane" => {
-            "between the room list, the message box and the room info beside the conversation"
-        }
-        "room_info" => "the room's info beside the conversation, or not",
-        "scroll_up" => "scroll the conversation up (PgDn: down)",
-        _ => "",
-    }
-}
-
 /// Whether every word of `needle` (lower case) begins a word of `line`:
 /// "pin" finds "pins" and "pinned", not "typing"; keys like "/" or "?"
 /// match where they stand.
@@ -211,33 +133,6 @@ fn matches(line: &str, needle: &str) -> bool {
             word.starts_with(part) || word.trim_start_matches(['/', '@', ':']).starts_with(part)
         })
     })
-}
-
-/// A key as the help shows it: "Ctrl+K", "Alt+↑", "F2".
-pub fn key_label(key: &KeyEvent) -> String {
-    let mut label = String::new();
-    for (modifier, name) in [
-        (KeyModifiers::CONTROL, "Ctrl+"),
-        (KeyModifiers::ALT, "Alt+"),
-        (KeyModifiers::SHIFT, "Shift+"),
-    ] {
-        if key.modifiers.contains(modifier) {
-            label.push_str(name);
-        }
-    }
-    label.push_str(&match key.code {
-        KeyCode::Char(' ') => "Space".to_owned(),
-        KeyCode::Char(c) => c.to_uppercase().to_string(),
-        KeyCode::F(n) => format!("F{n}"),
-        KeyCode::Up => "↑".to_owned(),
-        KeyCode::Down => "↓".to_owned(),
-        KeyCode::Left => "←".to_owned(),
-        KeyCode::Right => "→".to_owned(),
-        KeyCode::PageUp => "PgUp".to_owned(),
-        KeyCode::PageDown => "PgDn".to_owned(),
-        other => format!("{other:?}"),
-    });
-    label
 }
 
 impl App {
@@ -256,27 +151,37 @@ impl App {
             keys: keys.to_owned(),
             what: what.to_owned(),
         };
-        let mut lines = vec![HelpLine::Section("Everywhere")];
-        lines.push(entry("Alt+H  ?  /help", "this help (? not while typing)"));
-        for (name, built_in) in crate::keys::ACTIONS {
-            let Some(built_in) = crate::keys::parse_key(built_in) else {
-                continue;
-            };
-            // With the keys the config adds for it.
-            let mut keys = key_label(&built_in);
-            for (own, stands_for) in &self.keymap {
-                if *stands_for == built_in {
-                    keys.push_str(&format!(" or {}", key_label(own)));
-                }
+        use crate::keys::{BINDINGS, Place};
+        let mut lines = Vec::new();
+        let keys_of = |lines: &mut Vec<HelpLine>, place: Place| {
+            for binding in BINDINGS.iter().filter(|binding| binding.place == place) {
+                let keys = self.keymap.label(binding.act);
+                let keys = if keys.is_empty() {
+                    "(no key)".to_owned()
+                } else {
+                    keys
+                };
+                lines.push(entry(&keys, binding.does));
             }
-            lines.push(entry(&keys, shortcut(name)));
-        }
+        };
+        lines.push(HelpLine::Section(Place::Everywhere.heading()));
+        keys_of(&mut lines, Place::Everywhere);
         lines.push(entry("Ctrl+C", "quit, as Ctrl+Q does"));
         lines.push(entry("Esc", "close a dialog"));
+        lines.push(entry(
+            "Alt+S  Keys",
+            "give any of these keys another, or none",
+        ));
+        for (place, fixed) in [
+            (Place::RoomList, ROOM_LIST),
+            (Place::Conversation, CONVERSATION),
+            (Place::Message, &[][..]),
+        ] {
+            lines.push(HelpLine::Section(place.heading()));
+            lines.extend(fixed.iter().map(|(keys, what)| entry(keys, what)));
+            keys_of(&mut lines, place);
+        }
         for (section, entries) in [
-            ("In the room list", ROOM_LIST),
-            ("In the conversation", CONVERSATION),
-            ("On the selected message", MESSAGE),
             ("In the message box", MESSAGE_BOX),
             ("In the room info", ROOM_INFO),
             ("In the emoji picker", EMOJI_PICKER),
@@ -361,10 +266,11 @@ mod tests {
     fn every_shortcut_command_and_message_action_is_in_the_help() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
         let help = text(&app);
-        for (name, _) in crate::keys::ACTIONS {
+        for binding in crate::keys::BINDINGS {
             assert!(
-                !shortcut(name).is_empty(),
-                "no help for the shortcut {name}"
+                help.contains(&format!("| {}\n", binding.does)),
+                "no help for the key {}",
+                binding.name
             );
         }
         for (name, _, _) in COMMANDS {
@@ -386,13 +292,16 @@ mod tests {
         app.state.prefs.long_messages = 1;
         assert!(crate::ui::can_expand(&app, &item));
         item.pinned = false;
-        let message: Vec<&str> = MESSAGE.iter().map(|(key, _)| *key).collect();
+        // Each with its key on the selected message, so in the help there.
         for action in app.message_actions(&item) {
-            assert!(
-                message.contains(&action.key.to_string().as_str()),
-                "{} is not in the help",
-                action.key
+            let binding = crate::keys::binding(action.act);
+            assert_eq!(
+                binding.place,
+                crate::keys::Place::Message,
+                "{}",
+                binding.name
             );
+            assert!(action.key.is_some(), "{} has no key", binding.name);
         }
     }
 
@@ -406,6 +315,7 @@ mod tests {
             "/verify [who] |",
             "U | only unread",
             "Ctrl+C | quit",
+            "Alt+H  F1 | this help",
             "Shift+Enter",
         ] {
             assert!(help.contains(wanted), "{wanted} is not in the help");
@@ -413,12 +323,23 @@ mod tests {
     }
 
     #[test]
-    fn own_bindings_show_next_to_the_built_in_key() {
+    fn own_keys_show_in_place_of_the_built_in_ones() {
+        use crate::config::Keys;
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        let config = std::collections::BTreeMap::from([("search".to_owned(), "alt+x".to_owned())]);
-        app.keymap = crate::keys::keymap(&config).0;
-        assert!(text(&app).contains("Ctrl+F or Alt+X | search messages"));
-        assert!(text(&app).contains("Alt+S | settings"));
+        let config = std::collections::BTreeMap::from([
+            ("search".to_owned(), Keys::One("alt+x".to_owned())),
+            ("theme".to_owned(), Keys::One(String::new())),
+            (
+                "reply".to_owned(),
+                Keys::Several(vec!["r".into(), "R".into()]),
+            ),
+        ]);
+        app.keymap = crate::keys::Keymap::of(&config).0;
+        let help = text(&app);
+        assert!(help.contains("Alt+X | search messages"), "{help}");
+        assert!(help.contains("Alt+S  F2 | settings"));
+        assert!(help.contains("(no key) | the next theme"));
+        assert!(help.contains("r  R | reply"));
     }
 
     #[test]

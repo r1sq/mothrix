@@ -22,13 +22,14 @@ use conversation::{Options, wrap};
 use crate::{
     app::{
         AccountsDialog, App, Badge, Bar, BarAction, CELL_WIDTH, Compose, EmojiPicker, Focus,
-        Forward, GridRow, Hit, HitAction, Overlay, PickFor, RecoveryKey, ResetPrompt, RoomInfo,
-        RoomMenu, Search, SectionEdit, SectionManager, SectionPicker, Setting, SettingsDialog,
-        SidebarRow, SpellLanguages, TextSelect,
+        Forward, GridRow, Hit, HitAction, KeysDialog, Overlay, PickFor, RecoveryKey, ResetPrompt,
+        RoomInfo, RoomMenu, Search, SectionEdit, SectionManager, SectionPicker, Setting,
+        SettingsDialog, SidebarRow, SpellLanguages, TextSelect,
     },
     codeblock::{self, Segment},
     inline,
     input::Input,
+    keys::Act,
     matrix::SyncStatus,
     model::{Item, ItemKind, Poll, VerifyState},
     pictures::{Drawn, Placement},
@@ -242,6 +243,7 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::FormatMenu(menu) => draw_format_menu(frame, app, area, menu),
             Overlay::TextSelect(select) => draw_text_select(frame, app, area, &select),
             Overlay::SpellLanguages(list) => draw_spell_languages(frame, app, area, &list),
+            Overlay::Keys(dialog) => draw_keys(frame, app, area, &dialog),
             Overlay::RoomSettings(dialog) => draw_room_settings(frame, app, area, &dialog),
             Overlay::EditHistory(dialog) => draw_edit_history(frame, app, area, &dialog),
         }
@@ -595,7 +597,10 @@ fn bar_buttons(app: &App) -> (Option<&'static str>, Vec<(String, BarAction)>) {
             let mut buttons: Vec<(String, BarAction)> = app
                 .message_actions(item)
                 .into_iter()
-                .map(|offer| (format!("{} {}", offer.key, offer.label), offer.action))
+                .map(|offer| match offer.key {
+                    Some(key) => (format!("{key} {}", offer.label), offer.action),
+                    None => (offer.label.to_owned(), offer.action),
+                })
                 .collect();
             buttons.push(("Esc Close".to_owned(), BarAction::Cancel));
             (None, buttons)
@@ -824,7 +829,10 @@ fn draw_timeline(frame: &mut Frame, app: &mut App, area: Rect) {
             ))
             .alignment(Alignment::Center),
             Line::from(Span::styled(
-                "click it, or use ↑ ↓ and Enter · Ctrl+K to search",
+                match app.keymap.short(Act::FindRoom) {
+                    Some(key) => format!("click it, or use ↑ ↓ and Enter · {key} to search"),
+                    None => "click it, or use ↑ ↓ and Enter".to_owned(),
+                },
                 Style::new().fg(theme.dim),
             ))
             .alignment(Alignment::Center),
@@ -1652,18 +1660,12 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
     let left_width: usize = left.iter().map(|span| span.content.width()).sum();
     put(frame, Paragraph::new(Line::from(left)), area);
 
-    let hints = match app.focus {
-        Focus::Sidebar if app.state.accounts.len() > 1 => {
-            "↑↓ Enter open · a account · U unread · p pin · s sort · z fold · m mix · "
-        }
-        Focus::Sidebar => {
-            "↑↓ Enter open · U unread · p pin · s sort · z fold · m mix · g section · "
-        }
-        Focus::Timeline => "↑↓ select · r reply · a react · c copy · e edit · d delete · ",
-        Focus::Composer => "Alt+Enter new line · ↑ select message · ^F search · Alt+S settings · ",
-        Focus::Panel => "↑↓ choose · m chat · s settings · Alt+Shift+←→ width · Esc back · ",
+    let hints = key_hints(app);
+    let hints = hints.as_str();
+    let theme_label = match app.keymap.short(Act::Theme) {
+        Some(key) => format!("{key} {} ", theme.name),
+        None => format!("{} ", theme.name),
     };
-    let theme_label = format!("^T {} ", theme.name);
     let search_label = " search ";
     let settings_label = " settings ";
     let buttons_width =
@@ -2351,6 +2353,166 @@ fn draw_spell_languages(frame: &mut Frame, app: &mut App, area: Rect, list: &Spe
             fit(
                 " Space choose · d download · Esc close",
                 usize::from(inner.width),
+            ),
+            dim,
+        )),
+        line_at(inner, inner.height.saturating_sub(1)),
+    );
+}
+
+/// The status bar's keys for the part that has them, with the keys they
+/// have now; one without a key is left out.
+fn key_hints(app: &App) -> String {
+    let fixed = |text: &str| Some(text.to_owned());
+    let key = |act: Act, what: &str| app.keymap.short(act).map(|key| format!("{key} {what}"));
+    let parts = match app.focus {
+        Focus::Sidebar => vec![
+            fixed("↑↓ Enter open"),
+            (app.state.accounts.len() > 1)
+                .then(|| key(Act::NextAccount, "account"))
+                .flatten(),
+            key(Act::UnreadView, "unread"),
+            key(Act::Pin, "pin"),
+            key(Act::Sort, "sort"),
+            key(Act::Fold, "fold"),
+            key(Act::Mix, "mix"),
+            (app.state.accounts.len() < 2)
+                .then(|| key(Act::ToSection, "section"))
+                .flatten(),
+        ],
+        Focus::Timeline => vec![
+            fixed("↑↓ select"),
+            key(Act::Reply, "reply"),
+            key(Act::React, "react"),
+            key(Act::Copy, "copy"),
+            key(Act::Edit, "edit"),
+            key(Act::Delete, "delete"),
+        ],
+        Focus::Composer => vec![
+            fixed("Alt+Enter new line"),
+            fixed("↑ select message"),
+            key(Act::Search, "search"),
+            key(Act::Settings, "settings"),
+        ],
+        Focus::Panel => vec![
+            fixed("↑↓ choose"),
+            fixed("m chat"),
+            fixed("s settings"),
+            key(Act::BorderRight, "width"),
+            fixed("Esc back"),
+        ],
+    };
+    let mut hints = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    hints.push_str(" · ");
+    hints
+}
+
+/// The keys dialog: each key that can be given elsewhere, under the
+/// heading of where it works, with the keys it has.
+fn draw_keys(frame: &mut Frame, app: &mut App, area: Rect, dialog_state: &KeysDialog) {
+    use crate::keys::BINDINGS;
+    let theme = app.theme;
+    let dim = Style::new().fg(theme.dim);
+    let height = area.height.saturating_sub(4).max(12);
+    let Some(inner) = dialog(frame, app, area, "Keys", 96, height) else {
+        return;
+    };
+    // The lines: a heading where the place changes, then its keys.
+    let mut lines: Vec<Option<usize>> = Vec::new();
+    let mut place = None;
+    for (at, binding) in BINDINGS.iter().enumerate() {
+        if place != Some(binding.place) {
+            place = Some(binding.place);
+            lines.push(None);
+        }
+        lines.push(Some(at));
+    }
+    let visible = usize::from(inner.height.saturating_sub(4)).max(1);
+    let cursor_line = lines
+        .iter()
+        .position(|line| *line == Some(dialog_state.cursor))
+        .unwrap_or(0);
+    let first = cursor_line.saturating_sub(visible - 1);
+    let width = usize::from(inner.width);
+    for (offset, (index, line)) in lines
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(visible)
+        .enumerate()
+    {
+        let rect = line_at(inner, offset as u16);
+        let Some(at) = line else {
+            // The heading of the place of the binding below it.
+            let heading = lines
+                .get(index + 1)
+                .copied()
+                .flatten()
+                .map(|at| BINDINGS[at].place.heading())
+                .unwrap_or_default();
+            put(
+                frame,
+                Paragraph::new(Span::styled(
+                    heading,
+                    Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
+                )),
+                rect,
+            );
+            continue;
+        };
+        let binding = &BINDINGS[*at];
+        let selected = *at == dialog_state.cursor;
+        let keys = if selected && dialog_state.listening.is_some() {
+            "press a key …".to_owned()
+        } else {
+            match app.keymap.label(binding.act) {
+                keys if keys.is_empty() => "(none)".to_owned(),
+                keys => keys,
+            }
+        };
+        let own = app.key_config.contains_key(binding.name);
+        let text = format!(
+            " {:<17}{} {:<22} {}",
+            binding.name,
+            if own { "*" } else { " " },
+            keys,
+            binding.does
+        );
+        let style = if selected {
+            Style::new().fg(theme.selection_fg).bg(theme.selection_bg)
+        } else {
+            Style::new()
+        };
+        put(
+            frame,
+            Paragraph::new(Span::styled(fit(&text, width), style)),
+            rect,
+        );
+        app.hits.push(Hit {
+            rect,
+            action: HitAction::KeyRow(*at),
+        });
+    }
+    let said = match (&dialog_state.listening, &dialog_state.said) {
+        (Some(crate::app::Listening::Besides), _) => "The key to add; Esc: none.".to_owned(),
+        (Some(_), _) => "The new key; Esc: keep the one it has.".to_owned(),
+        (None, Some(said)) => said.clone(),
+        (None, None) => "* your own".to_owned(),
+    };
+    put(
+        frame,
+        Paragraph::new(Span::styled(
+            fit(&format!(" {said}"), width),
+            Style::new().fg(theme.unread),
+        )),
+        line_at(inner, inner.height.saturating_sub(2)),
+    );
+    put(
+        frame,
+        Paragraph::new(Span::styled(
+            fit(
+                " Enter another key · + one more · Backspace none · d built in · Esc close",
+                width,
             ),
             dim,
         )),

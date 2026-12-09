@@ -35,6 +35,7 @@ pub enum Overlay {
     FormatMenu(FormatMenu),
     TextSelect(TextSelect),
     SpellLanguages(SpellLanguages),
+    Keys(KeysDialog),
     RoomSettings(RoomSettingsDialog),
     EditHistory(EditHistory),
 }
@@ -118,6 +119,7 @@ impl Overlay {
             | Self::FormatMenu(_)
             | Self::TextSelect(_)
             | Self::SpellLanguages(_)
+            | Self::Keys(_)
             | Self::RoomSettings(_)
             | Self::EditHistory(_) => {}
         }
@@ -182,6 +184,7 @@ overlay_kinds!(
     FormatMenu(FormatMenu),
     TextSelect(TextSelect),
     SpellLanguages(SpellLanguages),
+    Keys(KeysDialog),
     RoomSettings(RoomSettingsDialog),
     EditHistory(EditHistory),
 );
@@ -281,6 +284,7 @@ impl App {
             Overlay::FormatMenu(_) => |app, key, _| app.on_format_menu_key(key),
             Overlay::TextSelect(_) => |app, key, _| app.on_text_select_key(key),
             Overlay::SpellLanguages(_) => |app, key, _| app.on_spell_languages_key(key),
+            Overlay::Keys(_) => |app, key, _| app.on_keys_dialog_key(key),
             Overlay::RoomSettings(_) => App::on_room_settings_key,
             Overlay::EditHistory(_) => |app, key, _| app.on_edit_history_key(key),
         };
@@ -423,6 +427,7 @@ mod tests {
             FormatMenu::default().into(),
             TextSelect::new("some words").into(),
             SpellLanguages::new(&["en_US".to_owned()], &[]).into(),
+            KeysDialog::default().into(),
             RoomSettingsDialog {
                 room_id: "!a".into(),
                 settings: Default::default(),
@@ -457,6 +462,7 @@ mod tests {
                 | Overlay::FormatMenu(_)
                 | Overlay::TextSelect(_)
                 | Overlay::SpellLanguages(_)
+                | Overlay::Keys(_)
                 | Overlay::RoomSettings(_)
                 | Overlay::EditHistory(_) => {}
             }

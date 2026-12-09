@@ -33,6 +33,7 @@ mod emoji_picker;
 mod format_menu;
 mod help;
 mod info_panel;
+mod keys_dialog;
 mod overlay;
 mod room_settings;
 mod roominfo;
@@ -67,6 +68,7 @@ pub use dialogs::{
 
 pub use format_menu::FormatMenu;
 pub use help::{Help, HelpLine};
+pub use keys_dialog::{KeysDialog, Listening};
 pub use select_text::{Drag, ScreenText, TextSelect, rows as select_text_rows};
 pub use settings::Setting;
 pub use spell_languages::SpellLanguages;
@@ -260,6 +262,8 @@ pub enum HitAction {
     PollTemplate,
     /// Tick or untick the language in this row of the spelling languages.
     SpellLanguage(usize),
+    /// Wait for a new key for this row of the keys dialog.
+    KeyRow(usize),
     /// Start a `/file` line with path suggestions.
     FileTemplate,
     /// Open the emoji picker for the message box.
@@ -365,8 +369,11 @@ pub struct App {
     pub expanded: HashSet<String>,
     /// Which emoji the user takes most, for the reaction bar and `:`.
     pub emoji_usage: crate::emoji::Usage,
-    /// Key bindings from the config: (key chosen, built-in key).
-    pub keymap: Vec<(KeyEvent, KeyEvent)>,
+    /// What each key does: the built-in keys, or the config's own.
+    pub keymap: crate::keys::Keymap,
+    /// The config's `[keys]` as written, which the keys dialog changes
+    /// and the config file keeps.
+    pub key_config: std::collections::BTreeMap<String, crate::config::Keys>,
     /// The text we last told the room we were writing (empty: not writing).
     typing_told: String,
     /// The account whose room was told so.
@@ -491,7 +498,8 @@ impl App {
             theme,
             expanded: HashSet::new(),
             emoji_usage: crate::emoji::Usage::default(),
-            keymap: Vec::new(),
+            keymap: crate::keys::Keymap::default(),
+            key_config: std::collections::BTreeMap::new(),
             typing_told: String::new(),
             typing_account: 0,
             drafts: HashMap::new(),
@@ -1591,20 +1599,43 @@ impl App {
     }
 
     fn on_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
-        // A key bound in the config stands for the built-in one.
+        use crate::keys::{Act, Place};
         let key = crate::keys::as_meant(key);
-        let key = crate::keys::f_key_alias(crate::keys::translate(&self.keymap, key));
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+        // The keys dialog waiting for a key takes any.
+        if self.keys_dialog_listens() && !(ctrl && key.code == KeyCode::Char('c')) {
+            return self.on_keys_dialog_key(key);
+        }
+        // What the key does wherever no dialog takes it. Shift+Tab (and
+        // Shift with the key of switch_pane) goes round the other way.
+        let back = key.code == KeyCode::BackTab
+            || (key.modifiers.contains(KeyModifiers::SHIFT)
+                && self.keymap.act(Place::Everywhere, &key).is_none());
+        let unshifted = KeyEvent::new(
+            if key.code == KeyCode::BackTab {
+                KeyCode::Tab
+            } else {
+                key.code
+            },
+            key.modifiers - KeyModifiers::SHIFT,
+        );
+        let global = self.keymap.act(Place::Everywhere, &key).or_else(|| {
+            (back && self.keymap.is(Act::SwitchPane, &unshifted)).then_some(Act::SwitchPane)
+        });
 
         // An open dialog or popup gets the keys before anything else
         // (quitting still works).
-        let quitting = ctrl && matches!(key.code, KeyCode::Char('q' | 'c'));
+        let quitting = (ctrl && key.code == KeyCode::Char('c')) || global == Some(Act::Quit);
         // The help opens over any dialog, and closes again.
-        if alt && !ctrl && key.code == KeyCode::Char('h') {
+        if global == Some(Act::Help) {
             return self.toggle_help();
         }
         if !quitting && self.overlay_key(key, commands) {
+            return;
+        }
+        if ctrl && key.code == KeyCode::Char('c') {
+            self.should_quit = true;
             return;
         }
         // `?` is the help, except where it is typed.
@@ -1614,12 +1645,13 @@ impl App {
         if self.focus == Focus::Composer && !ctrl && !alt && self.on_mention_key(key) {
             return;
         }
-        // The panel's keys are the room info's, PageUp and Down too; Tab
-        // and the shortcuts with Ctrl or Alt are what they are everywhere.
+        // The panel's keys are the room info's, PageUp and Down too; going
+        // round and the shortcuts with Ctrl, Alt or an F key are what they
+        // are everywhere.
+        let shortcut = ctrl || alt || matches!(key.code, KeyCode::F(_));
         if self.focus == Focus::Panel
-            && !ctrl
-            && !alt
-            && !matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            && !(global.is_some() && shortcut)
+            && global != Some(Act::SwitchPane)
         {
             if self.panel_shown() {
                 return self.on_panel_key(key, commands);
@@ -1628,63 +1660,44 @@ impl App {
         }
 
         // Global shortcuts first.
-        match key.code {
-            KeyCode::Char('q' | 'c') if ctrl => {
-                self.should_quit = true;
-                return;
-            }
-            KeyCode::Char('k') if ctrl => {
+        let Some(act) = global else {
+            return self.on_focused_key(key, commands);
+        };
+        match act {
+            Act::Quit => self.should_quit = true,
+            Act::Help => self.toggle_help(),
+            Act::FindRoom => {
                 self.focus = Focus::Sidebar;
                 self.filtering = true;
                 self.filter.clear();
                 self.snap_cursor_to_filter();
-                return;
             }
-            KeyCode::Char('t') if ctrl => {
-                self.set_theme(theme::next_after(self.theme.name));
-                return;
-            }
-            KeyCode::Char('f') if ctrl => return self.open_search(""),
+            Act::Theme => self.set_theme(theme::next_after(self.theme.name)),
+            Act::Search => self.open_search(""),
             // Terminals paste only text themselves; ask the clipboard, which
             // may hold a picture.
-            KeyCode::Char('v') if ctrl => {
-                commands.push(Command::ClipboardPaste);
-                return;
-            }
-            KeyCode::Char('s') if alt => {
-                self.overlays.open(SettingsDialog::default());
-                return;
-            }
-            KeyCode::Char('a') if alt => return self.next_account_filter(),
-            KeyCode::Char('u') if alt => return self.toggle_unread_only(),
-            KeyCode::Char('e') if alt => {
-                self.open_emoji_picker(PickFor::Insert);
-                return;
-            }
-            KeyCode::Char('m') if alt => return self.open_format_menu_at_composer(),
-            KeyCode::Char('i') if alt => return self.toggle_info_panel(commands),
-            KeyCode::Left | KeyCode::Right
-                if alt && key.modifiers.contains(KeyModifiers::SHIFT) =>
-            {
-                return self.move_border(key.code == KeyCode::Right);
-            }
-            KeyCode::Up if alt => return self.open_neighbour(-1, commands),
-            KeyCode::Down if alt => return self.open_neighbour(1, commands),
-            KeyCode::PageUp => {
-                return self.scroll_by(self.viewport.page(), commands);
-            }
-            KeyCode::PageDown => {
-                return self.scroll_by(-self.viewport.page(), commands);
-            }
+            Act::Paste => commands.push(Command::ClipboardPaste),
+            Act::Settings => self.overlays.open(SettingsDialog::default()),
+            Act::Accounts => self.next_account_filter(),
+            Act::Unread => self.toggle_unread_only(),
+            Act::Emoji => self.open_emoji_picker(PickFor::Insert),
+            Act::Format => self.open_format_menu_at_composer(),
+            Act::RoomInfo => self.toggle_info_panel(commands),
+            Act::BorderLeft => self.move_border(false),
+            Act::BorderRight => self.move_border(true),
+            Act::PreviousRoom => self.open_neighbour(-1, commands),
+            Act::NextRoom => self.open_neighbour(1, commands),
+            Act::ScrollUp => self.scroll_by(self.viewport.page(), commands),
+            Act::ScrollDown => self.scroll_by(-self.viewport.page(), commands),
             // Round the parts: the room list, the message box, the panel
-            // where it is shown; Shift+Tab the other way.
-            KeyCode::Tab | KeyCode::BackTab => {
+            // where it is shown; with Shift the other way.
+            Act::SwitchPane => {
                 self.filtering = false;
                 let mut parts = vec![Focus::Sidebar, Focus::Composer];
                 if self.panel_shown() {
                     parts.push(Focus::Panel);
                 }
-                if key.code == KeyCode::BackTab {
+                if back {
                     parts.reverse();
                 }
                 let now = match self.focus {
@@ -1693,11 +1706,15 @@ impl App {
                 };
                 let at = parts.iter().position(|part| *part == now).unwrap_or(0);
                 self.focus = parts[(at + 1) % parts.len()];
-                return;
             }
+            // Keys of the room list and the conversation are never found
+            // everywhere.
             _ => {}
         }
+    }
 
+    /// A key that does nothing everywhere, to the part that has the keys.
+    fn on_focused_key(&mut self, key: KeyEvent, commands: &mut Vec<Command>) {
         match self.focus {
             Focus::Sidebar => self.on_sidebar_key(key, commands),
             Focus::Timeline => self.on_timeline_key(key, commands),
@@ -1740,33 +1757,45 @@ impl App {
                 }
             }
             _ if self.filtering && self.filter.edit(key) => self.snap_cursor_to_filter(),
-            KeyCode::Char('/') => {
+            KeyCode::Char('k') => self.move_cursor(-1),
+            KeyCode::Char('j') => self.move_cursor(1),
+            _ => {
+                if let Some(act) = self.keymap.act(crate::keys::Place::RoomList, &key) {
+                    self.on_room_list_act(act, commands);
+                }
+            }
+        }
+    }
+
+    /// What a key of the room list does.
+    fn on_room_list_act(&mut self, act: crate::keys::Act, commands: &mut Vec<Command>) {
+        use crate::keys::Act;
+        match act {
+            Act::Filter => {
                 self.filtering = true;
                 self.filter.clear();
                 self.snap_cursor_to_filter();
             }
-            KeyCode::Char('k') => self.move_cursor(-1),
-            KeyCode::Char('j') => self.move_cursor(1),
-            KeyCode::Char('<') => self.move_room_in_section(false),
-            KeyCode::Char('>') => self.move_room_in_section(true),
-            KeyCode::Char('K') => self.jump_section(-1),
-            KeyCode::Char('J') => self.jump_section(1),
-            KeyCode::Char('p') => {
+            Act::MoveUp => self.move_room_in_section(false),
+            Act::MoveDown => self.move_room_in_section(true),
+            Act::PreviousSection => self.jump_section(-1),
+            Act::NextSection => self.jump_section(1),
+            Act::Pin => {
                 if let Some(room_id) = self.room_under_cursor() {
                     self.toggle_pin(&room_id, commands);
                 }
             }
-            KeyCode::Char('l') => {
+            Act::LowPriority => {
                 if let Some(room_id) = self.room_under_cursor() {
                     self.toggle_low_priority(&room_id, commands);
                 }
             }
-            KeyCode::Char('s') => self.next_sort(),
-            KeyCode::Char('m') => self.toggle_mixed_list(),
-            KeyCode::Char('a') => self.next_account_filter(),
-            KeyCode::Char('U') => self.toggle_unread_only(),
+            Act::Sort => self.next_sort(),
+            Act::Mix => self.toggle_mixed_list(),
+            Act::NextAccount => self.next_account_filter(),
+            Act::UnreadView => self.toggle_unread_only(),
             // Notifications of the room: all, mentions only, muted.
-            KeyCode::Char('M') => {
+            Act::Notifications => {
                 let cursor = self.room_under_cursor();
                 if let Some(room) = self
                     .state
@@ -1782,15 +1811,15 @@ impl App {
                     self.notice = Some(format!("{}: {}.", room.name, room.notify.label()));
                 }
             }
-            KeyCode::Char('i') => {
+            Act::Info => {
                 if let Some(room_id) = self.room_under_cursor() {
                     self.show_room_info(room_id, commands);
                 }
             }
-            KeyCode::Char('g') => self.open_section_picker(),
-            KeyCode::Char('G') => self.open_section_manager(0),
-            KeyCode::Char('z') => self.fold_cursor_section(),
-            KeyCode::Char('Z') => {
+            Act::ToSection => self.open_section_picker(),
+            Act::Sections => self.open_section_manager(0),
+            Act::Fold => self.fold_cursor_section(),
+            Act::UnfoldAll => {
                 self.state.folded.clear();
                 self.state.config_dirty = true;
             }
@@ -1811,15 +1840,7 @@ impl App {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1, commands),
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1, commands),
-            KeyCode::End | KeyCode::Char('G') => {
-                self.viewport.follow_newest();
-                self.clear_selection();
-            }
             KeyCode::Esc => self.on_bar(BarAction::Cancel, commands),
-            KeyCode::Char('i') => {
-                self.clear_selection();
-                self.focus = Focus::Composer;
-            }
             KeyCode::Enter | KeyCode::Char('y') if self.bar == Bar::ConfirmDelete => {
                 self.on_bar(BarAction::ConfirmDelete, commands);
             }
@@ -1827,17 +1848,32 @@ impl App {
                 self.on_bar(BarAction::ConfirmEndPoll, commands);
             }
             KeyCode::Enter => self.on_bar(BarAction::Reply, commands),
-            KeyCode::Char('u') => self.jump_to_unread(),
-            KeyCode::Char(c) => {
-                if let Some(action) = self.message_action_for_key(c) {
-                    self.on_bar(action, commands);
-                } else if let Some(notice) = Self::unavailable_notice(c)
-                    && self.selected_item().is_some()
-                {
-                    self.notice = Some(notice.to_owned());
+            _ => {
+                use crate::keys::{Act, Place};
+                match self.keymap.act(Place::Conversation, &key) {
+                    Some(Act::Newest) => {
+                        self.viewport.follow_newest();
+                        self.clear_selection();
+                    }
+                    Some(Act::ToMessageBox) => {
+                        self.clear_selection();
+                        self.focus = Focus::Composer;
+                    }
+                    Some(Act::FirstUnread) => self.jump_to_unread(),
+                    _ => {
+                        let Some(act) = self.keymap.act(Place::Message, &key) else {
+                            return;
+                        };
+                        if let Some(action) = self.message_action_for(act) {
+                            self.on_bar(action, commands);
+                        } else if let Some(notice) = Self::unavailable_notice(act)
+                            && self.selected_item().is_some()
+                        {
+                            self.notice = Some(notice.to_owned());
+                        }
+                    }
                 }
             }
-            _ => {}
         }
     }
 
@@ -2340,6 +2376,7 @@ impl App {
             HitAction::CopyCode { event_id, index } => self.copy_code(&event_id, Some(index)),
             HitAction::ToggleExpand(event_id) => self.toggle_expand(&event_id),
             HitAction::SpellLanguage(row) => self.choose_language(row),
+            HitAction::KeyRow(row) => self.listen_for_key(row, Listening::Instead),
             HitAction::PollTemplate => {
                 self.composer.set("/poll Question? | Answer 1 | Answer 2");
                 self.focus = Focus::Composer;
@@ -3398,12 +3435,23 @@ mod tests {
     #[test]
     fn a_key_bound_in_the_config_does_what_the_built_in_one_does() {
         let mut app = chat();
-        let bound = [("search".to_owned(), "ctrl+s".to_owned())]
-            .into_iter()
-            .collect();
-        app.keymap = crate::keys::keymap(&bound).0;
+        let bound = [(
+            "search".to_owned(),
+            crate::config::Keys::One("ctrl+s".to_owned()),
+        )]
+        .into_iter()
+        .collect();
+        app.keymap = crate::keys::Keymap::of(&bound).0;
         app.on_event(ctrl('s'));
         assert!(app.overlays.is_open::<Search>());
+        app.overlays.close::<Search>();
+        // The built-in key no longer is.
+        app.on_event(ctrl('f'));
+        assert!(!app.overlays.is_open::<Search>());
+        // Ctrl+C quits wherever the keys are.
+        app.focus = Focus::Panel;
+        app.on_event(ctrl('c'));
+        assert!(app.should_quit);
     }
 
     #[test]

@@ -146,7 +146,8 @@ Inside mothrix (Alt+H or ? shows every key and command):
   Alt+I        the open room's info beside the conversation, or not
   Alt+Shift+Left/Right  move the room list's border (the room info's, in it);
                or drag a border with the mouse
-               (F1 to F6 still work for Alt+H, S, A, U, E, M)
+               (F1 to F6 still work for Alt+H, S, A, U, E, M;
+               other keys for any of these: Alt+S, Keys)
   PgUp/PgDn    scroll the conversation Ctrl+T        next colour theme
   Enter        open room / send        Ctrl+Q, Ctrl+C  quit
   room list    p pin, l low priority, s sort, i room info, M notifications,
@@ -748,10 +749,10 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
     theme::set_custom(themes);
     let (followed, followed_problems) = mothrix_core::theme_files::all();
     theme::set_followed(followed.iter().map(theme::Theme::from).collect());
-    let (keymap, key_problems) = keys::keymap(&config.keys);
+    // The keys themselves come with `apply`, below.
+    let (_, key_problems) = keys::Keymap::of(&config.keys);
     problems.extend(key_problems);
     let mut app = App::new(theme::THEMES[0], String::new());
-    app.keymap = keymap;
     app.updates = app::Updates::new(build(), update::public_key().is_some());
     // One line is all the status bar has.
     if let Some(first) = problems.first() {

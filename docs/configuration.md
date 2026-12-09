@@ -158,20 +158,50 @@ with a template of their own that writes a file there.
 
 ## Your own keys
 
-A second key for a shortcut; the built-in one stays:
+Every key in the help's lists of keys that are not fixed can get other
+keys, or none: in the settings (`Alt+S`, **Keys**: `Enter` and then the
+new key, `+` adds one, `Backspace` leaves it without, `d` gives it its
+built-in keys back), or here:
 
 ```toml
 [keys]
-search = "ctrl+s"
-settings = "f9"
+search = "ctrl+s"          # Ctrl+S in place of Ctrl+F
+reply = ["r", "R"]         # two keys
+theme = ""                 # none: Ctrl+T does nothing now
+pin_message = "P"          # a capital letter is a key of its own
 ```
 
-Shortcuts that can get another key: `quit`, `find_room`, `search`,
-`settings`, `accounts`, `unread`, `emoji`, `format`, `room_info`, `theme`, `paste`,
-`previous_room`, `next_room`, `switch_pane`, `scroll_up`. A key needs
-Ctrl or Alt, or is an F key, so that typing stays possible, and it must
-not be one that does something already: another shortcut's key, one that
-edits the text (`Ctrl+A`, `Ctrl+E`, `Ctrl+U`, `Ctrl+W`, `Ctrl+H`, `Ctrl+←`
-`→`, `Alt+←` `→`, `Alt+B`, `Alt+F`, `Alt+D`), `Alt+H` (help),
-`Ctrl+C` (quit) or `Alt+Enter` (a new line). A mistake in these entries
-is named in the status bar at the start.
+A key you give one is that one's alone: the built-in key it replaces does
+nothing any more (or is free for another), and a built-in key of another
+that does something where this one works is taken from it (the keys
+dialog says so; `find_room` has no key after `search = "ctrl+k"`). Where
+they work apart, the same key does two things: `p` pins a room in the
+room list and a message in the conversation.
+
+The names, by where they work (the keys dialog lists them with what they
+do):
+
+- everywhere: `help`, `quit`, `find_room`, `search`, `settings`,
+  `accounts`, `unread`, `emoji`, `format`, `room_info`, `theme`,
+  `paste`, `previous_room`, `next_room`, `switch_pane`, `scroll_up`,
+  `scroll_down`, `border_left`, `border_right`
+- in the room list: `filter`, `pin`, `low_priority`, `info`,
+  `notifications`, `unread_view`, `sort`, `move_up`, `move_down`,
+  `next_account`, `mix`, `to_section`, `sections`, `next_section`,
+  `previous_section`, `fold`, `unfold_all`
+- in the conversation: `newest`, `first_unread`, `to_message_box`
+- on the selected message: `reply`, `react`, `edit`, `delete`, `open`,
+  `copy`, `select_text`, `copy_code`, `expand`, `pin_message`, `forward`,
+  `thread`, `edits`
+
+Keys are written like `ctrl+k`, `alt+up`, `alt+shift+left`, `f5`,
+`pageup`, `tab`, `g`, `G` (or `shift+g`), `<`, `space`. One that works
+everywhere needs Ctrl or Alt, or is an F key (or `Tab`, `PgUp`, `PgDn`),
+so that typing stays possible, and is none that edits the text (`Ctrl+A`,
+`Ctrl+E`, `Ctrl+U`, `Ctrl+W`, `Ctrl+H`, `Ctrl+V` but for `paste`,
+`Ctrl+←` `→`, `Alt+←` `→`, `Alt+B`, `Alt+F`, `Alt+D`). These stay as they
+are: `Ctrl+C` (quit), `Alt+Enter` (a new line), `Shift+Tab` (round the
+other way), `?` (the help where nothing is typed), and in the room list
+and the conversation the arrows, `j` `k`, `Enter`, `Esc`, and the digits
+of the reaction row. A mistake in these entries is named in the status
+bar at the start.

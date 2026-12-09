@@ -8,7 +8,7 @@
 //! default; its row in the settings dialog is `app::Setting`.
 
 use crate::{app::App, theme};
-pub use mothrix_core::config::Config;
+pub use mothrix_core::config::{Config, Keys};
 
 /// What the terminal does with the config, beyond what `mothrix-core` does.
 pub trait ConfigExt {
@@ -36,14 +36,18 @@ impl ConfigExt for Config {
         app.pictures.set_mode(&app.state.prefs.images);
         app.state.sections = crate::sections::OwnSections::new(self.sections.clone());
         app.state.folded = crate::sidebar::Folds::new(self.folded.iter().cloned());
+        app.keymap = crate::keys::Keymap::of(&self.keys).0;
+        app.key_config = self.keys.clone();
     }
 
-    /// This config with the settings as they are now in `app`. What only
-    /// the file holds stays: key bindings, own themes, dictionaries, and
+    /// This config with the settings as they are now in `app`, the keys
+    /// too (the keys dialog). What only the file holds stays: own themes,
+    /// dictionaries, and
     /// what is known of accounts that are not running (`--profile`).
     fn updated(&self, app: &App) -> Config {
         Config {
             theme: app.theme.name.to_owned(),
+            keys: app.key_config.clone(),
             ..self.with_shown(app.state.shown())
         }
     }

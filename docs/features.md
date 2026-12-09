@@ -218,7 +218,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
   (`packaging/noctalia/`), matugen's, wallust's or pywal's through one of
   theirs
 - A help (`Alt+H`, `?` or `/help`) with every key and command, narrowed by
-  what you type, showing your own key bindings too
+  what you type, showing your own keys too
+- Your own keys: any shortcut, and the letters of the room list, the
+  conversation and the selected message, get other keys or none, in the
+  settings (**Keys**: press the new key) or the config file; a key given
+  to one is taken from what had it
 - A settings dialog (`Alt+S`) for theme, room order, pictures,
   notifications, spell checking, and the rest; it says which mothrix
   this is (the version, and the commit for a build that is not a

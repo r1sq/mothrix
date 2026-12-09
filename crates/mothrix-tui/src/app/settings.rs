@@ -23,6 +23,7 @@ pub enum Setting {
     UnreadView,
     RoomListWidth,
     InfoPanelWidth,
+    Keys,
     LongMessages,
     LanguageToolServer,
     LanguageToolLanguages,
@@ -43,7 +44,7 @@ const IMAGE_MODES: [&str; 5] = ["auto", "kitty", "sixel", "blocks", "off"];
 
 impl Setting {
     /// The rows in display order.
-    pub const ALL: [Setting; 24] = [
+    pub const ALL: [Setting; 25] = [
         Self::Theme,
         Self::RoomOrder,
         Self::Pictures,
@@ -56,6 +57,7 @@ impl Setting {
         Self::UnreadView,
         Self::RoomListWidth,
         Self::InfoPanelWidth,
+        Self::Keys,
         Self::LongMessages,
         Self::LanguageToolServer,
         Self::LanguageToolLanguages,
@@ -97,6 +99,7 @@ impl Setting {
             Self::UnreadView => "Unread view",
             Self::RoomListWidth => "Room list width",
             Self::InfoPanelWidth => "Room info beside",
+            Self::Keys => "Keys",
             Self::LongMessages => "Long messages",
             Self::LanguageToolServer => "LanguageTool server",
             Self::LanguageToolLanguages => "LanguageTool languages",
@@ -128,6 +131,7 @@ impl Setting {
                 Some(" Only for the paid service: the API key from your account.")
             }
             Self::Accounts => Some(" Add an account, give one a name of its own, or sign one out."),
+            Self::Keys => Some(" Enter: give any key another, or none."),
             Self::SpellLanguages => {
                 Some(" Enter: choose them, and get the dictionaries that are not installed.")
             }
@@ -247,6 +251,17 @@ impl App {
                     (false, _) => "off".to_owned(),
                     (true, true) => "on (no dictionary: see Spelling languages)".to_owned(),
                     (true, false) => format!("on ({})", self.spell_languages.join(", ")),
+                }
+            }
+            Setting::Keys => {
+                let own = crate::keys::BINDINGS
+                    .iter()
+                    .filter(|binding| self.key_config.contains_key(binding.name))
+                    .count();
+                match own {
+                    0 => "as built in".to_owned(),
+                    1 => "one of your own".to_owned(),
+                    own => format!("{own} of your own"),
                 }
             }
             Setting::SpellLanguages => {
@@ -404,6 +419,7 @@ impl App {
             }
             Setting::Accounts => return self.open_accounts(),
             Setting::SpellLanguages => return self.open_spell_languages(),
+            Setting::Keys => return self.open_keys(),
             Setting::LinkPreviews => {
                 self.state.prefs.link_previews = !self.state.prefs.link_previews;
                 self.ask_link_previews();
@@ -505,7 +521,7 @@ impl App {
             return;
         }
         let count = Setting::ALL.len();
-        if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::ALT) {
+        if self.keymap.is(crate::keys::Act::Settings, &key) {
             return self.overlays.close::<SettingsDialog>();
         }
         match key.code {
@@ -547,6 +563,7 @@ mod tests {
             match setting {
                 Setting::Accounts => assert!(app.overlays.is_open::<AccountsDialog>()),
                 Setting::SpellLanguages => assert!(app.overlays.is_open::<SpellLanguages>()),
+                Setting::Keys => assert!(app.overlays.is_open::<KeysDialog>()),
                 Setting::LanguageToolServer
                 | Setting::LanguageToolLanguages
                 | Setting::LanguageToolUser
