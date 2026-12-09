@@ -303,6 +303,191 @@ impl RoomSettings {
     }
 }
 
+/// One row of a room's settings as the app's screens show it: what it is
+/// now and what it may become, all in words, so that they only draw.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Row {
+    /// What a change names: "joining", "history", "encryption", or a
+    /// permission's name ("send", "ban", …).
+    pub key: String,
+    pub label: String,
+    /// What it is now.
+    pub value: String,
+    /// What it may be set to, the value it has among them; none where it
+    /// may not be changed.
+    pub choices: Vec<Choice>,
+    /// Said before a choice that cannot be undone.
+    pub warning: Option<String>,
+}
+
+/// A value a row may take: what a change sends, and its words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+impl RoomSettings {
+    /// Every row: who may join, who reads the history, encryption, then
+    /// each permission.
+    pub fn rows(&self) -> Vec<Row> {
+        let name = |value: &dyn erased::Named| value.name();
+        let mut rows = vec![
+            Row {
+                key: "joining".into(),
+                label: "Who may join".into(),
+                value: self.joining.label().into(),
+                choices: if self.may_change_joining() && Joining::CHOICES.contains(&self.joining) {
+                    Joining::CHOICES
+                        .iter()
+                        .map(|joining| Choice {
+                            value: name(joining),
+                            label: joining.label().into(),
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                warning: None,
+            },
+            Row {
+                key: "history".into(),
+                label: "Who can read the history".into(),
+                value: self.history.label().into(),
+                choices: if self.may_change_history() {
+                    History::CHOICES
+                        .iter()
+                        .map(|history| Choice {
+                            value: name(history),
+                            label: history.label().into(),
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                warning: None,
+            },
+            Row {
+                key: "encryption".into(),
+                label: "Encryption".into(),
+                value: if self.encrypted { "on" } else { "off" }.into(),
+                choices: if self.may_encrypt() {
+                    ["off", "on"]
+                        .iter()
+                        .map(|on| Choice {
+                            value: (*on).into(),
+                            label: (*on).into(),
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                warning: Some("Encryption cannot be turned off again.".into()),
+            },
+        ];
+        for permission in Permission::ALL {
+            let choices = self.permission_choices(permission);
+            rows.push(Row {
+                key: name(&permission),
+                label: permission.label().into(),
+                value: self.who(permission, self.level(permission)),
+                choices: if choices.len() > 1 {
+                    choices
+                        .iter()
+                        .map(|level| Choice {
+                            value: level.to_string(),
+                            label: self.who(permission, *level),
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                warning: None,
+            });
+        }
+        rows
+    }
+
+    /// The command that gives row `key` the value `value` in room
+    /// `room_id`, where that is one it may take; none for the value it has.
+    pub fn change(&self, room_id: &str, key: &str, value: &str) -> Option<crate::matrix::Command> {
+        use crate::matrix::Command;
+        let row = self.rows().into_iter().find(|row| row.key == key)?;
+        if !row.choices.iter().any(|choice| choice.value == value) {
+            return None;
+        }
+        let room_id = room_id.to_owned();
+        fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Option<T> {
+            serde_json::from_value(serde_json::Value::from(value)).ok()
+        }
+        match key {
+            "joining" => parse(value)
+                .filter(|joining| *joining != self.joining)
+                .map(|joining| Command::SetJoining { room_id, joining }),
+            "history" => parse(value)
+                .filter(|history| *history != self.history)
+                .map(|history| Command::SetHistory { room_id, history }),
+            "encryption" => {
+                (value == "on" && !self.encrypted).then_some(Command::EnableEncryption { room_id })
+            }
+            _ => {
+                let permission: Permission = parse(key)?;
+                let level: i64 = value.parse().ok()?;
+                (level != self.level(permission)).then_some(Command::SetPermission {
+                    room_id,
+                    permission,
+                    level,
+                })
+            }
+        }
+    }
+
+    /// What a member at `level` may be made by us, in words, with what
+    /// cannot be undone about each; none where we may not change it.
+    pub fn roles(&self, level: i64, own: bool) -> Vec<RoleChoice> {
+        let choices = self.role_choices(level, own);
+        if choices.len() < 2 {
+            return Vec::new();
+        }
+        choices
+            .into_iter()
+            .map(|choice| RoleChoice {
+                level: choice,
+                label: self.role_name(choice),
+                warning: (choice != level)
+                    .then(|| self.final_role(choice, own))
+                    .flatten()
+                    .map(str::to_owned),
+            })
+            .collect()
+    }
+}
+
+/// A role a member may be given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RoleChoice {
+    pub level: i64,
+    pub label: String,
+    /// Why it cannot be taken back, where it cannot.
+    pub warning: Option<String>,
+}
+
+/// The names the settings' values have in JSON ("invite", "send").
+mod erased {
+    pub trait Named {
+        fn name(&self) -> String;
+    }
+
+    impl<T: serde::Serialize> Named for T {
+        fn name(&self) -> String {
+            serde_json::to_value(self)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        }
+    }
+}
+
 /// The next of `choices` after `now` (before it, going back), round; the
 /// first where `now` is none of them.
 pub fn step<T: PartialEq + Copy>(choices: &[T], now: T, forward: bool) -> T {
@@ -354,6 +539,59 @@ mod tests {
         );
         assert!(admin.final_role(50, true).is_some());
         assert_eq!(admin.final_role(50, false), None);
+    }
+
+    #[test]
+    fn the_rows_say_in_words_what_may_be_changed_and_a_choice_becomes_a_command() {
+        use crate::matrix::Command;
+        let admin = settings(ADMIN);
+        let rows = admin.rows();
+        assert_eq!(rows.len(), 3 + Permission::ALL.len());
+        let joining = &rows[0];
+        assert_eq!(joining.value, "only who is invited");
+        assert_eq!(
+            joining
+                .choices
+                .iter()
+                .map(|c| c.value.as_str())
+                .collect::<Vec<_>>(),
+            ["invite", "knock", "public"]
+        );
+        let kick = rows.iter().find(|row| row.key == "kick").unwrap();
+        assert_eq!(kick.value, "moderators and up");
+        assert_eq!(kick.choices.len(), 3);
+        assert!(matches!(
+            admin.change("!r", "joining", "public"),
+            Some(Command::SetJoining { room_id, joining: Joining::Public }) if room_id == "!r"
+        ));
+        assert!(matches!(
+            admin.change("!r", "kick", "100"),
+            Some(Command::SetPermission {
+                permission: Permission::Kick,
+                level: 100,
+                ..
+            })
+        ));
+        assert!(matches!(
+            admin.change("!r", "encryption", "on"),
+            Some(Command::EnableEncryption { .. })
+        ));
+        // What it is already, or what is not offered: nothing.
+        assert!(admin.change("!r", "kick", "50").is_none());
+        assert!(admin.change("!r", "kick", "75").is_none());
+        assert!(admin.change("!r", "flying", "on").is_none());
+        // A moderator is shown the values, and offered none.
+        let moderator = settings(MODERATOR);
+        assert!(moderator.rows().iter().all(|row| row.choices.is_empty()));
+        assert!(moderator.change("!r", "joining", "public").is_none());
+        // Roles: what giving one means is said.
+        let roles = admin.roles(0, false);
+        assert_eq!(
+            roles.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
+            ["member", "moderator", "admin"]
+        );
+        assert!(roles[2].warning.is_some() && roles[1].warning.is_none());
+        assert!(admin.roles(100, false).is_empty());
     }
 
     #[test]

@@ -190,6 +190,45 @@ export interface RoomMember {
   invited: boolean;
 }
 
+/** A value a row of a room's settings may take. */
+export interface Choice {
+  value: string;
+  label: string;
+}
+
+/** A row of a room's settings: what it is, and what it may become (none
+ * where it may not be changed). Rust decides (room_settings.rs). */
+export interface SettingsRow {
+  key: string;
+  label: string;
+  value: string;
+  choices: Choice[];
+  /** Said before a choice that cannot be undone. */
+  warning: string | null;
+}
+
+export interface RoleChoice {
+  level: number;
+  label: string;
+  /** Why it cannot be taken back, where it cannot. */
+  warning: string | null;
+}
+
+/** A member's role, and what we may make them (none: we may not). */
+export interface MemberRole {
+  user_id: string;
+  role: string;
+  roles: RoleChoice[];
+}
+
+/** What may be done in a room beyond talking. */
+export interface Admin {
+  settings: SettingsRow[];
+  roles: MemberRole[];
+  /** Who is banned, to let back in. */
+  banned: RoomMember[];
+}
+
 export interface RoomDetails {
   room_id: string;
   name: string;
@@ -283,6 +322,8 @@ export function installRelease() {
 }
 export const searchHits = signal<{ query: string; hits: SearchHit[] } | null>(null);
 export const roomDetails = signal<RoomDetails | null>(null);
+/** What may be changed of the room in `roomDetails`. */
+export const roomAdmin = signal<Admin | null>(null);
 /** The message whose file was asked for (`openMedia`), until it came. */
 let mediaAsked: string | null = null;
 
@@ -436,6 +477,7 @@ function handle(event: Event) {
       break;
     case "room_details":
       roomDetails.set(event.details);
+      roomAdmin.set(event.admin ?? null);
       break;
     case "recovery_key":
       recoveryKey.set(event.key);

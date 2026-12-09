@@ -156,7 +156,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   ban or allow servers, upgrade the room, change permissions; the
   default role, the level of everyone without one of
   their own, which is only ever put back to member, never raised). What
-  you may not change is shown but not offered
+  you may not change is shown but not offered. The iPhone app's nsh screens
+  and the desktop GUI have the same in a room's info: a member's role and
+  banning from their menu, the banned to let back, and the settings as
+  rows whose choices Rust offers (`RoomSettings::rows`)
 - The earlier versions of an edited message (`h` on it)
 - `/room <name>` makes a new private (encrypted) room, `/dm <who>` starts
   a direct chat, `/join <#room:server>` joins one, `/invite <who>` invites

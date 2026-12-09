@@ -22,9 +22,12 @@ use mothrix_core::{
     emoji,
     matrix::{Command, PINNED_VIEW, Update},
     message::{self, Offered},
-    model::{Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, SearchHit, VerifyState},
+    model::{
+        Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, RoomMember, SearchHit, VerifyState,
+    },
     prefs::Prefs,
     room_list::Moved,
+    room_settings::{RoleChoice, RoomSettings, Row as SettingsRow},
     sections::OwnSections,
     sidebar::{Folds, Line},
     theme::{self, Palette},
@@ -116,6 +119,8 @@ pub enum Event {
     },
     RoomDetails {
         details: RoomDetails,
+        /// What may be changed of the room and its members, in words.
+        admin: Admin,
     },
     SignIn(SignIn),
     /// Who can be @-mentioned in the open room.
@@ -480,6 +485,27 @@ pub enum Action {
         room: String,
         user_id: String,
     },
+    Ban {
+        room: String,
+        user_id: String,
+    },
+    Unban {
+        room: String,
+        user_id: String,
+    },
+    /// Give a member another role: one of their `roles` in [`Admin`].
+    SetRole {
+        room: String,
+        user_id: String,
+        level: i64,
+    },
+    /// Give a row of the room's settings another value: one of its
+    /// `choices` in [`Admin`].
+    SetRoomSetting {
+        room: String,
+        key: String,
+        value: String,
+    },
     RenameRoom {
         room: String,
         name: String,
@@ -655,6 +681,10 @@ impl Action {
             | Self::RoomDetails { .. }
             | Self::Invite { .. }
             | Self::Kick { .. }
+            | Self::Ban { .. }
+            | Self::Unban { .. }
+            | Self::SetRole { .. }
+            | Self::SetRoomSetting { .. }
             | Self::RenameRoom { .. }
             | Self::SetTopic { .. }
             | Self::SetAvatar { .. }
@@ -753,6 +783,29 @@ pub struct View {
     themes: Vec<Palette>,
     /// The spelling languages, for tidying what is typed for LanguageTool.
     dictionaries: Vec<String>,
+    /// The settings of the rooms whose details came, by room key: what
+    /// a change of them is checked against.
+    room_settings: HashMap<String, RoomSettings>,
+}
+
+/// What may be done in a room beyond talking, as its info shows it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Admin {
+    /// Who may join, the history, encryption, each permission.
+    pub settings: Vec<SettingsRow>,
+    /// Each member's role, and what we may make them.
+    pub roles: Vec<MemberRole>,
+    /// Who is banned, to let back in (where we may ban).
+    pub banned: Vec<RoomMember>,
+}
+
+/// A member's role and what we may make them; no `roles` where we may
+/// not change it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MemberRole {
+    pub user_id: String,
+    pub role: String,
+    pub roles: Vec<RoleChoice>,
 }
 
 impl View {
@@ -784,12 +837,49 @@ impl View {
             effects: Vec::new(),
             later: Vec::new(),
             emoji_usage: emoji::Usage::default(),
+            room_settings: HashMap::new(),
         };
         // The app gets these with the snapshot.
         view.told.accounts = view.state.accounts.clone();
         view.told.lines = view.lines();
         view.told.settings = Some(view.settings());
         view
+    }
+
+    /// What may be done in the room of `details`: its settings' rows, the
+    /// members' roles (ours among them), who is banned.
+    fn admin(&self, details: &RoomDetails) -> Admin {
+        let settings = &details.settings;
+        let me = self
+            .state
+            .rooms
+            .iter()
+            .find(|room| room.id == details.room_id)
+            .and_then(|room| self.state.accounts.get(room.account))
+            .map(|account| account.user_id.as_str());
+        Admin {
+            settings: settings.rows(),
+            roles: details
+                .members
+                .iter()
+                .filter(|member| !member.banned && !member.invited)
+                .map(|member| MemberRole {
+                    user_id: member.user_id.clone(),
+                    role: settings.role_name(member.level),
+                    roles: settings.roles(member.level, Some(member.user_id.as_str()) == me),
+                })
+                .collect(),
+            banned: if details.can_ban {
+                details
+                    .members
+                    .iter()
+                    .filter(|member| member.banned)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -1328,6 +1418,39 @@ impl View {
                     user_id,
                 }];
             }
+            Action::Ban { room, user_id } => {
+                return vec![Command::Ban {
+                    room_id: room,
+                    user_id,
+                }];
+            }
+            Action::Unban { room, user_id } => {
+                return vec![Command::Unban {
+                    room_id: room,
+                    user_id,
+                }];
+            }
+            Action::SetRole {
+                room,
+                user_id,
+                level,
+            } => {
+                return vec![Command::SetRole {
+                    room_id: room,
+                    user_id,
+                    level,
+                }];
+            }
+            Action::SetRoomSetting { room, key, value } => {
+                let change = self
+                    .room_settings
+                    .get(&room)
+                    .and_then(|settings| settings.change(&room, &key, &value));
+                match change {
+                    Some(command) => return vec![command],
+                    None => self.notice("That cannot be set here.".to_owned()),
+                }
+            }
             Action::RenameRoom { room, name } => {
                 return vec![Command::SetRoomName {
                     room_id: room,
@@ -1786,11 +1909,14 @@ impl Frontend for View {
             Update::RoomDetails(mut details) => {
                 details.name = shown(&details.name);
                 details.topic = shown(&details.topic);
-                details.members.retain(|member| !member.banned);
                 for member in &mut details.members {
                     member.name = shown(&member.name);
                 }
-                self.events.push(Event::RoomDetails { details })
+                let admin = self.admin(&details);
+                details.members.retain(|member| !member.banned);
+                self.room_settings
+                    .insert(details.room_id.clone(), details.settings.clone());
+                self.events.push(Event::RoomDetails { details, admin })
             }
             Update::Notice(text) => self.notice(text),
             Update::SearchResults { query, mut hits } => {
@@ -2177,12 +2303,81 @@ mod tests {
             .take_events()
             .into_iter()
             .find_map(|event| match event {
-                Event::RoomDetails { details } => Some(details),
+                Event::RoomDetails { details, .. } => Some(details),
                 _ => None,
             });
         let details = told.expect("the details");
         assert_eq!(details.name, "Finance");
         assert_eq!(details.members, [member("Amy", false)]);
+    }
+
+    #[test]
+    fn an_admin_is_offered_the_rooms_settings_and_roles_and_a_choice_goes_out() {
+        use mothrix_core::model::{RoomDetails, RoomMember};
+        use mothrix_core::room_settings::{ADMIN, Level, Permission};
+        let mut view = view();
+        let levels = Permission::ALL
+            .into_iter()
+            .map(|permission| Level {
+                permission,
+                level: if permission == Permission::UsersDefault {
+                    0
+                } else {
+                    50
+                },
+            })
+            .collect();
+        let member = |id: &str, level, banned| RoomMember {
+            user_id: id.into(),
+            name: id.into(),
+            level,
+            banned,
+            ..RoomMember::default()
+        };
+        view.on_update(Update::RoomDetails(RoomDetails {
+            room_id: "!a".into(),
+            can_ban: true,
+            members: vec![member("@amy:x", 0, false), member("@ben:x", 0, true)],
+            settings: RoomSettings {
+                own_level: ADMIN,
+                levels,
+                ..RoomSettings::default()
+            },
+            ..RoomDetails::default()
+        }));
+        let admin = view
+            .take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::RoomDetails { admin, .. } => Some(admin),
+                _ => None,
+            })
+            .expect("the details");
+        assert_eq!(admin.banned.len(), 1);
+        assert_eq!(admin.roles.len(), 1);
+        assert_eq!(admin.roles[0].role, "member");
+        assert_eq!(admin.roles[0].roles.len(), 3);
+        let joining = &admin.settings[0];
+        assert_eq!(joining.key, "joining");
+        assert!(!joining.choices.is_empty());
+        let commands = view.act(Action::SetRoomSetting {
+            room: "!a".into(),
+            key: "joining".into(),
+            value: "public".into(),
+        });
+        assert!(matches!(&commands[..], [Command::SetJoining { room_id, .. }] if room_id == "!a"));
+        // Not one of the choices: nothing goes out, and it is said.
+        let commands = view.act(Action::SetRoomSetting {
+            room: "!a".into(),
+            key: "ban".into(),
+            value: "75".into(),
+        });
+        assert!(commands.is_empty());
+        let commands = view.act(Action::Unban {
+            room: "!a".into(),
+            user_id: "@ben:x".into(),
+        });
+        assert!(matches!(&commands[..], [Command::Unban { user_id, .. }] if user_id == "@ben:x"));
     }
 
     #[test]
@@ -2532,6 +2727,42 @@ mod tests {
                     }],
                     can_invite: true,
                     ..RoomDetails::default()
+                },
+                admin: Admin {
+                    settings: vec![SettingsRow {
+                        key: "joining".into(),
+                        label: "Who may join".into(),
+                        value: "only who is invited".into(),
+                        choices: vec![
+                            mothrix_core::room_settings::Choice {
+                                value: "invite".into(),
+                                label: "only who is invited".into(),
+                            },
+                            mothrix_core::room_settings::Choice {
+                                value: "public".into(),
+                                label: "anyone".into(),
+                            },
+                        ],
+                        warning: None,
+                    }],
+                    roles: vec![MemberRole {
+                        user_id: "@amy:example.org".into(),
+                        role: "admin".into(),
+                        roles: vec![RoleChoice {
+                            level: 50,
+                            label: "moderator".into(),
+                            warning: Some(
+                                "you cannot raise yourself again; only someone above you can"
+                                    .into(),
+                            ),
+                        }],
+                    }],
+                    banned: vec![mothrix_core::model::RoomMember {
+                        user_id: "@eve:example.org".into(),
+                        name: "Eve".into(),
+                        banned: true,
+                        ..Default::default()
+                    }],
                 },
             },
             Event::SignIn(SignIn {

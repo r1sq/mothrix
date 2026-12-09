@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // A room's info: its name, topic and members, and what can be done to it
-// (notifications, pinned messages, inviting, renaming, leaving). Rust
-// says what the user may do (`can_*`); this only offers it.
+// (notifications, pinned messages, inviting, renaming, leaving; members'
+// roles, removing, banning and letting back; the room's settings). Rust
+// says what the user may do (`can_*`, `roomAdmin`); this only offers it.
 
 import { effect, Scroll, Text, View } from "nsh";
 import { AlertDialog, Avatar } from "nsh/base";
-import { act, avatars, pickAvatar, room as roomOf, roomDetails, type RoomMember } from "./bridge";
+import {
+  act,
+  avatars,
+  pickAvatar,
+  room as roomOf,
+  roomAdmin,
+  roomDetails,
+  type MemberRole,
+  type RoomMember,
+  type SettingsRow,
+} from "./bridge";
 import { Page } from "./Page";
 import { Group, Row } from "./Settings";
 import { colorOf, header } from "./theme";
@@ -30,19 +41,66 @@ async function ask(title: string, placeholder: string, value = ""): Promise<stri
   return answer.action === "ok" ? (answer.value ?? "").trim() : null;
 }
 
-function Member(props: { member: RoomMember; room: string; canKick: boolean; last: boolean }) {
+/** Ask once more before what cannot be undone; true to go on. */
+async function sure(title: string, description: string, label: string): Promise<boolean> {
+  const answer = await AlertDialog.show({
+    title,
+    description,
+    actions: [
+      { id: "cancel", label: "Cancel", role: "cancel" },
+      { id: "ok", label, role: "destructive" },
+    ],
+  });
+  return answer.action === "ok";
+}
+
+/** Ask the room's details again, once the server had time to change them. */
+function again(room: string) {
+  setTimeout(() => act("room_details", { room }), 1500);
+}
+
+/** Another role for a member, from what Rust offers. */
+async function chooseRole(room: string, member: RoomMember, role: MemberRole) {
+  const answer = await AlertDialog.show({
+    title: `${member.name}: ${role.role}`,
+    presentation: "actionSheet",
+    actions: [
+      ...role.roles.map((choice) => ({ id: String(choice.level), label: choice.label })),
+      { id: "cancel", label: "Cancel", role: "cancel" as const },
+    ],
+  });
+  const choice = role.roles.find((choice) => String(choice.level) === answer.action);
+  if (!choice || choice.label === role.role) return;
+  if (choice.warning && !(await sure(`Make ${member.name} ${choice.label}?`, `${choice.warning}.`, "Do it"))) return;
+  act("set_role", { room, user_id: member.user_id, level: choice.level });
+  again(room);
+}
+
+function Member(props: { member: RoomMember; room: string; canKick: boolean; canBan: boolean; role?: MemberRole; last: boolean }) {
   const choose = async () => {
+    const role = props.role;
     const actions = [
       { id: "dm", label: "Message" },
       { id: "verify", label: "Verify" },
+      ...(role && role.roles.length ? [{ id: "role", label: `Role: ${role.role}…` }] : []),
       ...(props.canKick ? [{ id: "kick", label: "Remove from room", role: "destructive" as const }] : []),
+      ...(props.canBan ? [{ id: "ban", label: "Ban", role: "destructive" as const }] : []),
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ];
     const answer = await AlertDialog.show({ title: props.member.name, description: props.member.user_id, presentation: "actionSheet", actions });
     const account = roomOf(props.room)?.account ?? 0;
-    if (answer.action === "dm") act("start_dm", { account, user_id: props.member.user_id });
-    if (answer.action === "verify") act("verify_user", { user_id: props.member.user_id });
-    if (answer.action === "kick") act("kick", { room: props.room, user_id: props.member.user_id });
+    const user_id = props.member.user_id;
+    if (answer.action === "dm") act("start_dm", { account, user_id });
+    if (answer.action === "verify") act("verify_user", { user_id });
+    if (answer.action === "role" && role) await chooseRole(props.room, props.member, role);
+    if (answer.action === "kick") {
+      act("kick", { room: props.room, user_id });
+      again(props.room);
+    }
+    if (answer.action === "ban" && (await sure(`Ban ${props.member.name}?`, "They are removed and cannot come back until let back in.", "Ban"))) {
+      act("ban", { room: props.room, user_id });
+      again(props.room);
+    }
   };
   return (
     <View
@@ -65,6 +123,29 @@ function Member(props: { member: RoomMember; room: string; canKick: boolean; las
       </View>
       {props.member.role ? <Text class="text-[13px] text-muted-foreground">{props.member.role}</Text> : null}
     </View>
+  );
+}
+
+/** A row of the room's settings: a press offers its choices. */
+function Setting(props: { room: string; row: SettingsRow; last: boolean }) {
+  const change = async () => {
+    const row = props.row;
+    const answer = await AlertDialog.show({
+      title: row.label,
+      presentation: "actionSheet",
+      actions: [
+        ...row.choices.map((choice) => ({ id: choice.value, label: choice.label })),
+        { id: "cancel", label: "Cancel", role: "cancel" as const },
+      ],
+    });
+    const choice = row.choices.find((choice) => choice.value === answer.action);
+    if (!choice || choice.label === row.value) return;
+    if (row.warning && !(await sure(`${row.label}: ${choice.label}?`, row.warning, "Do it"))) return;
+    act("set_room_setting", { room: props.room, key: row.key, value: choice.value });
+    again(props.room);
+  };
+  return (
+    <Row label={props.row.label} value={props.row.value} onPress={props.row.choices.length ? change : undefined} last={props.last} />
   );
 }
 
@@ -95,6 +176,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
     }
   };
   const again = () => act("room_details", { room: props.room });
+  roomAdmin.set(null);
   const changePicture = () => pickAvatar({ room: props.room });
   return (
     <Page headerStyle={header()} title="Info" headerBackTitle="">
@@ -201,7 +283,44 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                 </Row>
               ) : null}
               {details.members.map((member, index) => (
-                <Member member={member} room={props.room} canKick={details.can_kick} last={index === details.members.length - 1} />
+                <Member
+                  member={member}
+                  room={props.room}
+                  canKick={details.can_kick}
+                  canBan={details.can_ban}
+                  role={roomAdmin()?.roles.find((role) => role.user_id === member.user_id)}
+                  last={index === details.members.length - 1}
+                />
+              ))}
+            </Group>
+          );
+        }}
+        {() => {
+          const banned = shown() ? roomAdmin()?.banned ?? [] : [];
+          if (!banned.length) return null;
+          return (
+            <Group title={`Banned (${banned.length})`} footer="A press lets them back: they may join again.">
+              {banned.map((member, index) => (
+                <Row
+                  label={member.name || member.user_id}
+                  value="let back"
+                  onPress={() => {
+                    act("unban", { room: props.room, user_id: member.user_id });
+                    again();
+                  }}
+                  last={index === banned.length - 1}
+                />
+              ))}
+            </Group>
+          );
+        }}
+        {() => {
+          const rows = shown() ? roomAdmin()?.settings ?? [] : [];
+          if (!rows.length) return null;
+          return (
+            <Group title="Settings" footer="Who may join, who can read the history, encryption, and which role may do what. What you may not change is shown as it is.">
+              {rows.map((row, index) => (
+                <Setting room={props.room} row={row} last={index === rows.length - 1} />
               ))}
             </Group>
           );

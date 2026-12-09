@@ -750,6 +750,49 @@
     "type": "recovery_key"
   },
   {
+    "admin": {
+      "banned": [
+        {
+          "banned": true,
+          "invited": false,
+          "level": 0,
+          "name": "Eve",
+          "role": "",
+          "user_id": "@eve:example.org"
+        }
+      ],
+      "roles": [
+        {
+          "role": "admin",
+          "roles": [
+            {
+              "label": "moderator",
+              "level": 50,
+              "warning": "you cannot raise yourself again; only someone above you can"
+            }
+          ],
+          "user_id": "@amy:example.org"
+        }
+      ],
+      "settings": [
+        {
+          "choices": [
+            {
+              "label": "only who is invited",
+              "value": "invite"
+            },
+            {
+              "label": "anyone",
+              "value": "public"
+            }
+          ],
+          "key": "joining",
+          "label": "Who may join",
+          "value": "only who is invited",
+          "warning": null
+        }
+      ]
+    },
     "details": {
       "alias": "#lunch:example.org",
       "can_ban": false,
