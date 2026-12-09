@@ -498,9 +498,9 @@ could only be tested here.
   room of an account on another server (`forward::carry` reads the file
   through the account that showed it and uploads it to the other one's
   server; a file already on that server stays where it is), the refusal to
-  forward an encrypted file into an unencrypted room, an update installed
-  for real (looking, downloading, the restart; needs a second release on
-  GitHub).
+  forward an encrypted file into an unencrypted room. An update was
+  installed for real on Linux (0.12.0 to 0.13.1, 2026-12-09: `/update`
+  and `mothrix update`); on Windows, and the desktop GUI's, not yet.
 - Notifications in kitty (OSC 99) were only tried in a pseudo-terminal
   that answered like kitty, not in kitty itself (its pictures were); inside tmux or screen
   they do not get through. Elsewhere a click on a notification does
