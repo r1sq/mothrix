@@ -3,6 +3,15 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.17.1
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Fixed
+
+- **A reply to an older message showed no quote at all**: when the message it answers was not among those loaded, its quote was taken out of the text and nothing was shown in its place. That message is now fetched, and the reply shows what it answers (seen with IServ's messenger, but true of every client).
+- **`mothrix events`**, for reporting what another client sends, now says how each message's text is built (its lines, which are quoted, its HTML tags) instead of only `<text>`, still without a word of it. `--limit` works after `--profile`, a room is taken by its whole name before one that only contains it (several of those are listed instead of one picked), and a room id is matched as it is written.
+
 ## 0.17.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
