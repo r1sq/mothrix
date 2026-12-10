@@ -5,9 +5,10 @@
 // same entries drawn as menu items: a right click opens it. A group with
 // `inline` (the quick reactions) is a row of its own.
 
-import { Text, View, type JSX } from "nsh";
+import { safeAreaInsets, Text, View, type JSX } from "nsh";
 import { ContextMenu, MenuItem, MenuSeparator, type MenuButtonItem } from "nsh/base";
 import { onDesktop } from "./bridge";
+import type { Entry } from "./rows";
 
 export function ItemMenu(props: {
   items: MenuButtonItem[];
@@ -50,6 +51,61 @@ export function ItemMenu(props: {
           item(entry)
         ),
       )}
+    </ContextMenu>
+  );
+}
+
+/** A message's menu. On the iPhone a sheet drawn here, not the system's
+ * menu (whose sections are one entry under the other): what can be done,
+ * then the favourite emoji in one row at the bottom, by the thumb, with
+ * "+" for all of them. On the desktop the menu of `ItemMenu`. */
+export function MessageMenu(props: { items: Entry[]; onSelect: (event: { id: string }) => void; trigger: JSX.Element }) {
+  if (onDesktop()) return <ItemMenu items={props.items} onSelect={props.onSelect} trigger={props.trigger} />;
+  const reacting = props.items.filter((entry) => entry.for === "react");
+  const quick = reacting.flatMap((entry) => (entry.inline ? (entry.items ?? []) : []));
+  const more = reacting.filter((entry) => !entry.inline);
+  const actions = props.items.filter((entry) => entry.for !== "react");
+  const insets = safeAreaInsets();
+  return (
+    <ContextMenu
+      trigger={props.trigger}
+      popupClass="rounded-t-3xl bg-card border-t border-border px-2 pt-2"
+      popupStyle={{ paddingBottom: Math.max(insets().bottom, 12) + 8 }}
+      backdropClass="bg-black/40"
+    >
+      {actions.map((entry) => (
+        <MenuItem
+          onSelect={() => props.onSelect({ id: entry.id })}
+          class="px-4 py-3 rounded-xl active:bg-accent focus:bg-accent"
+        >
+          <Text class={`text-[17px] ${entry.destructive ? "text-destructive" : "text-foreground"}`}>{entry.label}</Text>
+        </MenuItem>
+      ))}
+      {quick.length || more.length ? (
+        <View>
+          {actions.length ? <MenuSeparator class="h-px mx-3 my-1.5 bg-border" /> : null}
+          <View class="flex-row items-center justify-between px-2 py-1.5">
+            {quick.map((emoji) => (
+              <MenuItem
+                onSelect={() => props.onSelect({ id: emoji.id })}
+                accessibilityLabel={`React with ${emoji.label}`}
+                class="w-12 h-12 rounded-full items-center justify-center bg-muted active:bg-accent"
+              >
+                <Text class="text-[26px]">{emoji.label}</Text>
+              </MenuItem>
+            ))}
+            {more.map((entry) => (
+              <MenuItem
+                onSelect={() => props.onSelect({ id: entry.id })}
+                accessibilityLabel={entry.label}
+                class="w-12 h-12 rounded-full items-center justify-center bg-muted active:bg-accent"
+              >
+                <Text class="text-[24px] text-foreground">+</Text>
+              </MenuItem>
+            ))}
+          </View>
+        </View>
+      ) : null}
     </ContextMenu>
   );
 }

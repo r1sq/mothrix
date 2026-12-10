@@ -155,6 +155,10 @@ pub struct Prefs {
     /// Its width in columns (default 44).
     #[serde(default = "default_info_panel_width")]
     pub info_panel_width: u16,
+    /// The emoji a double tap on a message reacts with, on the iPhone.
+    /// Empty (the default): a double tap does nothing.
+    #[serde(default)]
+    pub double_tap_reaction: String,
 }
 
 fn default_avatars() -> String {
@@ -202,6 +206,7 @@ impl Prefs {
                 }),
             languagetool_url: self.languagetool_url.trim().to_owned(),
             proxy: self.proxy.trim().to_owned(),
+            double_tap_reaction: self.double_tap_reaction.trim().to_owned(),
             languagetool_username: self.languagetool_username.trim().to_owned(),
             languagetool_api_key: self.languagetool_api_key.trim().to_owned(),
             languagetool_languages: languagetool::parse_languages(
@@ -230,6 +235,13 @@ impl Prefs {
         let kept = serde_json::to_value(&changed).map_err(|error| error.to_string())?;
         if kept.get(name) != Some(&value) {
             return Err(wrong());
+        }
+        let reaction = &changed.double_tap_reaction;
+        if name == "double_tap_reaction"
+            && !reaction.is_empty()
+            && !crate::emoji::is_emoji(reaction)
+        {
+            return Err(format!("“{reaction}” is not one emoji."));
         }
         Ok(changed)
     }

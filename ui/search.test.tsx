@@ -44,3 +44,21 @@ test("a late answer of this room's search is not shown under all chats", async (
   await answer(everywhere, "in all chats");
   expect(app.shows("text:in all chats")).toBe(false);
 });
+
+test("the chats whose name has the words are listed above the messages, and one opens", async () => {
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(snapshot));
+  await app.waitFor("text:Info");
+  await app.press("text:Info");
+  await app.press("text:Search in this room");
+  await app.type("id:search", "o");
+  const asked = () => sent(app).filter((action) => action.type === "find_room" && action.query === "o");
+  // Asked as it is typed, before Return.
+  await app.waitUntil(() => asked().length > 0);
+  const room = snapshot.snapshot.rooms[snapshot.snapshot.rooms.length - 1];
+  await app.host.send("event", JSON.stringify({ type: "found_rooms", asked: asked()[0].asked, query: "o", rooms: [room.id] }));
+  await app.waitFor("text:Chats");
+  await app.press(`text:${room.name}`);
+  await app.waitUntil(() => sent(app).some((action) => action.type === "open"));
+  expect(sent(app).find((action) => action.type === "open").room).toBe(room.id);
+});

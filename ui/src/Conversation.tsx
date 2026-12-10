@@ -34,6 +34,7 @@ import {
   favourites,
   items,
   linkPreviews,
+  onDesktop,
   opened,
   openMedia,
   openPinned,
@@ -50,7 +51,7 @@ import {
   type Reaction,
 } from "./bridge";
 import { Composer, type Mode } from "./composer";
-import { ItemMenu } from "./Menu";
+import { MessageMenu } from "./Menu";
 import { chosen, endPoll, rowOf, type Badges, type Does, type Question, type Row } from "./rows";
 import { MessageBox } from "./MessageBox";
 import { Page } from "./Page";
@@ -427,6 +428,28 @@ function Line(props: { row: Row; text: string }) {
   );
 }
 
+/** Two taps on the same message within this long (milliseconds) are a
+ * double tap. */
+const DOUBLE_TAP_MS = 350;
+let lastTap: { id: string; at: number } | null = null;
+
+/** `body` taking a double tap on the iPhone, where one can react to `m`.
+ * What it does is read at the tap: a row is drawn once, and the setting
+ * may have changed since. */
+function tappable(body: JSX.Element, m: Message, picture: string | undefined, run: (does: Does) => void): JSX.Element {
+  const doubleTap = () => String(settings()?.prefs?.double_tap_reaction ?? "");
+  if (onDesktop() || !rowOf(m, { picture, favourites: [], doubleTap: "?" }).doubleTap) return body;
+  const tapped = () => {
+    const now = Date.now();
+    const double = lastTap?.id === m.event_id && now - lastTap.at < DOUBLE_TAP_MS;
+    // A third tap starts over.
+    lastTap = double ? null : { id: m.event_id, at: now };
+    const does = double ? rowOf(m, { picture, favourites: [], doubleTap: doubleTap() }).doubleTap : null;
+    if (does) run(does);
+  };
+  return <View onPress={tapped}>{body}</View>;
+}
+
 /** A message as its row says (`rows.ts`): what it is, its menu, and the
  * reactions, read receipts and thread under it, for every kind alike. */
 function MessageRow(props: {
@@ -473,13 +496,13 @@ function MessageRow(props: {
         </Text>
       ) : null}
       {row.menu.length ? (
-        <ItemMenu
+        <MessageMenu
           items={row.menu}
           onSelect={({ id }) => {
             const does = chosen(row.menu, id);
             if (does) run(does);
           }}
-          trigger={body}
+          trigger={tappable(body, m, props.picture, run)}
         />
       ) : (
         body

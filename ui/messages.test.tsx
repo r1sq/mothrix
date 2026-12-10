@@ -3,8 +3,8 @@
 // What the conversation does as the terminal does: folding a long
 // message; formats and emoji in the message box. Rust's answers are
 // played by this test (the samples mothrix-ffi writes, changed a little).
-// The message's own menu (earlier versions, select text, copy code) is the
-// system's on the iPhone, which the headless engine does not open.
+// The message's menu is drawn here (a sheet on the iPhone), with the
+// favourite emoji in a row at its bottom.
 
 import { expect, open, test } from "nsh/test";
 import snapshot from "../ios/MothrixTests/Fixtures/snapshot.json";
@@ -249,4 +249,32 @@ test("an emoji picked for a thread's box goes there, after the room's box gave u
   await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: null, items: snapshot.snapshot.items }));
   await app.waitFor("text:Yes!");
   expect(app.value("id:composer") ?? "").toBe("");
+});
+
+test("a held message offers its favourite emoji in a row, and one reacts", async () => {
+  const app = await started();
+  await app.longPress("text:Yes!");
+  await app.waitFor("label:React with 🎉");
+  await app.press("label:React with 🎉");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "react"));
+  const reacted = sent(app).find((action) => action.type === "react");
+  expect([reacted.event_id, reacted.key]).toEqual(["$2", "🎉"]);
+});
+
+test("a double tap reacts with the emoji the settings name, once one is", async () => {
+  const app = await started();
+  // None set yet: nothing.
+  await app.press("text:Yes!");
+  await app.press("text:Yes!");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(sent(app).filter((action) => action.type === "react").length).toBe(0);
+  const told = JSON.parse(JSON.stringify(snapshot));
+  told.snapshot.settings.prefs.double_tap_reaction = "❤️";
+  await app.host.send("event", JSON.stringify({ type: "settings", ...told.snapshot.settings }));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await app.press("text:Yes!");
+  await app.press("text:Yes!");
+  await app.waitUntil(() => sent(app).some((action) => action.type === "react"));
+  const reacted = sent(app).find((action) => action.type === "react");
+  expect([reacted.event_id, reacted.key]).toEqual(["$2", "❤️"]);
 });

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // Searching messages: in the open room or in all chats. A hit opens its
-// room, scrolled to it (Rust's `show_hit`, then `reveal`).
+// room, scrolled to it (Rust's `show_hit`, then `reveal`). Above them the
+// chats whose name has what is typed, as "Find a room" finds them (also
+// those the unread view leaves out), found as it is typed.
 
 import { computed, effect, List, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
@@ -69,9 +71,18 @@ export function FindRoom(props: { onDone: () => void }) {
   );
 }
 
+/** How many chats found by name the search page lists above the messages. */
+const CHATS_FOUND = 6;
+
 export function SearchPage(props: { everywhere: boolean }) {
   const everywhere = signal(props.everywhere || !openRoom());
   const query = signal("");
+  effect(() => {
+    const now = query().trim();
+    untracked(() => (now ? ask("find_room", { query: now }) : apply({ type: "forget", kind: "find_room", by: "" })));
+  });
+  const chats = computed(() => (query().trim() ? foundRoomList().slice(0, CHATS_FOUND) : []));
+  const several = () => accounts().length > 1;
   // A new page: what an earlier one found is not shown.
   apply({ type: "forget", kind: "search", by: "" });
   // Each search is a question of its own: the answer to one before (other
@@ -99,7 +110,7 @@ export function SearchPage(props: { everywhere: boolean }) {
           <Input
             testID="search"
             autoFocus
-            placeholder="Search messages"
+            placeholder="Search chats and messages"
             returnKeyType="search"
             submitBehavior="submit"
             autoCapitalize="none"
@@ -116,6 +127,26 @@ export function SearchPage(props: { everywhere: boolean }) {
             ) : null
           }
         </View>
+        {() =>
+          chats().length ? (
+            <View class="pb-1">
+              <Text class="px-4 pt-2 pb-1 text-[13px] font-semibold text-muted-foreground">Chats</Text>
+              {chats().map((room) => (
+                <View
+                  role="button"
+                  onPress={() => act("open", { room: room.id })}
+                  class="flex-row items-center gap-2 px-4 py-3 border-b border-border/60 active:bg-accent hover:bg-accent"
+                >
+                  <Text class="flex-1 text-[16px] text-foreground line-clamp-1">{room.name}</Text>
+                  {several() ? <Text class="text-[13px] text-muted-foreground">{accounts()[room.account]?.label ?? ""}</Text> : null}
+                </View>
+              ))}
+              {searchHits()?.hits.length ? (
+                <Text class="px-4 pt-4 pb-1 text-[13px] font-semibold text-muted-foreground">Messages</Text>
+              ) : null}
+            </View>
+          ) : null
+        }
         <List
           each={searchHits()?.hits ?? []}
           class="flex-1"
@@ -125,7 +156,9 @@ export function SearchPage(props: { everywhere: boolean }) {
           empty={
             <View class="items-center p-10">
               <Text class="text-muted-foreground text-center">
-                {searchHits() ? `Nothing found for “${searchHits()!.query}”.` : "Return searches."}
+                {searchHits()
+                  ? `No messages found for “${searchHits()!.query}”.`
+                  : "Return searches the messages."}
               </Text>
             </View>
           }

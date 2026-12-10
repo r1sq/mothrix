@@ -4,7 +4,8 @@
 // list with a large title, avatars and unread badges; what is done from
 // it sits in a bar at the bottom, where the thumb is.
 
-import { Canvas, computed, List, Path2D, safeAreaInsets, Text, View } from "nsh";
+import { Canvas, computed, Image, List, Path2D, safeAreaInsets, Text, View } from "nsh";
+import moth from "../assets/moth.png";
 import { AlertDialog, Avatar } from "nsh/base";
 import { ask } from "./Ask";
 import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line, type Room } from "./bridge";
@@ -440,11 +441,22 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
   });
   const unreadOnly = () => settings()?.unread_only ?? false;
   return (
-    <Page title="mothrix" headerLargeTitle root>
+    <Page
+      title="mothrix"
+      headerLargeTitle
+      root
+      // The moth beside the title, in the bar that stays (the desktop's
+      // window has it as its icon).
+      headerLeft={<Image src={moth} accessibilityLabel="mothrix" style={{ width: 30, height: 30 }} />}
+    >
       <View class="flex-1 bg-background">
+      {/* The moth, faded, behind the list, above the bar at the bottom. */}
+      <View class="absolute left-0 right-0 items-center" style={{ bottom: 120, pointerEvents: "none" }}>
+        <Image src={moth} style={{ width: 240, height: 240, opacity: 0.07 }} />
+      </View>
       <List
         each={shown()}
-        class="flex-1 bg-background"
+        class="flex-1"
         contentStyle={{ paddingBottom: 110 }}
         estimatedItemSize={64}
         header={accountLine}

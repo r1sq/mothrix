@@ -8346,6 +8346,7 @@
       "account_filter": null,
       "prefs": {
         "avatars": "pictures",
+        "double_tap_reaction": "",
         "images": "auto",
         "info_panel": false,
         "info_panel_width": 44,
@@ -8567,6 +8568,18 @@
           "note": "Your server fetches the pages, so it learns the links (also from encrypted rooms).",
           "on": false,
           "value": "off"
+        },
+        {
+          "group": "Messages",
+          "key": "double_tap_reaction",
+          "kind": "text",
+          "label": "Double tap reacts with",
+          "list": false,
+          "note": "An emoji, like 👍: a double tap on a message reacts with it (again: takes it back).",
+          "placeholder": "👍",
+          "secret": false,
+          "text": "",
+          "value": "nothing"
         },
         {
           "group": "Notifications",

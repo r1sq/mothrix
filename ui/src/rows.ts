@@ -102,6 +102,9 @@ export interface Row {
   thread: ThreadLine | null;
   /** Its menu, in order; empty where nothing can be done to it. */
   menu: Entry[];
+  /** What a double tap on it does (the reaction the preferences name),
+   * null where it does nothing. */
+  doubleTap: Does | null;
 }
 
 /** What of `can` is no menu entry: what the row itself offers (a poll's
@@ -116,6 +119,9 @@ const QUICK_REACTIONS = 6;
 export interface Seen {
   picture?: string;
   favourites: readonly string[];
+  /** The emoji a double tap reacts with (`double_tap_reaction`); empty
+   * or none: a double tap does nothing. */
+  doubleTap?: string;
 }
 
 /** The row `m` is. */
@@ -141,6 +147,11 @@ export function rowOf(m: Message, seen: Seen): Row {
           }
         : null,
     menu: menuOf(m, seen.favourites),
+    // Words and files only: a picture opens at the first tap.
+    doubleTap:
+      seen.doubleTap && m.can.react && shapeOf(m, seen.picture).kind === "bubble"
+        ? { type: "react", key: seen.doubleTap }
+        : null,
   };
 }
 

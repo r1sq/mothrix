@@ -175,6 +175,13 @@ pub const DEFS: &[Def] = &[
         EVERYWHERE,
     ),
     def(
+        "double_tap_reaction",
+        "Double tap reacts with",
+        Some("An emoji, like 👍: a double tap on a message reacts with it (again: takes it back)."),
+        MESSAGES,
+        &[Iphone],
+    ),
+    def(
         "notifications",
         "Notifications",
         None,
@@ -500,6 +507,7 @@ fn row(def: &Def, prefs: &Prefs, sections: &[Section]) -> PrefRow {
             "not sent",
         ),
         "link_previews" => switch(prefs.link_previews, "shown", "off"),
+        "double_tap_reaction" => text(&prefs.double_tap_reaction, "nothing", "👍"),
         "notifications" => switch(prefs.notifications, "on", "off"),
         "notification_text" => yes_no(prefs.notification_text, "the message", "only the room"),
         "spellcheck" => switch(prefs.spellcheck, "on", "off"),
@@ -735,7 +743,12 @@ mod tests {
                         );
                     }
                     Kind::Text { secret, list, .. } => {
-                        let typed = if *list { "de-DE, en-US" } else { "typed" };
+                        let typed = match key {
+                            _ if *list => "de-DE, en-US",
+                            // An emoji, or nothing.
+                            "double_tap_reaction" => "👍",
+                            _ => "typed",
+                        };
                         let prefs = change(&Prefs::default(), key, Value::from(typed)).unwrap();
                         let after = now(&prefs);
                         let Kind::Text { text, .. } = after.kind else {
@@ -750,6 +763,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_double_tap_reacts_with_one_emoji_or_nothing() {
+        let prefs = change(&Prefs::default(), "double_tap_reaction", "❤️".into()).unwrap();
+        assert_eq!(prefs.double_tap_reaction, "❤️");
+        assert!(change(&prefs, "double_tap_reaction", "love".into()).is_err());
+        assert!(change(&prefs, "double_tap_reaction", "👍👍".into()).is_err());
+        let off = change(&prefs, "double_tap_reaction", "".into()).unwrap();
+        assert_eq!(off.double_tap_reaction, "");
+        assert_eq!(Prefs::default().double_tap_reaction, "");
     }
 
     #[test]

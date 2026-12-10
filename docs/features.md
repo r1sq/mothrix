@@ -66,6 +66,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
   as one only with it; other clients take it off. A click on a reply's
   quote, or `g` on the reply, goes to the message it answers, loading
   older messages until it is there
+- On the iPhone a double tap on a message reacts with an emoji of your
+  choice (settings, Messages: "Double tap reacts with"; off until one is
+  set); again, it takes the reaction back. Holding a message opens a
+  sheet: what can be done to it, and the favourite emoji in a row at the
+  bottom ("+" for all of them)
 - Who reacted and who has read up to where, under a message (or only how
   many have read it, for large rooms); who is writing right now (both can
   be switched off, as can telling others that you write)
@@ -180,7 +185,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - `Ctrl+F` or the `search` button: in the open chat or in all chats;
   `Enter` on a result jumps to the message. It searches what this device
   has loaded (encrypted rooms included) plus the server's search for
-  unencrypted history
+  unencrypted history. On the iPhone the search lists the chats whose
+  name has the words too, as they are typed (also those the unread view
+  leaves out)
 
 ## Rooms and people
 
@@ -319,6 +326,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   LanguageTool's findings in amber, as the terminal does, and a bar
   above it offers their corrections and "Ignore" (the word at the
   cursor first); Enter sends, Shift+Enter is a new line
+- The moth is in the iPhone app's room list: small in the bar at the top,
+  faded behind the rooms (and there on the desktop too)
 - Updates itself: the release files from GitHub look for a new release
   daily and install it on `/update` (or `mothrix update`), checked against
   a signature; packages leave it to the package manager

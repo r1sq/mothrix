@@ -142,3 +142,16 @@ test("who read a message and who is writing are shown as Rust says them", async 
   await app.host.send("event", JSON.stringify({ type: "typing", room, line: "" }));
   await app.waitUntil(() => !app.shows("text:Amy and 2 others are writing…"));
 });
+
+test("a double tap reacts with the chosen emoji, on words and files only", () => {
+  const heart = { ...seen, doubleTap: "❤️" };
+  expect(rowOf(text(), heart).doubleTap).toEqual({ type: "react", key: "❤️" });
+  // None chosen: nothing.
+  expect(rowOf(text(), seen).doubleTap).toBe(null);
+  // A picture opens at the first tap; a poll is voted in.
+  expect(rowOf(picture(), heart).doubleTap).toBe(null);
+  expect(rowOf(poll(), heart).doubleTap).toBe(null);
+  // Where no reaction can go.
+  expect(rowOf(unreadable(), heart).doubleTap).toBe(null);
+  expect(rowOf({ ...text(), can: { ...text().can, react: false } }, heart).doubleTap).toBe(null);
+});
