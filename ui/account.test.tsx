@@ -66,3 +66,14 @@ test("the identity is reset only when confirmed, with the password", async () =>
   const reset = sent(app).find((action) => action.type === "reset_identity");
   expect([reset.account, reset.password]).toEqual([1, "hunter2"]);
 });
+
+test("an account is renamed: the question starts with its name, and what is answered goes to Rust", async () => {
+  const app = await inSettings();
+  const answers = ["Rename…", "Rename"];
+  app.onDialog((dialog) => dialog.buttons.find((button) => button === answers[0] && answers.shift()) ?? null);
+  await app.press("text:work");
+  // The phone's alert, answered as it was offered (headless runs type nothing into it).
+  await app.waitUntil(() => sent(app).some((action) => action.type === "rename_account"));
+  const renamed = sent(app).find((action) => action.type === "rename_account");
+  expect([renamed.account, renamed.name]).toEqual([1, "work"]);
+});

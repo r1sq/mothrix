@@ -14,6 +14,7 @@ mod logo;
 #[cfg(target_os = "linux")]
 mod menu_entry;
 mod notify;
+mod paste;
 mod pictures;
 mod sixel;
 mod theme;
@@ -1302,13 +1303,31 @@ async fn run_tui(
                 }
                 event = events.next() => match event {
                     Some(Ok(event)) => {
+                        let mut burst = vec![event];
+                        // Windows has no bracketed paste: what comes right
+                        // after a key may be the rest of a paste.
+                        if cfg!(windows) && paste::starts_burst(&burst[0]) {
+                            while let Ok(next) =
+                                tokio::time::timeout(paste::QUIET, events.next()).await
+                            {
+                                match next {
+                                    Some(Ok(event)) => burst.push(event),
+                                    Some(Err(error)) => return Err(error.into()),
+                                    None => break,
+                                }
+                            }
+                        }
                         let mut commands = Vec::new();
-                        for input in clicks.feed(event) {
-                            match input {
-                                notify::Input::Event(event) => commands.extend(app.on_event(event)),
-                                notify::Input::Clicked(id) => {
-                                    if let Some(room) = notifier.clicked(id) {
-                                        app.open_from_notification(room);
+                        for event in paste::burst(burst) {
+                            for input in clicks.feed(event) {
+                                match input {
+                                    notify::Input::Event(event) => {
+                                        commands.extend(app.on_event(event));
+                                    }
+                                    notify::Input::Clicked(id) => {
+                                        if let Some(room) = notifier.clicked(id) {
+                                            app.open_from_notification(room);
+                                        }
                                     }
                                 }
                             }

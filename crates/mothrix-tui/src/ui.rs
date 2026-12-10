@@ -112,6 +112,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_status(frame, app, status);
     draw_overlays(frame, app, area);
     scrub(frame.buffer_mut());
+    if cfg!(windows) {
+        keycaps_as_digits(frame.buffer_mut());
+    }
 }
 
 /// Draw `widget` in the part of `rect` that is on the screen, if any.
@@ -195,6 +198,30 @@ fn scrub(buffer: &mut Buffer) {
         };
         cell.set_symbol(&shown);
     }
+}
+
+/// Keycap emoji (1️⃣: a digit, VS16 and the enclosing keycap) as a
+/// digit in a dark circle, for Windows: Windows Terminal and the console
+/// take the digit from the text font and show it bare, a "1" no one can
+/// tell from text. What is copied stays the emoji (the conversation's
+/// text is recorded before this). "#️⃣" and "*️⃣" have no such circle and
+/// show as they did, and so does 🔟, which is one emoji of its own.
+fn keycaps_as_digits(buffer: &mut Buffer) {
+    for cell in &mut buffer.content {
+        if let Some(digit) = keycap_digit(cell.symbol()) {
+            cell.set_symbol(digit);
+        }
+    }
+}
+
+/// The circled digit for a keycap emoji, with or without its VS16.
+fn keycap_digit(symbol: &str) -> Option<&'static str> {
+    const DIGITS: [&str; 10] = ["⓿", "❶", "❷", "❸", "❹", "❺", "❻", "❼", "❽", "❾"];
+    let rest = symbol.strip_suffix('\u{20E3}')?;
+    let rest = rest.strip_suffix('\u{FE0F}').unwrap_or(rest);
+    let mut chars = rest.chars();
+    let digit = chars.next()?.to_digit(10)?;
+    chars.next().is_none().then(|| DIGITS[digit as usize])
 }
 
 /// Control characters (C0, C1, DEL) and the bidi embeddings, overrides and
@@ -4112,6 +4139,25 @@ mod tests {
         // (`fit`; ratatui 0.30 leaves control characters out itself, and
         // `scrub` is what makes sure, whatever a widget does).
         assert!(screen.contains("a b c"), "{screen}");
+    }
+
+    #[test]
+    fn keycaps_are_circled_digits_for_windows_and_the_rest_stays() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 1));
+        buffer.set_string(
+            0,
+            0,
+            "1\u{fe0f}\u{20e3}0\u{20e3}#\u{fe0f}\u{20e3}🔟 7",
+            Style::default(),
+        );
+        keycaps_as_digits(&mut buffer);
+        let symbols: Vec<&str> = buffer.content.iter().map(|cell| cell.symbol()).collect();
+        // The first keycap was two columns and stays so, the second one.
+        assert_eq!(symbols[..3], ["❶", " ", "⓿"]);
+        assert_eq!(symbols[3], "#\u{fe0f}\u{20e3}");
+        assert_eq!(symbols[5], "🔟");
+        assert_eq!(symbols[8], "7");
+        assert_eq!(keycap_digit("12\u{20e3}"), None);
     }
 
     #[test]

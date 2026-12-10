@@ -105,6 +105,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 |------|---------------|
 | `main.rs` | arguments, state files, the main loop, snapshot mode |
 | `notify.rs` | desktop notifications, and clicks on them in kitty and on Windows |
+| `paste.rs` | Windows, which has no bracketed paste: keys that come right after one another (`QUIET`) with text after an Enter are one pasted text (`burst`), so a pasted line break does not send |
 | `config.rs` | the config file, and how it maps onto `App` and back |
 | `app.rs` | `App`: state, keys, mouse, slash commands |
 | `app/sidebar.rs` | the room list: lines ready to draw, and its cursor (`Cursor`: on a room or a header; a key about a room asks `room_under_cursor`) |
@@ -594,7 +595,9 @@ could only be tested here.
   opening files). Runs on Windows 11, cross-compiled
   (`--target x86_64-pc-windows-gnu`, MinGW); its toasts, and bringing
   Windows Terminal to the front on a click
-  (`notify::bring_terminal_to_front`), were never seen. Never run on
+  (`notify::bring_terminal_to_front`), were never seen; nor were a
+  paste taken from its keys (`paste.rs`) and keycap emoji drawn as
+  circled digits (`ui::keycaps_as_digits`). Never run on
   macOS.
 - **Audit of 2026-11-24**: what is left of it is in the Forgejo issues
   labelled `audit`. Changed then and never seen for real: links and

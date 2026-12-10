@@ -255,16 +255,8 @@ impl App {
                 AccountsMode::List => {}
                 AccountsMode::Add(_) => self.submit_new_account(),
                 AccountsMode::Rename(input) => {
-                    let typed = input.text().trim().to_owned();
-                    let account = &mut self.state.accounts[dialog.cursor];
-                    // Nothing typed: back to the profile's name.
-                    account.label = if typed.is_empty() {
-                        account.profile.clone()
-                    } else {
-                        typed
-                    };
+                    self.state.rename_account(dialog.cursor, input.text());
                     dialog.mode = AccountsMode::List;
-                    self.state.config_dirty = true;
                 }
                 AccountsMode::Remove => {
                     self.effects

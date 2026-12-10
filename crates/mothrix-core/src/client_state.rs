@@ -393,6 +393,23 @@ impl ClientState {
             .unwrap_or(0)
     }
 
+    /// Give account `account` the name `typed` in the room list and the
+    /// menus (kept in the config file); nothing typed gives it back its
+    /// profile's name. Returns whether there is such an account.
+    pub fn rename_account(&mut self, account: usize, typed: &str) -> bool {
+        let Some(account) = self.accounts.get_mut(account) else {
+            return false;
+        };
+        let typed = typed.trim();
+        account.label = if typed.is_empty() {
+            account.profile.clone()
+        } else {
+            typed.to_owned()
+        };
+        self.config_dirty = true;
+        true
+    }
+
     /// Accounts `a` and `b` change places; their rooms go with them.
     pub fn swap_accounts(&mut self, a: usize, b: usize) {
         if a == b || a >= self.accounts.len() || b >= self.accounts.len() {
@@ -1092,6 +1109,17 @@ mod tests {
         state.open_room = None;
         state.account_filter = Some(5);
         assert_eq!(state.active_account(None), 0);
+    }
+
+    #[test]
+    fn an_account_is_renamed_and_nothing_typed_gives_back_its_profile() {
+        let mut state = two_accounts();
+        assert!(state.rename_account(1, "  Office "));
+        assert_eq!(state.accounts[1].label, "Office");
+        assert!(std::mem::take(&mut state.config_dirty));
+        assert!(state.rename_account(1, "   "));
+        assert_eq!(state.accounts[1].label, "work");
+        assert!(!state.rename_account(2, "Nobody"));
     }
 
     #[test]

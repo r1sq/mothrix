@@ -837,6 +837,12 @@ pub enum Action {
     SignOut {
         account: usize,
     },
+    /// The account's name in the room list and the menus; empty: its
+    /// profile's again.
+    RenameAccount {
+        account: usize,
+        name: String,
+    },
     /// Take an account that did not start (one of the snapshot's
     /// `problems`) off this phone.
     RemoveAccount {
@@ -1018,6 +1024,7 @@ impl Action {
             | Self::SignIn { .. }
             | Self::RegisterPush { .. }
             | Self::SignOut { .. }
+            | Self::RenameAccount { .. }
             | Self::RemoveAccount { .. }
             | Self::SetPref { .. }
             | Self::Search { .. }
@@ -2361,6 +2368,9 @@ impl View {
                 self.effects.push(Effect::SignOut(account));
             }
             Action::SignOut { .. } => {}
+            Action::RenameAccount { account, name } => {
+                self.state.rename_account(account, &name);
+            }
             // Only one that is listed as not started.
             Action::RemoveAccount { profile } => {
                 if self
@@ -5040,6 +5050,29 @@ mod tests {
         assert_eq!(lines[0].label, "Family");
         assert!(lines[0].folded);
         assert_eq!(lines[0].target, Target::Fold("work:Family".into()));
+    }
+
+    #[test]
+    fn an_account_is_renamed_saved_and_told() {
+        let mut view = view();
+        view.take_events();
+        act(
+            &mut view,
+            serde_json::json!({"type": "rename_account", "account": 1, "name": " Job "}),
+        );
+        assert_eq!(view.state.accounts[1].label, "Job");
+        assert_eq!(view.take_effects(), [Effect::SaveConfig]);
+        assert!(view.take_events().iter().any(|event| matches!(
+            event,
+            Event::Accounts { accounts } if accounts[1].label == "Job"
+        )));
+        assert_eq!(view.shown().accounts[1].label, "Job");
+        // Nothing typed: the profile's name again.
+        act(
+            &mut view,
+            serde_json::json!({"type": "rename_account", "account": 1, "name": ""}),
+        );
+        assert_eq!(view.state.accounts[1].label, "work");
     }
 
     #[test]

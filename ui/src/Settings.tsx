@@ -51,6 +51,7 @@ async function accountActions(account: Account, index: number) {
     description: account.user_id,
     presentation: "actionSheet",
     actions: [
+      { id: "rename", label: "Rename…" },
       { id: "picture", label: "Change your picture…" },
       ...(account.verified === false ? [{ id: "verify", label: "Verify this device" }] : []),
       { id: "backup", label: "Set up key backup" },
@@ -61,6 +62,16 @@ async function accountActions(account: Account, index: number) {
       { id: "cancel", label: "Cancel", role: "cancel" as const },
     ],
   });
+  if (answer.action === "rename") {
+    const name = await ask({
+      title: "Rename account",
+      description: `Its name in the room list and the menus, on this device. Empty: ${account.profile} again.`,
+      placeholder: account.profile,
+      value: account.label,
+      ok: "Rename",
+    });
+    if (name !== null) act("rename_account", { account: index, name });
+  }
   if (answer.action === "pushers") void pushTargets(index);
   if (answer.action === "reset") void resetIdentity(index);
   if (answer.action === "picture") pickAvatar({ account: index });
@@ -191,6 +202,7 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
       <View class="flex-1">
         <Text class="text-[17px] text-foreground">{props.account.own_name ?? props.account.label}</Text>
         <Text class="text-[13px] text-muted-foreground line-clamp-1">
+          {props.account.own_name ? `${props.account.label} · ` : ""}
           {props.account.user_id} · {status(props.account)}
           {props.account.verified === false ? " · not verified" : ""}
         </Text>

@@ -118,7 +118,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
 ## Writing
 
 - Several lines: `Alt+Enter` starts a new one, pasted text keeps its line
-  breaks
+  breaks (on Windows too, where the terminal hands a paste over as typed
+  keys: keys that follow a line break within a few milliseconds are taken
+  as one pasted text)
 - Moving and deleting by words: `Ctrl+←` `→`, `Ctrl+Backspace`,
   `Ctrl+Delete` (or with `Alt`)
 - `@` and a few letters suggests room members; `Tab` makes it a real
@@ -244,6 +246,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Several accounts at once, on the same or different servers: each under
   its own line in the room list, or one at a time through the tabs above
   it (see [usage.md](usage.md#several-accounts))
+- A name of your own for each account, for the room list and the menus:
+  `r` in the terminal's accounts dialog, **Rename…** in the account's
+  menu in the iPhone app's and the desktop GUI's settings (kept on this
+  device; empty: the profile's name again)
 - Sign-in through the browser (single sign-on) or with a password
 - Where the homeserver sends an account's push notifications (phones,
   old installations): listed and stopped from the account's menu in the
@@ -312,6 +318,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   daily and install it on `/update` (or `mothrix update`), checked against
   a signature; packages leave it to the package manager
   ([updates.md](updates.md))
+- Number emoji (1️⃣ … 9️⃣, 0️⃣) show as ❶ … ❾, ⓿ on Windows, whose
+  terminals draw them as a bare digit; copied, they are the emoji again
 
 ## Not there yet
 
