@@ -3,6 +3,19 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.16.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Names of your own for accounts in the iPhone app and the desktop GUI**: Rename… in the account's menu in the settings, as `r` does in the terminal's accounts dialog. The name shows in the room list and the menus and is kept on this device; an empty name gives back the profile's.
+
+### Fixed
+
+- **Pasting several lines on Windows** sent each line as a message of its own: Windows' terminals hand a paste over as typed keys, each line break an Enter. Keys that follow a line break within a few milliseconds are now one pasted text, which stays in the message box with its line breaks.
+- **Number emoji on Windows** (1️⃣ … 9️⃣, 0️⃣) showed as a bare digit, since Windows' terminals draw them from the text font. They show as ❶ … ❾, ⓿ now; copied, they are the emoji again. 🔟 was never affected; #️⃣ and *️⃣ still show bare.
+
 ## 0.15.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
