@@ -20,9 +20,14 @@ use crate::{
 /// Which sections and accounts of the room list are folded, by fold key.
 /// Kept per device. A section's key is its title, with `profile:` in
 /// front when there are several accounts (each folds its own); an
-/// account's rooms fold under `@profile`.
+/// account's rooms fold under `@profile`; a section the unread view
+/// keeps folds there under `:unread:` and its title, apart from the list
+/// of all chats (no profile is empty or has a `:`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folds(HashSet<String>);
+
+/// What a section's fold key in the unread view begins with.
+const UNREAD_PREFIX: &str = ":unread:";
 
 impl Folds {
     /// The fold keys as the config file keeps them.
@@ -68,8 +73,19 @@ impl Folds {
         format!("@{profile}")
     }
 
-    /// Every key a section can be folded under: alone, and under each
-    /// account.
+    /// A section's key in the unread view, whose sections are those of
+    /// all accounts at once.
+    fn unread_key(title: &str) -> String {
+        format!("{UNREAD_PREFIX}{title}")
+    }
+
+    /// Whether `key` folds a section of the unread view.
+    pub fn is_unread_key(key: &str) -> bool {
+        key.starts_with(UNREAD_PREFIX)
+    }
+
+    /// Every key a section can be folded under: alone, under each
+    /// account, and in the unread view.
     fn section_keys(title: &str, accounts: &[Account]) -> Vec<String> {
         std::iter::once(None)
             .chain(
@@ -78,6 +94,7 @@ impl Folds {
                     .map(|account| Some(account.profile.as_str())),
             )
             .map(|profile| Self::section_key(profile, title))
+            .chain(std::iter::once(Self::unread_key(title)))
             .collect()
     }
 
@@ -160,7 +177,8 @@ pub struct Line {
     pub mentions: usize,
     /// A folded section or account.
     pub folded: bool,
-    /// A header that folds: none does in the unread view.
+    /// A header that folds: in the unread view only those of the sections
+    /// it keeps (pinned rooms, own sections picked for it).
     pub foldable: bool,
     /// A room in one of the user's own sections, which keep an order of
     /// their rooms: it can be moved among them (not in the unread view,
@@ -232,9 +250,9 @@ impl Sidebar<'_> {
             unread,
             mentions,
             folded,
-            foldable: !self.unread_view(),
+            foldable: !self.unread_view() || self.kept(title),
             own: false,
-            target: Target::Fold(self.fold_key(account, title)),
+            target: Target::Fold(self.section_fold_key(account, title)),
         };
         match &row {
             Row::Header { title } => section(title, 0, 0, false),
@@ -365,8 +383,8 @@ impl Sidebar<'_> {
                 unread.push(index);
             }
         }
-        // Whole and open: the unread view folds nothing.
-        let mut rows = self.section_rows(&kept, None, needle, false);
+        // As in the list, folded apart from it.
+        let mut rows = self.section_rows(&kept, None, needle, true);
         unread.sort_by_key(|index| self.rooms[*index].mentions == 0);
         if !unread.is_empty() {
             rows.push(Row::Header {
@@ -427,6 +445,26 @@ impl Sidebar<'_> {
         Folds::section_key(profile, title)
     }
 
+    /// The fold key of the section `title` as it is shown: in the unread
+    /// view, a section it keeps folds apart from the list of all chats.
+    fn section_fold_key(&self, account: Option<usize>, title: &str) -> String {
+        if self.unread_view() && self.kept(title) {
+            Folds::unread_key(title)
+        } else {
+            self.fold_key(account, title)
+        }
+    }
+
+    /// The fold key of the section `room` is listed in, where it can be
+    /// folded: in the unread view only a section it keeps.
+    pub fn room_fold_key(&self, room: &RoomEntry) -> Option<String> {
+        let title = self.section_of(room);
+        if self.unread_view() && !self.kept(&title) {
+            return None;
+        }
+        Some(self.section_fold_key(Some(room.account), &title))
+    }
+
     /// The name the fold state of an account's rooms is kept under.
     pub fn account_fold_key(&self, account: usize) -> String {
         Folds::account_key(&self.accounts[account].profile)
@@ -483,7 +521,9 @@ impl Sidebar<'_> {
         folding: bool,
     ) -> Vec<Row> {
         let folded = |title: &str| {
-            folding && needle.is_empty() && self.folded.contains(&self.fold_key(account, title))
+            folding
+                && needle.is_empty()
+                && self.folded.contains(&self.section_fold_key(account, title))
         };
 
         let mut rows = Vec::new();

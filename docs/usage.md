@@ -45,7 +45,9 @@ accounts, `m` mixes rooms and people into one list, `g` chooses its
 section, `G` manages the sections (`u` there: the unread view lists the
 section too, read or not), `z` folds the current section and leaves the
 cursor on its header, where `z` or `Enter` unfolds it again, `J` and `K`
-go to the next and the previous section's header, `Z` unfolds all.
+go to the next and the previous section's header, `Z` unfolds all. In
+the unread view `z` folds the sections it keeps, apart from the list of
+all chats.
 
 **In the conversation:** `↑` from the message box selects the newest
 message, `↑` `↓` move the selection, then `r` reply, `a` react (then

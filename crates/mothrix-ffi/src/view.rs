@@ -5787,8 +5787,9 @@ mod tests {
                 .any(|room| room.id == "!b" && room.favourite)
         );
 
-        // The unread view folds nothing, is kept with the config, and
-        // its lines say that they neither fold nor move.
+        // The unread view folds only what it keeps (here nothing), is
+        // kept with the config, and its lines say that they neither fold
+        // nor move.
         view.take_effects();
         act(
             &mut view,

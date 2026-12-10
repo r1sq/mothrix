@@ -196,7 +196,8 @@ struct RoomList: View {
     /// accounts with a rule, rooms with `#` or `@`, counts at the right.
     @ViewBuilder
     private func row(_ line: Line) -> some View {
-        // The unread view folds nothing: no arrow, and a tap does nothing.
+        // A line that does not fold (in the unread view, all but the
+        // sections it keeps): no arrow, and a tap does nothing.
         let folds = line.foldable != false
         let arrow = !folds ? " " : line.folded ? "▸" : "▾"
         let indent = line.indent ? "  " : ""

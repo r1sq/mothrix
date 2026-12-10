@@ -263,11 +263,6 @@ impl App {
         self.state.sidebar(self.filter.text())
     }
 
-    /// The title of the sidebar section a room is listed in.
-    fn section_of(&self, room: &RoomEntry) -> String {
-        self.sidebar().section_of(room)
-    }
-
     /// Show all accounts, or only one.
     pub(crate) fn set_account_filter(&mut self, filter: Option<usize>) {
         self.state.show_account(filter);
@@ -303,11 +298,6 @@ impl App {
         self.sidebar().rows()
     }
 
-    /// The name the fold state of a section is kept under.
-    fn fold_key(&self, account: Option<usize>, title: &str) -> String {
-        self.sidebar().fold_key(account, title)
-    }
-
     /// Fold or unfold a sidebar section.
     pub(crate) fn toggle_section(&mut self, title: &str) {
         if self.state.fold(title) {
@@ -317,27 +307,30 @@ impl App {
 
     /// Fold the section the sidebar cursor is in, or fold or unfold the
     /// one whose header it is on. The cursor stays on (or goes to) that
-    /// header, so that the same key brings the rooms back.
+    /// header, so that the same key brings the rooms back. The unread view
+    /// folds only the sections it keeps.
     pub(super) fn fold_cursor_section(&mut self) {
-        let title = match &self.cursor {
+        let key = match &self.cursor {
             Cursor::Header(key) => Some(key.clone()),
             Cursor::Room(id) => self
                 .state
                 .rooms
                 .iter()
                 .find(|room| room.id == *id)
-                .map(|room| self.fold_key(Some(room.account), &self.section_of(room))),
+                .and_then(|room| self.sidebar().room_fold_key(room)),
             Cursor::Nowhere => None,
         };
-        match title {
-            Some(title) => {
-                self.toggle_section(&title);
-                self.cursor = Cursor::Header(title);
-                if self.state.unread_only {
-                    self.notice = Some("The unread view folds nothing (U for all chats).".into());
-                }
+        match key {
+            Some(key) if self.state.fold(&key) => {
+                self.keep_cursor_listed();
+                self.cursor = Cursor::Header(key);
             }
-            None => self.notice = Some("Move to a room first; Z unfolds everything.".to_owned()),
+            _ if self.state.unread_only => {
+                self.notice = Some(
+                    "The unread view folds only the sections it keeps (U for all chats).".into(),
+                );
+            }
+            _ => self.notice = Some("Move to a room first; Z unfolds everything.".to_owned()),
         }
     }
 

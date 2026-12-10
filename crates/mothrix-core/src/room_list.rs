@@ -51,11 +51,12 @@ impl ClientState {
     }
 
     /// Fold or unfold what is kept under `key` (a line's
-    /// [`Target::Fold`]). The unread view folds nothing: it lists what is
-    /// unread, and a fold made there would only show in the other view.
-    /// Returns whether it did.
+    /// [`Target::Fold`]). The unread view folds only the sections it keeps
+    /// (under keys of their own, [`crate::sidebar::Folds`]): what is
+    /// unread stays listed, and a fold of the other view would not show
+    /// there. Returns whether it did.
     pub fn fold(&mut self, key: &str) -> bool {
-        if self.unread_only {
+        if self.unread_only && !crate::sidebar::Folds::is_unread_key(key) {
             return false;
         }
         self.folded.toggle(key);
@@ -277,25 +278,60 @@ mod tests {
     }
 
     #[test]
-    fn the_unread_view_folds_nothing_and_says_so_on_its_lines() {
+    fn the_unread_view_folds_only_what_it_keeps_and_apart_from_the_list() {
         let mut state = state();
         state.rooms[0].unread = 1;
-        let key = match &state.sidebar("").lines()[0].target {
-            Target::Fold(key) => key.clone(),
-            Target::Room(_) => panic!("a header comes first"),
+        state.rooms[3].unread = 1;
+        let header = |state: &ClientState, at: usize| {
+            let line = state.sidebar("").lines()[at].clone();
+            match line.target {
+                Target::Fold(key) => (key, line.foldable),
+                Target::Room(_) => panic!("a header at {at}"),
+            }
         };
-        assert!(state.sidebar("").lines()[0].foldable);
+        let (key, foldable) = header(&state, 0);
+        assert_eq!(key, "Team");
+        assert!(foldable);
         state.set_unread_only(true);
         assert!(state.config_dirty, "the unread view is kept");
         state.config_dirty = false;
+        // A fold of the list of all chats is not the unread view's.
         assert!(!state.fold(&key));
         assert!(state.folded.is_empty() && !state.config_dirty);
+        // Nothing kept: only what is unread, which does not fold.
         let lines = state.sidebar("").lines();
         assert!(lines.iter().all(|line| !line.foldable && !line.own));
+        let (unread, _) = header(&state, 0);
+        assert!(!state.fold(&unread));
 
+        // Team kept: its header folds there, under a key of its own.
+        state.keep_section_unread("Team", true);
+        let (kept, foldable) = header(&state, 0);
+        assert_eq!(kept, ":unread:Team");
+        assert!(foldable);
+        assert!(state.fold(&kept));
+        let lines = state.sidebar("").lines();
+        assert!(lines[0].folded);
+        // Folded: its header, then what else is unread (!x).
+        let rooms: Vec<&str> = lines.iter().map(|line| line.label.as_str()).collect();
+        assert_eq!(rooms, ["Team", "UNREAD", "X"]);
+        assert_eq!(
+            state.sidebar("").room_fold_key(&state.rooms[0]).as_deref(),
+            Some(":unread:Team")
+        );
+        assert_eq!(state.sidebar("").room_fold_key(&state.rooms[3]), None);
+
+        // The list of all chats is as it was, and folds on its own.
         state.set_unread_only(false);
+        assert!(!state.sidebar("").lines()[0].folded);
         assert!(state.fold(&key));
-        assert!(state.folded.contains(&key) && state.config_dirty);
+        assert!(state.folded.contains(&key) && state.folded.contains(&kept));
+        // A renamed section stays folded in both, a removed one in none.
+        let accounts = state.accounts.clone();
+        state.folded.rename_section("Team", "Crew", &accounts);
+        assert_eq!(state.folded.keys(), [":unread:Crew", "Crew"]);
+        state.folded.forget_section("Crew", &accounts);
+        assert!(state.folded.is_empty());
     }
 
     #[test]
