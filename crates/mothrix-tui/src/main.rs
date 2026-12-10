@@ -119,8 +119,10 @@ Usage:
   mothrix dictionary [LANGUAGE]            list spell-check dictionaries, or download
                                         one (e.g. de_DE) into mothrix's own folder
   mothrix events [ROOM] [--limit N]        show the types and structure of a room's
-                                        recent events, with all text masked (for
-                                        reporting what another client sends)
+                                        recent events, without a word of their
+                                        text: only how it is built (lines,
+                                        quotes, HTML tags), for reporting what
+                                        another client sends
   mothrix pushers [list]                   the account's push targets (phones)
   mothrix pushers add URL --app-id ID --pushkey KEY
   mothrix pushers remove --app-id ID --pushkey KEY
@@ -217,6 +219,17 @@ struct Args {
     mode: Mode,
 }
 
+/// The profile name after `--profile`, if it can be one.
+fn profile_value(
+    args: &mut std::iter::Peekable<std::iter::Skip<std::env::Args>>,
+) -> Result<String> {
+    let name = args.next().context("--profile needs a value")?;
+    if !mothrix_core::accounts::valid_profile(&name) {
+        bail!("'{name}' cannot be used as a profile name");
+    }
+    Ok(name)
+}
+
 fn parse_args() -> Result<Option<Args>> {
     let mut args = std::env::args().skip(1).peekable();
     let mut profile = None;
@@ -236,13 +249,7 @@ fn parse_args() -> Result<Option<Args>> {
                 println!("mothrix {VERSION}");
                 return Ok(None);
             }
-            "--profile" | "-p" => {
-                let name = value(&mut args, "--profile")?;
-                if !mothrix_core::accounts::valid_profile(&name) {
-                    bail!("'{name}' cannot be used as a profile name");
-                }
-                profile = Some(name);
-            }
+            "--profile" | "-p" => profile = Some(profile_value(&mut args)?),
             "logout" => mode = Mode::Logout,
             "accounts" => mode = Mode::Accounts,
             "update" => mode = Mode::Update,
@@ -261,7 +268,11 @@ fn parse_args() -> Result<Option<Args>> {
                                 .parse()
                                 .context("--limit takes a number")?;
                         }
-                        "--profile" | "-p" => break,
+                        // Among the options too, before or after them.
+                        "--profile" | "-p" => {
+                            args.next();
+                            profile = Some(profile_value(&mut args)?);
+                        }
                         other if other.starts_with('-') => bail!("unknown events option '{other}'"),
                         _ => room = args.next(),
                     }
@@ -283,7 +294,11 @@ fn parse_args() -> Result<Option<Args>> {
                             args.next();
                             pushkey = Some(value(&mut args, "--pushkey")?);
                         }
-                        "--profile" | "-p" => break,
+                        // Among the options too, before or after them.
+                        "--profile" | "-p" => {
+                            args.next();
+                            profile = Some(profile_value(&mut args)?);
+                        }
                         other if other.starts_with('-') => {
                             bail!("unknown pushers option '{other}'")
                         }
@@ -331,7 +346,11 @@ fn parse_args() -> Result<Option<Args>> {
                             args.next();
                             options.password_login = true;
                         }
-                        "--profile" | "-p" => break,
+                        // Among the options too, before or after them.
+                        "--profile" | "-p" => {
+                            args.next();
+                            profile = Some(profile_value(&mut args)?);
+                        }
                         other if other.starts_with('-') => bail!("unknown login option '{other}'"),
                         _ => options.server = args.next(),
                     }

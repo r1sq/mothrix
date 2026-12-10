@@ -259,8 +259,10 @@ async fn store_sections(client: &Client, sections: Vec<Section>, write: u64) -> 
 
 /// Replace every string, number and list item in `value` by its type, but
 /// keep the structure (keys) and a handful of fields that describe the
-/// event's format rather than its text. Lets people share what a room's
-/// events look like without sharing what was said.
+/// event's format rather than its text. A message's text says only how it
+/// is built ([`text_shape`], [`html_shape`]): how many lines, which of
+/// them quoted, which HTML tags. Lets people share what a room's events
+/// look like without sharing what was said.
 pub fn shape_of(value: &Value) -> Value {
     const KEEP: [&str; 8] = [
         "msgtype",
@@ -278,10 +280,13 @@ pub fn shape_of(value: &Value) -> Value {
                 .map(|(key, inner)| {
                     let kept =
                         KEEP.contains(&key.as_str()) && !inner.is_object() && !inner.is_array();
-                    (
-                        key.clone(),
-                        if kept { inner.clone() } else { shape_of(inner) },
-                    )
+                    let shape = match (key.as_str(), inner) {
+                        _ if kept => inner.clone(),
+                        ("body", Value::String(text)) => Value::String(text_shape(text)),
+                        ("formatted_body", Value::String(html)) => Value::String(html_shape(html)),
+                        _ => shape_of(inner),
+                    };
+                    (key.clone(), shape)
                 })
                 .collect(),
         ),
@@ -292,35 +297,140 @@ pub fn shape_of(value: &Value) -> Value {
     }
 }
 
+/// Which of `rooms` (id, name) `typed` means: the one of that id, else
+/// the one of that name (whatever its case), else the only one whose name
+/// has it in it. Several of those: an error that names them, rather than
+/// a guess.
+fn pick_room(rooms: &[(&str, &str)], typed: &str) -> Result<Option<usize>> {
+    if let Some(at) = rooms.iter().position(|(id, _)| *id == typed) {
+        return Ok(Some(at));
+    }
+    let wanted = typed.to_lowercase();
+    let named: Vec<usize> = (0..rooms.len())
+        .filter(|at| rooms[*at].1.to_lowercase() == wanted)
+        .collect();
+    let found: Vec<usize> = if named.is_empty() {
+        (0..rooms.len())
+            .filter(|at| rooms[*at].1.to_lowercase().contains(&wanted))
+            .collect()
+    } else {
+        named
+    };
+    match found[..] {
+        [] => Ok(None),
+        [at] => Ok(Some(at)),
+        _ => {
+            let names: Vec<String> = found
+                .iter()
+                .map(|at| format!("\"{}\"", crate::message::for_terminal(rooms[*at].1)))
+                .collect();
+            bail!(
+                "several rooms are named like that: {}; give more of the name",
+                names.join(", ")
+            )
+        }
+    }
+}
+
+/// How a plain text is built, without a word of it: its lines, those
+/// quoted (`>`), and whether it begins with the quote some clients put in
+/// front of a reply (`> <@user:server> …`).
+fn text_shape(text: &str) -> String {
+    let lines = text.lines().count();
+    let quoted = text.lines().filter(|line| line.starts_with('>')).count();
+    let mut shape = format!("<text: {lines} line{}", if lines == 1 { "" } else { "s" });
+    if quoted > 0 {
+        let first = text.lines().next().unwrap_or_default();
+        let at = if first.starts_with('>') {
+            "from the first line"
+        } else {
+            "further down"
+        };
+        shape.push_str(&format!(", {quoted} quoted {at}"));
+        if first.starts_with("> <@") || first.starts_with("> * <@") {
+            shape.push_str(", starting with a user's id");
+        }
+    }
+    shape.push('>');
+    shape
+}
+
+/// How an HTML text is built, without a word of it: its tags in the order
+/// they first come, a link said by what it points at (a person, a room,
+/// a message, elsewhere).
+fn html_shape(html: &str) -> String {
+    let mut tags: Vec<String> = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at + 1..];
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if name.is_empty() {
+            continue;
+        }
+        let tag = if name == "a" {
+            let end = rest.find('>').unwrap_or(rest.len());
+            let attributes = &rest[..end];
+            let to = if attributes.contains("matrix.to/#/@") {
+                "person"
+            } else if attributes.contains("matrix.to/#/!") || attributes.contains("matrix.to/#/#") {
+                if attributes.contains("/$") {
+                    "message"
+                } else {
+                    "room"
+                }
+            } else {
+                "elsewhere"
+            };
+            format!("a({to})")
+        } else {
+            name
+        };
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    if tags.is_empty() {
+        "<html: no tags>".to_owned()
+    } else {
+        format!("<html: {}>", tags.join(" "))
+    }
+}
+
 /// Print the most recent events of a room: type, sender, and the shape of
 /// the content (no message text).
 pub async fn print_events(client: &Client, room_name: Option<&str>, limit: u32) -> Result<()> {
-    let wanted = room_name.map(str::to_lowercase);
-    let mut chosen = None;
+    let mut rooms = Vec::new();
     for room in client.joined_rooms() {
         let name = room
             .display_name()
             .await
             .map(|name| name.to_string())
             .unwrap_or_default();
-        let matches = match &wanted {
-            Some(wanted) => {
-                name.to_lowercase().contains(wanted) || room.room_id().as_str() == wanted
-            }
-            None => true,
-        };
-        if matches {
-            chosen = Some((room, name));
-            break;
+        rooms.push((room, name));
+    }
+    let (room, name) = match room_name {
+        // Without a name, the first room.
+        None => rooms.into_iter().next(),
+        Some(typed) => {
+            let listed: Vec<(&str, &str)> = rooms
+                .iter()
+                .map(|(room, name)| (room.room_id().as_str(), name.as_str()))
+                .collect();
+            pick_room(&listed, typed)?.map(|at| rooms.swap_remove(at))
         }
     }
-    let (room, name) = chosen.context(
-        "no such room (start mothrix once so it knows your rooms, then pass part of the room's name)",
+    .context(
+        "no such room among this account's (another account: --profile NAME; \
+         start mothrix once so it knows its rooms, then pass part of the room's name)",
     )?;
     // The name, and below the types and senders, are other people's
     // text: nothing of it is to be obeyed by the terminal.
     println!(
-        "# {}  ({limit} events, newest first; text is masked)",
+        "# {}  ({limit} events, newest first; no words, only how texts are built)",
         crate::message::for_terminal(&name)
     );
 
@@ -3743,6 +3853,27 @@ async fn timeline_loop(
                 ));
             }
         }
+        // The quoted messages of replies to older ones, one after the
+        // other beside the loop; the timeline shows each as it comes.
+        let quoted: Vec<OwnedEventId> = todo
+            .fetch_quoted
+            .into_iter()
+            .filter_map(|id| OwnedEventId::try_from(id).ok())
+            .collect();
+        if !quoted.is_empty() {
+            let (timeline, mut paused) = (Arc::clone(&timeline), paused.clone());
+            tokio::spawn(async move {
+                for reply in quoted {
+                    // Not into the store while paused.
+                    if !resumed(&mut paused).await {
+                        return;
+                    }
+                    if let Err(error) = timeline.fetch_details_for_event(&reply).await {
+                        tracing::debug!("the message {reply} replies to: {error}");
+                    }
+                }
+            });
+        }
         // Receipts go out beside the loop: a slow or rate-limiting server
         // must not hold up showing what arrives. One that did not go out
         // is sent again with the next snapshot (the loop comes round with
@@ -3849,6 +3980,13 @@ fn seen_in(
         let Some(id) = event_id else {
             continue;
         };
+        // A reply to a message older than what is loaded.
+        if let TimelineItemContent::MsgLike(content) = event.content()
+            && let Some(details) = &content.in_reply_to
+            && matches!(details.event, TimelineDetails::Unavailable)
+        {
+            seen.replies_without_quoted.push(id.clone());
+        }
         match event.content() {
             // A poll the SDK tallies itself (the older format).
             TimelineItemContent::MsgLike(content) => match &content.kind {
@@ -4462,7 +4600,7 @@ mod tests {
     use super::{
         BackupStep, EMPTY_LIST_GRACE, EmptyListGate, MessageParts, MessageType, Notify,
         RecoveryState, backup_step, build_poll_start, desktop_opens, holds_encrypted_file, mode_of,
-        notify_of, pick_clipboard_image_type, shape_of, unread_counts,
+        notify_of, pick_clipboard_image_type, pick_room, shape_of, unread_counts,
     };
 
     #[test]
@@ -4586,6 +4724,24 @@ mod tests {
     }
 
     #[test]
+    fn a_room_is_picked_by_its_id_its_whole_name_or_the_only_name_with_it() {
+        let rooms = [
+            ("!a:x", "Berlin Support"),
+            ("!b:x", "Berlin Support Info"),
+            ("!C:x", "Hamburg"),
+        ];
+        // The whole name wins over one that only has it in it.
+        assert_eq!(pick_room(&rooms, "berlin support").unwrap(), Some(0));
+        assert_eq!(pick_room(&rooms, "info").unwrap(), Some(1));
+        // An id as it is, upper case and all.
+        assert_eq!(pick_room(&rooms, "!C:x").unwrap(), Some(2));
+        assert_eq!(pick_room(&rooms, "Munich").unwrap(), None);
+        // Several: no guess.
+        let error = pick_room(&rooms, "berlin").unwrap_err().to_string();
+        assert!(error.contains("\"Berlin Support Info\""), "{error}");
+    }
+
+    #[test]
     fn event_shapes_keep_structure_but_hide_text() {
         let shape = shape_of(&serde_json::json!({
             "msgtype": "m.text",
@@ -4594,12 +4750,34 @@ mod tests {
             "m.relates_to": {"rel_type": "m.reference", "event_id": "$abc"},
         }));
         assert_eq!(shape["msgtype"], "m.text");
-        assert_eq!(shape["body"], "<text>");
+        assert_eq!(shape["body"], "<text: 1 line>");
         assert_eq!(shape["m.poll"]["kind"], "m.disclosed");
         assert_eq!(shape["m.poll"]["max_selections"], 2);
         assert_eq!(shape["m.poll"]["answers"][0]["m.id"], "<text>");
         assert_eq!(shape["m.relates_to"]["rel_type"], "m.reference");
         assert_eq!(shape["m.relates_to"]["event_id"], "<text>");
+
+        // How a message is built, without its words.
+        let shape = shape_of(&serde_json::json!({
+            "body": "> <@amy:x> secret\n> more\n\nmy answer",
+            "formatted_body": "<mx-reply><blockquote><a href=\"https://matrix.to/#/!r:x/$e\">In reply to</a> \
+                <a href=\"https://matrix.to/#/@amy:x\">Amy</a><br>secret</blockquote></mx-reply><p>my <b>answer</b></p>",
+            "m.new_content": {"body": "> quoted later?\nno: first"},
+        }));
+        assert_eq!(
+            shape["body"],
+            "<text: 4 lines, 2 quoted from the first line, starting with a user's id>"
+        );
+        assert_eq!(
+            shape["formatted_body"],
+            "<html: mx-reply blockquote a(message) a(person) br p b>"
+        );
+        assert_eq!(
+            shape["m.new_content"]["body"],
+            "<text: 2 lines, 1 quoted from the first line>"
+        );
+        let shown = shape.to_string();
+        assert!(!shown.contains("secret") && !shown.contains("amy") && !shown.contains("answer"));
     }
     use crate::model::Member;
 

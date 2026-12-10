@@ -97,8 +97,11 @@ downloadable), or download one (like de_DE). The languages are chosen in
 the settings (Alt+S, Spelling languages).
 .TP
 .BI "events " "[ROOM]"
-Show the types and structure of a room's recent events with all text
-masked, for reporting what another client sends.
+Show the types and structure of a room's recent events, for reporting
+what another client sends. No words are shown: of a message's text only
+how it is built (its lines, which are quoted, its HTML tags).
+.B \-\-limit N
+shows N events (30 by default).
 .TP
 .B pushers
 List the account's pushers: where its homeserver sends push

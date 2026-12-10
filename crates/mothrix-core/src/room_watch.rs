@@ -2,7 +2,8 @@
 
 //! What mothrix decides about the room on screen each time its timeline
 //! changes: which read receipts to send, which polls to (re)read the
-//! answers of, which pictures to fetch. Plain data in, plain data out;
+//! answers of, which pictures to fetch, which replies' quoted messages to
+//! fetch. Plain data in, plain data out;
 //! `matrix::timeline_loop` reads the SDK's items into a [`Seen`] and
 //! carries out the [`ToDo`].
 
@@ -47,6 +48,9 @@ pub struct Seen {
     pub new_standard_polls: Vec<(String, StablePoll)>,
     /// Picture messages: (event id, size in bytes when known).
     pub pictures: Vec<(String, Option<u64>)>,
+    /// Replies whose quoted message the SDK does not have (it is older
+    /// than what is loaded): without it, a reply shows no quote at all.
+    pub replies_without_quoted: Vec<String>,
 }
 
 /// What to do about one snapshot.
@@ -63,6 +67,8 @@ pub struct ToDo {
     pub load_polls: Vec<String>,
     /// Fetch these pictures.
     pub fetch_pictures: Vec<String>,
+    /// Fetch the quoted messages of these replies.
+    pub fetch_quoted: Vec<String>,
 }
 
 /// The state kept between snapshots of one open room.
@@ -83,6 +89,9 @@ pub struct RoomWatch {
     /// How the SDK last showed each poll it tallies itself.
     sdk_marks: HashMap<String, usize>,
     pictures_asked: HashSet<String>,
+    /// Replies whose quoted message was asked for: once each (one that
+    /// is gone stays without).
+    quoted_asked: HashSet<String>,
 }
 
 impl RoomWatch {
@@ -96,6 +105,7 @@ impl RoomWatch {
             reading: HashMap::new(),
             sdk_marks: HashMap::new(),
             pictures_asked: HashSet::new(),
+            quoted_asked: HashSet::new(),
         }
     }
 
@@ -177,6 +187,12 @@ impl RoomWatch {
             let too_big = size.is_some_and(|size| size > MAX_PREVIEW_BYTES);
             if !too_big && self.pictures_asked.insert(id.clone()) {
                 todo.fetch_pictures.push(id);
+            }
+        }
+
+        for id in seen.replies_without_quoted {
+            if self.quoted_asked.insert(id.clone()) {
+                todo.fetch_quoted.push(id);
             }
         }
 
@@ -395,6 +411,21 @@ mod tests {
         };
         assert_eq!(watch.see(pictures()).fetch_pictures, ["$small", "$unknown"]);
         assert!(watch.see(pictures()).fetch_pictures.is_empty());
+    }
+
+    #[test]
+    fn a_reply_s_quoted_message_is_asked_for_once() {
+        let mut watch = RoomWatch::new(Shown::Room);
+        let replies = |ids: &[&str]| Seen {
+            replies_without_quoted: ids.iter().map(|id| (*id).to_owned()).collect(),
+            ..Seen::default()
+        };
+        assert_eq!(
+            watch.see(replies(&["$r1", "$r2"])).fetch_quoted,
+            ["$r1", "$r2"]
+        );
+        // Still without (not there yet, or gone): not asked again.
+        assert_eq!(watch.see(replies(&["$r1", "$r3"])).fetch_quoted, ["$r3"]);
     }
 
     #[test]
