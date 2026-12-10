@@ -536,6 +536,9 @@ mod tests {
         // "paste" sends it to the window).
         let shift_insert = KeyEvent::new(KeyCode::Insert, KeyModifiers::SHIFT);
         assert_eq!(keys.act(Place::Everywhere, &shift_insert), Some(Act::Paste));
+        // Insert alone is left alone.
+        let insert = KeyEvent::new(KeyCode::Insert, KeyModifiers::NONE);
+        assert_eq!(keys.act(Place::Everywhere, &insert), None);
         // Each built-in key can be given where it is: none meets another.
         let all = BINDINGS
             .iter()

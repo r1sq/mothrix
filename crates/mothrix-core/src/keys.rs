@@ -87,7 +87,7 @@ pub const BINDINGS: &[Binding] = &[
     b("format", E, &["alt+m", "f6"], "the format menu: bold, code, headings, lists … at the cursor"),
     b("room_info", E, &["alt+i"], "the room's info beside the conversation, or not"),
     b("theme", E, &["ctrl+t"], "the next theme"),
-    b("paste", E, &["ctrl+v", "shift+insert", "insert"], "paste a picture or text from the clipboard"),
+    b("paste", E, &["ctrl+v", "shift+insert"], "paste a picture or text from the clipboard"),
     b("previous_room", E, &["alt+up"], "the room above"),
     b("next_room", E, &["alt+down"], "the room below"),
     b("switch_pane", E, &["tab"], "between the room list, the message box and the room info beside the conversation (with Shift the other way)"),
