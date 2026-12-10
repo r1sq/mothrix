@@ -3,6 +3,17 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.17.3
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+(0.17.2 was tagged but never released; its changes are these.)
+
+### Added
+
+- **A reply leads to the message it answers**: in the terminal `g` on a selected reply (or the "Quoted" button), or a click on its quote line, selects that message, loading older messages until it is there. The app's screens offer "Go to quoted" in a message's menu, beside a tap on the quote.
+- **`Shift+Insert` pastes** like `Ctrl+V` (a picture or text from the clipboard); Omarchy's paste (Super+V) sends it.
+
 ## 0.17.1
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
