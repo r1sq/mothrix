@@ -270,6 +270,15 @@ function menuOf(m: Message, favourites: readonly string[]): Entry[] {
       does: { type: "act", action: "open_thread", fields: id },
     },
   ]);
+  offer("quoted", () => [
+    {
+      id: "quoted",
+      label: "Go to quoted",
+      icon: "arrow.turn.left.up",
+      for: "quoted",
+      does: { type: "act", action: "reveal", fields: { event_id: m.reply_to } },
+    },
+  ]);
   offer("history", () => [
     {
       id: "edits",

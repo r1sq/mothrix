@@ -4710,6 +4710,27 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_quote_goes_to_the_message_it_quotes() {
+        let mut app = sample();
+        app.state.open_room = Some("!lunch".into());
+        let mut answer = message("answer", "Ben", "Noodles!", 2_000);
+        answer.reply = Some(("Amy".into(), "Where do we eat?".into()));
+        answer.reply_to = "$older".into();
+        app.tell(Update::Timeline {
+            room_id: "!lunch".into(),
+            items: vec![message("root", "Amy", "Something else", 1_000), answer],
+        });
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains("┃ Amy: Where do we eat?"), "{screen}");
+        // Not loaded: asked for.
+        let commands = click(&mut app, "Amy: Where do we eat?", &screen);
+        assert!(
+            matches!(&commands[..], [Command::Reveal { event_id }] if event_id == "$older"),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
     fn several_accounts_show_tabs_and_a_line_per_account() {
         let mut app = sample();
         let mut work = app.state.accounts[0].clone();

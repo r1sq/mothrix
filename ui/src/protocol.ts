@@ -141,6 +141,8 @@ export interface Offered {
   history: boolean;
   /** It has reactions: who gave each can be shown. */
   reactions: boolean;
+  /** It replies to a message (`reply_to`), which can be gone to. */
+  quoted: boolean;
 }
 
 export interface Message {

@@ -667,6 +667,21 @@ impl App {
     }
 
     /// Select the message a search result pointed at, once it is loaded.
+    /// Go to the message `event_id` that a reply quotes: selected and in
+    /// view at once where it is loaded, else once the backend has paged
+    /// back to it ([`Command::Reveal`]).
+    pub(super) fn go_to_quoted(&mut self, event_id: String, commands: &mut Vec<Command>) {
+        if event_id.is_empty() || self.state.open_room.is_none() {
+            return;
+        }
+        self.pending_reveal = Some(event_id.clone());
+        self.try_reveal();
+        if self.pending_reveal.is_some() {
+            self.notice = Some("Loading that message…".to_owned());
+            commands.push(Command::Reveal { event_id });
+        }
+    }
+
     pub(super) fn try_reveal(&mut self) {
         let Some(event_id) = self.pending_reveal.clone() else {
             return;
@@ -1048,6 +1063,56 @@ mod tests {
         assert!(commands.is_empty(), "{commands:?}");
         assert_eq!(app.state.open_room.as_deref(), Some("!a"));
         assert_eq!(app.pending_reveal, None);
+    }
+
+    #[test]
+    fn g_goes_to_the_quoted_message_loaded_or_not_yet() {
+        let mut app = chat();
+        let reply = |id: &str, to: &str| Item {
+            key: id.into(),
+            event_id: id.into(),
+            body: "answer".into(),
+            reply: Some(("Amy".into(), "first".into())),
+            reply_to: to.into(),
+            ..Item::default()
+        };
+        let mut items = app.state.items.clone();
+        items.extend([reply("$3", "$1"), reply("$4", "$0")]);
+        app.tell(Update::Timeline {
+            room_id: "!a".into(),
+            items,
+        });
+
+        // Loaded: selected at once, nothing asked.
+        app.select("$3".into());
+        let commands = app.on_event(key(KeyCode::Char('g')));
+        assert!(commands.is_empty(), "{commands:?}");
+        assert_eq!(app.selected.as_deref(), Some("$1"));
+        // Not loaded: asked for, and selected once it is.
+        app.select("$4".into());
+        let commands = app.on_event(key(KeyCode::Char('g')));
+        assert!(matches!(&commands[..], [Command::Reveal { event_id }] if event_id == "$0"));
+        assert_eq!(app.selected.as_deref(), Some("$4"));
+        let mut items = app.state.items.clone();
+        items.insert(
+            0,
+            Item {
+                key: "$0".into(),
+                event_id: "$0".into(),
+                body: "older".into(),
+                ..Item::default()
+            },
+        );
+        app.tell(Update::Timeline {
+            room_id: "!a".into(),
+            items,
+        });
+        app.tell(Update::Reveal("$0".into()));
+        assert_eq!(app.selected.as_deref(), Some("$0"));
+        // A message that replies to nothing offers nothing to go to.
+        let commands = app.on_event(key(KeyCode::Char('g')));
+        assert!(commands.is_empty(), "{commands:?}");
+        assert_eq!(app.selected.as_deref(), Some("$0"));
     }
 
     #[test]

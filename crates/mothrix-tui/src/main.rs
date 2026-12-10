@@ -145,6 +145,7 @@ Inside mothrix (Alt+H or ? shows every key and command):
   Tab          switch between the room list, the message box, the room info
   Ctrl+K       find a room             Alt+Up/Down   previous / next room
   Ctrl+F       search messages         Alt+S         settings, accounts
+  Ctrl+V       paste (Shift+Insert too)
   Alt+A        with several accounts: show all, or one at a time
   Alt+U        only unread chats, or all
   Alt+E        all emoji: search, pick one for the message box
@@ -163,7 +164,8 @@ Inside mothrix (Alt+H or ? shows every key and command):
   messages     Up from the message box selects one; then r reply, a react,
                c copy, v copy a part, e edit, d delete, o open, t thread,
                p pin, f forward, u first new message, x more (long text,
-               all who reacted), b vote in a poll (then 1-9), E end yours;
+               all who reacted), b vote in a poll (then 1-9), E end yours,
+               g the message a reply answers (or click its quote);
                drag or double-click to copy a part;
                after a: 1-9 your favourites, 0 all emoji
   typing       @name suggests members, :name emoji; Alt+Enter starts a new line;

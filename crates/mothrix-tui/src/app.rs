@@ -205,6 +205,8 @@ pub enum BarAction {
     SelectText,
     /// Show the versions of an edited message.
     History,
+    /// Go to the message it replies to.
+    Quoted,
     Emoji(String),
     /// Open the emoji picker to react with any emoji.
     MoreEmoji,
@@ -229,6 +231,8 @@ pub enum HitAction {
     FocusTimeline,
     OpenThread(String),
     CloseThread,
+    /// Go to the message with this event id, which a reply quotes.
+    GoTo(String),
     /// Open this web address in the browser.
     OpenLink(String),
     /// Select (or deselect) the message with this event id.
@@ -1271,6 +1275,7 @@ impl App {
                 self.open_edit_history(item.event_id.clone(), commands);
                 self.done_with_message();
             }
+            BarAction::Quoted => self.go_to_quoted(item.reply_to.clone(), commands),
             BarAction::Pin => {
                 commands.push(Command::TogglePin {
                     event_id: item.event_id.clone(),
@@ -2382,6 +2387,7 @@ impl App {
             HitAction::FocusComposer => self.focus = Focus::Composer,
             HitAction::FocusTimeline => self.focus = Focus::Timeline,
             HitAction::OpenThread(event_id) => self.enter_thread(event_id, commands),
+            HitAction::GoTo(event_id) => self.go_to_quoted(event_id, commands),
             HitAction::CloseThread => self.leave_thread(commands),
             HitAction::OpenLink(address) => commands.push(Command::OpenLink(address)),
             HitAction::Select(event_id) => {

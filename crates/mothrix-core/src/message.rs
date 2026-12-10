@@ -40,6 +40,9 @@ pub struct Offered {
     pub history: bool,
     /// It has reactions: who gave each can be shown.
     pub reactions: bool,
+    /// It replies to a message, which can be gone to (loaded first where
+    /// it is older than what is).
+    pub quoted: bool,
 }
 
 /// What can be done to `item`; `in_thread`: a thread (or the pinned
@@ -74,6 +77,7 @@ pub fn offered(item: &Item, in_thread: bool) -> Offered {
         end_poll: matches!(&item.kind, ItemKind::Poll(poll) if item.is_own && !poll.is_ended),
         history: item.edited && alive && !item.event_id.is_empty(),
         reactions: alive && !item.reactions.is_empty(),
+        quoted: alive && !item.reply_to.is_empty(),
     }
 }
 

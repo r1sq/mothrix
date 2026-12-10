@@ -87,7 +87,7 @@ pub const BINDINGS: &[Binding] = &[
     b("format", E, &["alt+m", "f6"], "the format menu: bold, code, headings, lists … at the cursor"),
     b("room_info", E, &["alt+i"], "the room's info beside the conversation, or not"),
     b("theme", E, &["ctrl+t"], "the next theme"),
-    b("paste", E, &["ctrl+v"], "paste a picture or text from the clipboard"),
+    b("paste", E, &["ctrl+v", "shift+insert", "insert"], "paste a picture or text from the clipboard"),
     b("previous_room", E, &["alt+up"], "the room above"),
     b("next_room", E, &["alt+down"], "the room below"),
     b("switch_pane", E, &["tab"], "between the room list, the message box and the room info beside the conversation (with Shift the other way)"),
@@ -129,6 +129,7 @@ pub const BINDINGS: &[Binding] = &[
     b("forward", M, &["f"], "forward"),
     b("thread", M, &["t"], "open its thread, or start one"),
     b("edits", M, &["h"], "its earlier versions, where it was edited"),
+    b("quoted", M, &["g"], "go to the message it replies to"),
     b("vote", M, &["b"], "vote in a poll: then 1-9 its answers"),
     b("end_poll", M, &["E"], "end your poll for everyone (asks first)"),
 ];

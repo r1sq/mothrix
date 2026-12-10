@@ -63,7 +63,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   encrypted file not into an unencrypted room), pin for everyone (`p`;
   `/pins` reads them). A reply carries the quote of what it answers in
   front (the old reply fallback), since the IServ messenger shows a reply
-  as one only with it; other clients take it off
+  as one only with it; other clients take it off. A click on a reply's
+  quote, or `g` on the reply, goes to the message it answers, loading
+  older messages until it is there
 - Who reacted and who has read up to where, under a message (or only how
   many have read it, for large rooms); who is writing right now (both can
   be switched off, as can telling others that you write)
@@ -94,7 +96,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   button, or by dropping a file onto the terminal, with a caption if you
   like (`/file picture.png | text`); pictures go with their size and a
   small preview
-- `Ctrl+V` takes a picture (or text) from the clipboard, `/paste` sends a
+- `Ctrl+V` (or `Shift+Insert`, which Omarchy's paste sends) takes a picture
+  (or text) from the clipboard, `/paste` sends a
   picture right away
 - Voice messages and audio play in the background if `mpv` is installed
 - Link previews (title and summary), off by default: your homeserver

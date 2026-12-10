@@ -293,13 +293,18 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
                 format!("{name}: {snippet}")
             };
             let quote = fit(&quote, width.saturating_sub(4));
-            lines.push(Row::of(
+            let mut row = Row::of(
                 item,
                 Line::from(vec![
                     Span::styled("  ┃ ", Style::new().fg(theme.border)),
                     Span::styled(quote, dim),
                 ]),
-            ));
+            );
+            // A click on the quote goes to the message it quotes.
+            if crate::message::offered(item, false).quoted {
+                row.action = Some(HitAction::GoTo(item.reply_to.clone()));
+            }
+            lines.push(row);
         }
 
         let body_width = width.saturating_sub(2);

@@ -60,6 +60,7 @@ impl App {
         offer(can.forward, A::Forward, Act::Forward, "Forward");
         offer(can.thread, A::Thread, Act::Thread, "Thread");
         offer(can.history, A::History, Act::Edits, "Edits");
+        offer(can.quoted, A::Quoted, Act::Quoted, "Quoted");
         offer(can.vote, A::Vote, Act::Vote, "Vote");
         offer(can.end_poll, A::EndPoll, Act::EndPoll, "End poll");
         actions

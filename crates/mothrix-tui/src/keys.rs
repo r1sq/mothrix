@@ -74,6 +74,7 @@ pub enum Act {
     Forward,
     Thread,
     Edits,
+    Quoted,
     Vote,
     EndPoll,
 }
@@ -147,6 +148,7 @@ fn act_named(name: &str) -> Act {
         "forward" => A::Forward,
         "thread" => A::Thread,
         "edits" => A::Edits,
+        "quoted" => A::Quoted,
         "vote" => A::Vote,
         "end_poll" => A::EndPoll,
         other => panic!("no act for the key binding {other}"),
@@ -529,6 +531,11 @@ mod tests {
         assert_eq!(keys.act(Place::Conversation, &key("G")), Some(Act::Newest));
         assert_eq!(keys.act(Place::RoomList, &key("G")), Some(Act::Sections));
         assert_eq!(keys.act(Place::RoomList, &key("g")), Some(Act::ToSection));
+        assert_eq!(keys.act(Place::Message, &key("g")), Some(Act::Quoted));
+        // Shift+Insert pastes too, as crossterm reports it (Omarchy's
+        // "paste" sends it to the window).
+        let shift_insert = KeyEvent::new(KeyCode::Insert, KeyModifiers::SHIFT);
+        assert_eq!(keys.act(Place::Everywhere, &shift_insert), Some(Act::Paste));
         // Each built-in key can be given where it is: none meets another.
         let all = BINDINGS
             .iter()

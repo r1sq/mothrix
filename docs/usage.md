@@ -12,7 +12,7 @@ there is to find is in [features.md](features.md); the config file in
 | `Tab` | switch between the room list, the message box and the room info beside the conversation (`Shift+Tab` the other way) |
 | `Ctrl+K` or `/` | find a room by name, among all chats (also in the unread view or with one account shown) |
 | `Ctrl+F` | search messages |
-| `Ctrl+V` | paste a picture or text from the clipboard |
+| `Ctrl+V` or `Shift+Insert` | paste a picture or text from the clipboard |
 | `Alt+S` | settings |
 | `Alt+A` | with several accounts: all of them, or one at a time |
 | `Alt+U` | only unread chats, or all |
@@ -55,7 +55,8 @@ message, `↑` `↓` move the selection, then `r` reply, `a` react (then
 pin, `f` forward, `u` first new message, `t` open its thread (or start
 one), `y` copy code, `x` unfold or fold a long message and the names of
 who reacted or read it, `d` delete, `o` open attachment, `h` the earlier
-versions of an edited message, `b` vote in a poll (then `1`-`9` its
+versions of an edited message, `g` the message a reply answers (a click
+on its quote too), `b` vote in a poll (then `1`-`9` its
 answers; in a poll of several answers each one is ticked or unticked,
 `Esc` when done), `E` end your own poll, `Esc` back.
 
