@@ -76,7 +76,7 @@ pub struct Pictures {
     pub sixel_supported: bool,
     /// The rows the conversation has on screen (0: not known yet). A
     /// Sixel picture is painted only when all of it is in view: one
-    /// taller than this never would be, and is drawn with blocks.
+    /// taller than this is made smaller ([`fitted`]).
     pub view_rows: usize,
     /// The pictures held, by their message's event id (or the logo's key).
     previews: HashMap<String, Preview>,
@@ -89,6 +89,9 @@ pub struct Pictures {
     /// make them again for another cell size: a Sixel picture has its
     /// size in pixels.
     sixel_made_of: HashMap<String, (Vec<u8>, usize, usize)>,
+    /// Smaller copies of those, for where the whole one has no room: the
+    /// last size each was painted at (columns, rows), and its sequence.
+    sixel_fitted: HashMap<String, ((usize, usize), String)>,
     /// The size of a terminal cell in pixels, for Sixel pictures.
     cell_px: (u16, u16),
     /// For which way of drawing (and cell size) the logo was made.
@@ -111,6 +114,7 @@ impl Default for Pictures {
             next_kitty_id: 1,
             sixel: HashMap::new(),
             sixel_made_of: HashMap::new(),
+            sixel_fitted: HashMap::new(),
             cell_px: (10, 20),
             logo_for: None,
             placements: Vec::new(),
@@ -142,6 +146,8 @@ impl Pictures {
                 None => self.sixel.remove(key),
             };
         }
+        // Made again when they are painted next.
+        self.sixel_fitted.clear();
         self.painted.clear();
     }
 
@@ -197,6 +203,7 @@ impl Pictures {
         self.previews.retain(|key, _| key == logo);
         self.sixel.retain(|key, _| key == logo);
         self.sixel_made_of.clear();
+        self.sixel_fitted.clear();
         let gone: Vec<String> = self
             .kitty_ids
             .keys()
@@ -246,15 +253,20 @@ impl Pictures {
         let preview = self.previews.get(key)?;
         // (Only while Sixel is what is drawn with: after the setting
         // changed, a picture made for it earlier is drawn the new way.)
-        if self.graphics == Graphics::Sixel
-            && self.sixel.contains_key(key)
-            && preview.png_columns <= max_width
-            && (self.view_rows == 0 || preview.png_rows <= self.view_rows)
-        {
-            return Some(Drawn::Painted {
-                rows: preview.png_rows,
-                columns: preview.png_columns,
-            });
+        if self.graphics == Graphics::Sixel && self.sixel.contains_key(key) {
+            let whole = (preview.png_columns, preview.png_rows);
+            // A picture whose original is kept is made smaller where the
+            // whole one has no room (the logo only shows where it fits).
+            let size = if self.sixel_made_of.contains_key(key) {
+                fitted(whole, max_width, rows_for_picture(self.view_rows))
+            } else {
+                let fits =
+                    whole.0 <= max_width && (self.view_rows == 0 || whole.1 <= self.view_rows);
+                fits.then_some(whole)
+            };
+            if let Some((columns, rows)) = size {
+                return Some(Drawn::Painted { rows, columns });
+            }
         }
         Some(Drawn::Lines(match self.kitty_ids.get(key) {
             Some(id) => placeholder_lines(preview, *id, max_width),
@@ -320,7 +332,7 @@ impl Pictures {
     pub fn paint(&mut self, visible: Vec<Placement>) -> String {
         let mut out = String::from("\x1b7");
         for placement in &visible {
-            if let Some(sixel) = self.sixel.get(&placement.key) {
+            if let Some(sixel) = self.sixel_for(placement) {
                 out.push_str(&format!("\x1b[{};{}H", placement.y + 1, placement.x + 1));
                 out.push_str(sixel);
             }
@@ -330,10 +342,68 @@ impl Pictures {
         out
     }
 
+    /// The Sixel sequence for a placement: the whole picture, or a copy
+    /// made for the smaller size it was laid out at (made once per size).
+    fn sixel_for(&mut self, placement: &Placement) -> Option<&String> {
+        let key = &placement.key;
+        let size = (usize::from(placement.columns), usize::from(placement.rows));
+        let whole = self
+            .previews
+            .get(key)
+            .map(|preview| (preview.png_columns, preview.png_rows));
+        if whole == Some(size) || !self.sixel_made_of.contains_key(key) {
+            return self.sixel.get(key);
+        }
+        if self
+            .sixel_fitted
+            .get(key)
+            .is_none_or(|(made, _)| *made != size)
+        {
+            let (png, _, _) = &self.sixel_made_of[key];
+            let sixel = crate::sixel::for_preview(png, size.0, size.1, self.cell_px)?;
+            self.sixel_fitted.insert(key.clone(), (size, sixel));
+        }
+        self.sixel_fitted.get(key).map(|(_, sixel)| sixel)
+    }
+
     /// What to write to the terminal when mothrix leaves it.
     pub fn leave(&self) -> Option<String> {
         (self.graphics == Graphics::Kitty).then(crate::kitty::delete_all)
     }
+}
+
+/// The rows of the conversation in view (0: not known) that a picture
+/// may fill: as many as leave room for what comes with it when its
+/// message is selected (the name, a caption, the actions below), so that
+/// all of it can be in view at once.
+fn rows_for_picture(view_rows: usize) -> usize {
+    const AROUND: usize = 3;
+    if view_rows == 0 {
+        0
+    } else {
+        view_rows.saturating_sub(AROUND).max(1)
+    }
+}
+
+/// The columns and rows a Sixel picture of `whole` (columns, rows) takes
+/// where `max_width` columns and `view_rows` rows (0: any) are there: all
+/// of it, or both made smaller by the same factor until it fits (its
+/// pixels are scaled into them with their shape kept: [`crate::sixel`]).
+/// Never less than a cell; nothing where there is no column at all.
+fn fitted(whole: (usize, usize), max_width: usize, view_rows: usize) -> Option<(usize, usize)> {
+    let (columns, rows) = whole;
+    if columns == 0 || rows == 0 || max_width == 0 {
+        return None;
+    }
+    let mut scale = (max_width as f64 / columns as f64).min(1.0);
+    if view_rows > 0 {
+        scale = scale.min(view_rows as f64 / rows as f64);
+    }
+    if scale >= 1.0 {
+        return Some(whole);
+    }
+    let smaller = |count: usize| ((count as f64 * scale).floor() as usize).max(1);
+    Some((smaller(columns), smaller(rows)))
 }
 
 /// Reserve the cells for a picture the terminal draws itself (kitty
@@ -493,6 +563,88 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_with_no_room_for_all_of_it_is_made_smaller_with_its_shape() {
+        // Room enough: all of it.
+        assert_eq!(fitted((60, 18), 80, 30), Some((60, 18)));
+        assert_eq!(fitted((60, 18), 60, 0), Some((60, 18)));
+        // Half the width: half of each.
+        assert_eq!(fitted((60, 18), 30, 30), Some((30, 9)));
+        // Too tall for the rows in view.
+        assert_eq!(fitted((20, 18), 80, 9), Some((10, 9)));
+        // Both: whichever leaves less.
+        assert_eq!(fitted((60, 18), 45, 6), Some((20, 6)));
+        // Never less than a cell, nothing without a column.
+        assert_eq!(fitted((60, 2), 20, 30), Some((20, 1)));
+        assert_eq!(fitted((60, 18), 0, 30), None);
+    }
+
+    #[test]
+    fn a_sixel_picture_is_painted_smaller_where_all_of_it_has_no_room() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(60, 40, image::Rgba([200, 30, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut pictures = pictures(Graphics::Sixel);
+        pictures.view_rows = 30;
+        // Too tall for the rows in view, with its name and actions.
+        pictures.add(
+            "$tall".into(),
+            Preview {
+                png: png.clone(),
+                png_columns: 30,
+                png_rows: 30,
+                ..preview()
+            },
+        );
+        assert!(matches!(
+            pictures.drawn("$tall", 80),
+            Some(Drawn::Painted {
+                rows: 27,
+                columns: 27
+            })
+        ));
+        assert_eq!(rows_for_picture(2), 1);
+        assert_eq!(rows_for_picture(0), 0);
+        let preview = Preview {
+            png,
+            png_columns: 30,
+            png_rows: 10,
+            ..preview()
+        };
+        pictures.add("$a".into(), preview);
+        assert!(matches!(
+            pictures.drawn("$a", 15),
+            Some(Drawn::Painted {
+                rows: 5,
+                columns: 15
+            })
+        ));
+        let placement = |columns: u16, rows: u16| Placement {
+            x: 2,
+            y: 1,
+            columns,
+            rows,
+            key: "$a".into(),
+            selected: false,
+        };
+        let whole = pictures.paint(vec![placement(30, 10)]);
+        assert!(whole.contains(&pictures.sixel["$a"]));
+        // Painted at its smaller size: a copy made for it, once.
+        let smaller = pictures.paint(vec![placement(15, 5)]);
+        assert_ne!(smaller, whole);
+        assert!(smaller.contains("\"1;1;150;100"), "{smaller:?}");
+        assert_eq!(pictures.paint(vec![placement(15, 5)]), smaller);
+        assert_eq!(pictures.sixel_fitted.len(), 1);
+        // Another cell size: made again when it is painted next.
+        pictures.set_cell_px((8, 16));
+        assert!(pictures.sixel_fitted.is_empty());
+        pictures.paint(vec![placement(15, 5)]);
+        assert_eq!(pictures.sixel_fitted["$a"].0, (15, 5));
+        pictures.clear();
+        assert!(pictures.sixel_fitted.is_empty());
+    }
+
+    #[test]
     fn sixel_pictures_are_painted_where_nothing_covers_them() {
         let mut pictures = pictures(Graphics::Sixel);
         // A picture that is a Sixel sequence already.
@@ -505,7 +657,8 @@ mod tests {
                 columns: 6
             })
         ));
-        // Too wide for the room there is: half blocks instead.
+        // Too wide for the room there is, and without its original to
+        // make a smaller one of (as the logo): half blocks instead.
         assert!(matches!(pictures.drawn("$a", 5), Some(Drawn::Lines(_))));
 
         let placement = |x: u16, key: &str| Placement {

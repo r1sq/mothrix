@@ -113,14 +113,17 @@ pub fn encode(picture: &RgbaImage) -> String {
     out
 }
 
-/// The picture of a preview, scaled to fill its box of cells on a terminal
-/// whose cells are `cell` pixels in size.
+/// The picture of a preview, as large as fits into its box of cells on a
+/// terminal whose cells are `cell` pixels in size.
 pub fn for_preview(png: &[u8], columns: usize, rows: usize, cell: (u16, u16)) -> Option<String> {
     let picture = image::load_from_memory(png).ok()?;
     let width = (columns as u32 * u32::from(cell.0)).clamp(1, 2000);
     let height = (rows as u32 * u32::from(cell.1)).clamp(1, 2000);
+    // Its shape kept: cells made smaller than the picture's own count
+    // ([`crate::pictures`]) are rounded down, and what is left of them
+    // stays unpainted.
     let scaled = picture
-        .resize_exact(width, height, image::imageops::FilterType::Triangle)
+        .resize(width, height, image::imageops::FilterType::Triangle)
         .to_rgba8();
     Some(encode(&scaled))
 }

@@ -49,7 +49,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   each under its header above the rest; this is kept per device. In the
   iPhone app: "pinned rooms in the unread view" and the `[x]` before a
   section in the menu. The view is on again at the next start if that is
-  how it was left, and it folds nothing
+  how it was left. The sections it keeps fold there (`z`, a click or tap on
+  the header) apart from the list of all chats; what is unread does not
 - Notifications per room: all messages, mentions only, or muted (`M`);
   muted rooms are dimmed
 
@@ -86,7 +87,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 - Pictures right in the conversation: sharp in kitty and Ghostty (kitty
   graphics) and in terminals that draw Sixel (foot, WezTerm, Konsole,
   Windows Terminal, xterm as VT340), as coloured half blocks in any other
-  true-colour terminal
+  true-colour terminal. A Sixel picture that has no room beside the room
+  list or in the rows in view is made smaller, with its shape kept
 - `o` opens the original, or any file, in the desktop's default app
 - Send files with `/file <path>` (`Tab` completes the path), the `+ file`
   button, or by dropping a file onto the terminal, with a caption if you
