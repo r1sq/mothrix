@@ -11,7 +11,7 @@ import { act, accounts, avatars, lines, onDesktop, rooms, settings, type Line, t
 import { ItemMenu } from "./Menu";
 import { Page } from "./Page";
 import { when } from "./format";
-import { colorOf } from "./theme";
+import { avatarStyle } from "./theme";
 
 function Badge(props: { unread: number; mentions: number }) {
   return () =>
@@ -208,7 +208,7 @@ function RoomRow(props: { line: Line }) {
               class="w-[52px] h-[52px] rounded-full"
               imageClass="rounded-full"
               fallbackClass="rounded-full items-center justify-center text-[19px] font-semibold text-background"
-              fallbackStyle={{ backgroundColor: colorOf(row().label) }}
+              fallbackStyle={avatarStyle(row().label)}
             />
           )}
           <View class="flex-1 gap-0.5 border-b border-border/60 pb-2.5 pt-1">

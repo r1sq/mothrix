@@ -11,7 +11,7 @@ import { act, accounts, apply, askPushers, avatars, installRelease, onDesktop, p
 import { ask } from "./Ask";
 import { platform } from "./platform";
 import { Page } from "./Page";
-import { colorOf, header } from "./theme";
+import { avatarStyle, header } from "./theme";
 
 export function Group(props: { title: string; footer?: string; children: JSX.Element }) {
   return (
@@ -196,7 +196,7 @@ function AccountRow(props: { account: Account; index: number; last: boolean }) {
           class="w-10 h-10 rounded-full"
           imageClass="rounded-full"
           fallbackClass="rounded-full items-center justify-center text-[16px] font-semibold text-background"
-          fallbackStyle={{ backgroundColor: colorOf(props.account.user_id) }}
+          fallbackStyle={avatarStyle(props.account.user_id)}
         />
       )}
       <View class="flex-1">

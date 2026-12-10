@@ -27,7 +27,7 @@ import {
 import { ask as askText } from "./Ask";
 import { Page } from "./Page";
 import { Group, Row } from "./Settings";
-import { colorOf, header } from "./theme";
+import { avatarStyle, header } from "./theme";
 
 const notifyModes: [string, string][] = [
   ["Default", "As the account's rules say"],
@@ -114,7 +114,7 @@ function Member(props: { member: RoomMember; room: string; offers?: MemberOffers
         name={props.member.name}
         class="w-9 h-9 rounded-full"
         fallbackClass="rounded-full items-center justify-center text-[14px] font-semibold text-background"
-        fallbackStyle={{ backgroundColor: colorOf(props.member.name) }}
+        fallbackStyle={avatarStyle(props.member.name)}
       />
       <View class="flex-1">
         <Text class="text-[16px] text-foreground">{props.member.name}</Text>
@@ -196,7 +196,7 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
                   class="w-24 h-24 rounded-full"
                   imageClass="rounded-full"
                   fallbackClass="rounded-full items-center justify-center text-[36px] font-semibold text-background"
-                  fallbackStyle={{ backgroundColor: colorOf(name) }}
+                  fallbackStyle={avatarStyle(name)}
                 />
               </View>
               <Text class="text-[24px] font-bold text-foreground text-center">{name}</Text>

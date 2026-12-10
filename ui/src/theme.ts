@@ -62,10 +62,33 @@ export function header() {
     : undefined;
 }
 
+/** A number for a name, the same every time. */
+function hashOf(name: string): number {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+  return hash;
+}
+
 /** A sender's colour: Rust's, or one of the theme's by the name. */
 export function colorOf(name: string): string {
   const senders = settings()?.theme.senders ?? ["#f2c46d"];
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
-  return senders[hash % senders.length];
+  return senders[hashOf(name) % senders.length];
+}
+
+/** The background of an avatar without a picture (under its initials):
+ * the name's colour running down into another of the theme's, with a
+ * light disc to the upper right (as the pictures `dev/seed-avatars.py`
+ * makes); the same for a name every time. */
+export function avatarStyle(name: string): { backgroundColor: string; backgroundImage: string } {
+  const senders = settings()?.theme.senders ?? ["#f2c46d"];
+  const hash = hashOf(name);
+  const first = hash % senders.length;
+  // Another one where the theme has more than one.
+  const step = senders.length > 1 ? 1 + (Math.floor(hash / senders.length) % (senders.length - 1)) : 0;
+  const top = senders[first];
+  const bottom = senders[(first + step) % senders.length];
+  return {
+    backgroundColor: top,
+    backgroundImage: `radial-gradient(circle at 68% 32%, #ffffff4d 0, #ffffff4d 22%, #ffffff00 23%), linear-gradient(to bottom, ${top}, ${bottom})`,
+  };
 }
