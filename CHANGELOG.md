@@ -3,6 +3,16 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.17.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### New
+
+- **Sharp pictures that fit.** In terminals that draw Sixel (Windows Terminal, foot, WezTerm, Konsole, xterm), a picture too wide for the conversation or too tall for the rows in view is made smaller, with its shape kept. Before, it fell back to coloured half blocks, so the same picture was sharp or blocky depending on the window.
+- **Folding in the unread view.** The sections the unread view keeps (pinned rooms, your own sections picked for it, their subsections) fold there: `z`, or a click or tap on the header. Their fold state is the unread view's own, apart from the list of all chats. What is unread below them still does not fold.
+- **Avatars without a picture** in the iPhone app and the desktop GUI: the name's colour runs down into a second colour of the theme, with a light disc behind the initials, in place of a flat colour.
+
 ## 0.16.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
