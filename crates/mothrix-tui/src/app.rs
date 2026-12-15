@@ -2461,8 +2461,11 @@ impl App {
             self.composer.set(&text);
             self.focus = Focus::Composer;
             self.notice = Some(format!("{WHY} Your text is back in the message box."));
-        } else if !shown && self.state.drafts.get(key, None).is_none() {
-            self.state.drafts.keep(key, None, &text);
+        } else if !shown
+            && self.state.drafts.get(key, None).is_none()
+            // Said only of what is kept (not of what may not be).
+            && self.state.drafts.keep(key, None, &text)
+        {
             self.state_dirty = true;
             self.notice = Some(format!("{WHY} Your text is kept as that room's draft."));
         } else {
@@ -5543,6 +5546,20 @@ mod tests {
                 .as_deref()
                 .is_some_and(|n| n.contains("a second one"))
         );
+        // What may not be kept as a draft is not said to be kept.
+        app.open("!b".into(), &mut Vec::new());
+        app.state.drafts.clear(&RoomKey::from("!a"), None);
+        app.tell(Update::NotSent {
+            into: Conversation::new("!a".into(), Some("$1".into())),
+            text: "/recover EsTc".into(),
+        });
+        assert_eq!(app.state.drafts.get(&RoomKey::from("!a"), None), None);
+        assert!(app.notice.as_deref().is_some_and(|n| !n.contains("draft")));
+        app.open("!a".into(), &mut Vec::new());
+        app.state
+            .drafts
+            .keep(&RoomKey::from("!a"), None, "for thread one");
+        app.enter_thread("$2".into(), &mut Vec::new());
         // Its own thread shown: back into the box, as before.
         app.enter_thread("$1".into(), &mut Vec::new());
         assert_eq!(app.composer.text(), "");

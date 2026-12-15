@@ -2000,6 +2000,12 @@ impl View {
                 .into_iter()
                 .filter(|event| !(switched && matches!(event, Event::Timeline { .. }))),
         );
+        // The message looked for is loaded: the screens go to it. Asked
+        // here, after what is open was told: a jump the account answered
+        // before another room was opened is not that room's.
+        if let Some(event_id) = self.state.take_found_jump() {
+            events.push(Event::Reveal { event_id });
+        }
         events
     }
 
@@ -3588,11 +3594,9 @@ impl accounts::FrontEnd for View {
                     },
                 });
             }
-            ForFrontEnd::Reveal(event_id) => {
-                // Told: the screens scroll to it from here.
-                self.state.jumped();
-                self.events.push(Event::Reveal { event_id });
-            }
+            // Told with the next events (`take_events`), if it is still
+            // the jump then: core keeps that it was found.
+            ForFrontEnd::Reveal(_) => {}
             ForFrontEnd::MediaFile { event_id, path } => self.events.push(Event::Media {
                 asked: Asked::answers(&self.asked.media, &event_id),
                 event_id,
@@ -4386,6 +4390,55 @@ mod tests {
                     if *room == "work/!b" && event_id == "$poll"
             ),
             "{commands:?}"
+        );
+    }
+
+    /// The account's answer and the screens' next events are two
+    /// moments: another room opened between them is not scrolled to the
+    /// message looked for in the last one (GitHub pull request 11).
+    #[test]
+    fn a_jump_answered_before_another_room_opened_is_not_told_for_that_room() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.take_events();
+        let commands = view.act(Action::Reveal {
+            event_id: "$1".into(),
+        });
+        let [Command::Reveal { nth, .. }] = commands.as_slice() else {
+            panic!("{commands:?}")
+        };
+        let found = Update::Reveal {
+            nth: *nth,
+            event_id: "$1".into(),
+            found: true,
+        };
+        view.tell(found);
+        view.act(Action::Open {
+            room: "work/!b".into(),
+        });
+        let told = view.take_events();
+        assert!(
+            !told.iter().any(|e| matches!(e, Event::Reveal { .. })),
+            "{told:?}"
+        );
+        // Told at once otherwise, after what is open.
+        view.act(Action::Open { room: "!a".into() });
+        let commands = view.act(Action::Reveal {
+            event_id: "$1".into(),
+        });
+        let [Command::Reveal { nth, .. }] = commands.as_slice() else {
+            panic!("{commands:?}")
+        };
+        view.tell(Update::Reveal {
+            nth: *nth,
+            event_id: "$1".into(),
+            found: true,
+        });
+        let told = view.take_events();
+        assert!(matches!(told.last(), Some(Event::Reveal { event_id }) if event_id == "$1"));
+        assert!(
+            matches!(told.first(), Some(Event::Opened { .. })),
+            "{told:?}"
         );
     }
 

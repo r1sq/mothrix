@@ -2400,13 +2400,20 @@ impl Session {
                 });
             }
             Command::Reveal { nth, event_id } => {
-                let timeline = Arc::clone(timeline_of(open)?);
+                // Nowhere to look, or nothing to look for: answered too,
+                // so that the jump ends and is not waited for.
+                let (Ok(timeline), Ok(id)) = (timeline_of(open), EventId::parse(&event_id)) else {
+                    let _ = tx.send(Update::Reveal {
+                        nth,
+                        event_id,
+                        found: false,
+                    });
+                    return Ok(());
+                };
+                let timeline = Arc::clone(timeline);
                 let tx = tx.clone();
                 let mut paused = paused.subscribe();
                 tokio::spawn(async move {
-                    let Ok(id) = EventId::parse(&event_id) else {
-                        return;
-                    };
                     // Page back through history until the message turns up.
                     for _ in 0..60 {
                         // Each page goes into the store: not while paused.

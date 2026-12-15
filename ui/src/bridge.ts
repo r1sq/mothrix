@@ -251,6 +251,12 @@ export function place(): Place {
  * the conversation this was begun in, for what takes its time (a page
  * filled in); without, the one shown now. */
 export function act(type: string, fields: Record<string, unknown> = {}, where: Place = place()) {
+  // Another message is looked for: the last one is no longer gone to
+  // (the conversation would scroll to it once more while this one loads).
+  if (type === "reveal" || type === "show_hit") {
+    const last = untracked(reveal);
+    if (last) apply({ type: "revealed", event_id: last });
+  }
   const action: Record<string, unknown> = { ...fields, type };
   if (where.room) {
     action.in_room = where.room;

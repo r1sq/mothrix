@@ -239,8 +239,9 @@ pub struct ClientState {
     /// The message looked for in the conversation shown (a search hit,
     /// the message a reply quotes), with its jump's number: the last one
     /// asked ([`ClientState::jump_to`]). Another conversation shown, and
-    /// it is no longer looked for.
-    jump: Option<(u64, String)>,
+    /// it is no longer looked for. Last, whether the account said that
+    /// it is loaded ([`ClientState::take_found_jump`]).
+    jump: Option<(u64, String, bool)>,
     /// How many jumps were asked.
     jumps: u64,
     /// The conversation of the open room or thread.
@@ -649,7 +650,7 @@ impl ClientState {
     /// answer, whenever it comes, moves nothing (`take`).
     pub fn jump_to(&mut self, event_id: &str) -> Command {
         self.jumps += 1;
-        self.jump = Some((self.jumps, event_id.to_owned()));
+        self.jump = Some((self.jumps, event_id.to_owned(), false));
         Command::Reveal {
             nth: self.jumps,
             event_id: event_id.to_owned(),
@@ -660,7 +661,17 @@ impl ClientState {
     /// shown ([`ClientState::jumped`]), could not be loaded or another
     /// conversation is shown.
     pub fn jump(&self) -> Option<&str> {
-        self.jump.as_ref().map(|(_, event_id)| event_id.as_str())
+        self.jump.as_ref().map(|(_, event_id, _)| event_id.as_str())
+    }
+
+    /// The message looked for, once the account said that it is loaded:
+    /// taken, for a front end that tells its screens to go there. Asked
+    /// when the screens are told (not when the account's answer comes):
+    /// another conversation shown in between gave the jump up, and its
+    /// message is not gone to in that one.
+    pub fn take_found_jump(&mut self) -> Option<String> {
+        let (_, event_id, _) = self.jump.take_if(|(_, _, found)| *found)?;
+        Some(event_id)
     }
 
     /// The front end showed the message looked for.
@@ -978,14 +989,19 @@ impl ClientState {
             // is shown (another one shown gave it up): an earlier one's
             // answer, come late, would move the selection away again or
             // say of a message nobody waits for that it is not there.
-            Update::Reveal { nth, .. } if self.jump.as_ref().map(|(n, _)| *n) != Some(nth) => {
+            Update::Reveal { nth, .. } if self.jump.as_ref().map(|(n, _, _)| *n) != Some(nth) => {
                 return None;
             }
             Update::Reveal {
                 event_id,
                 found: true,
                 ..
-            } => ForFrontEnd::Reveal(event_id),
+            } => {
+                if let Some((_, _, found)) = &mut self.jump {
+                    *found = true;
+                }
+                ForFrontEnd::Reveal(event_id)
+            }
             Update::Reveal { .. } => {
                 self.jump = None;
                 ForFrontEnd::Notice("That message could not be loaded here.".to_owned())
@@ -1549,6 +1565,25 @@ mod tests {
         assert_eq!(state.jump(), Some("$y"));
         state.jumped();
         assert_eq!(state.jump(), None);
+
+        // Found, for a front end that tells its screens later: taken
+        // once, not before the account said so, and not after another
+        // conversation was shown in between or another jump was asked.
+        let x = state.jump_to("$x");
+        assert_eq!(state.take_found_jump(), None);
+        assert_eq!(state.jump(), Some("$x"));
+        state.take(answer(&x, true));
+        assert_eq!(state.take_found_jump().as_deref(), Some("$x"));
+        assert_eq!(state.take_found_jump(), None);
+        let x = state.jump_to("$x");
+        state.take(answer(&x, true));
+        state.jump_to("$z");
+        assert_eq!(state.take_found_jump(), None);
+        let z = state.jump_to("$z");
+        state.take(answer(&z, true));
+        state.open(&RoomKey::from("!b"));
+        assert_eq!(state.take_found_jump(), None);
+        state.open(&RoomKey::from("!a"));
 
         // Another conversation shown gives the jump up: another room,
         // a thread, out of it, no room. Its answer moves nothing there,
