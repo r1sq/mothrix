@@ -3,6 +3,19 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.25.1
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Fixed
+
+- In the desktop GUI and the iPhone app, a message that was being looked for (a search hit, the message a reply quotes) could be scrolled to in another chat, when that chat was opened in the moment the message was loaded.
+- Going to a message that cannot be looked for at all now says that it could not be loaded, and no longer keeps saying that it is loading.
+- In the desktop GUI and the iPhone app, going to another message gives up the one gone to before at once.
+- In the terminal, the text of a message that was not sent is said to be kept as a draft only when it was kept.
+
+Thanks to helmbrandt, whose pull requests these four points come from.
+
 ## 0.25.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
