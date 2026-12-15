@@ -14,7 +14,8 @@
 //! [`Reminders`] serializes them.
 //!
 //! The rules are here for every front end: the times offered
-//! ([`choices`]), one reminder per message, which are due and that each
+//! ([`choices`]), a time typed and how it is read ([`typed`]), one
+//! reminder per message, which are due and that each
 //! is told once per run ([`ClientState::reminders_told`]), what a list
 //! shows ([`ClientState::reminder_rows`]) and why one cannot be opened
 //! ([`ClientState::reminder_gone`]). The time and its zone are handed in
@@ -24,7 +25,10 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Datelike, Duration, NaiveTime, TimeZone, Timelike, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone,
+    Timelike, Weekday,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{client_state::ClientState, model::Conversation, room_key::RoomKey};
@@ -59,6 +63,24 @@ impl Clock {
             Clock::Wall => choices(&chrono::Local::now()),
             Clock::At(now) => choices(&now),
         }
+    }
+
+    /// The time `text` names now, or why it names none ([`typed`]).
+    pub fn typed(self, text: &str) -> Result<Typed, String> {
+        match self {
+            Clock::Wall => typed(text, &chrono::Local::now()),
+            Clock::At(now) => typed(text, &now),
+        }
+    }
+
+    /// Today's date in the clock's zone, as an ISO date ("2026-12-15"):
+    /// a screen's calendar offers no day before it.
+    pub fn today(self) -> String {
+        let today = match self {
+            Clock::Wall => chrono::Local::now().date_naive(),
+            Clock::At(now) => now.date_naive(),
+        };
+        today.format("%Y-%m-%d").to_string()
     }
 
     /// The reminders of `state` as a list shows them now
@@ -408,6 +430,239 @@ pub fn choices<Tz: TimeZone>(now: &DateTime<Tz>) -> Vec<Choice> {
             })
         })
         .collect()
+}
+
+/// A time the user typed, as it was read ([`typed`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Typed {
+    /// The time, in seconds since 1970.
+    pub due: i64,
+    /// The time in words, as a choice says its own ("tomorrow 9:00",
+    /// "Thu 24 Dec, 15:30"): shown before it is taken, so that a date
+    /// read another way than it was meant is seen.
+    pub when: String,
+}
+
+/// What a field for a typed time says while it is empty.
+pub const TYPED_HINT: &str = "A time (15:30), a day (fri, 24.12.) or both.";
+
+/// What is said of text that is no time and no day.
+const NOT_READ: &str = "Not read as a time. Type one like 15:30, tomorrow 9:00 or 24.12. 15:30.";
+
+/// How many years ahead a day without a year is looked for: far enough
+/// for a 29 February after a year that is divisible by four and has none
+/// (2100).
+const YEARS_AHEAD: i32 = 8;
+
+/// A day as it was typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Day {
+    /// So many days from today ("today", "tomorrow").
+    Ahead(i64),
+    /// The next such weekday, never today.
+    Next(Weekday),
+    /// A day and a month, of the year where one was typed.
+    Date {
+        day: u32,
+        month: u32,
+        year: Option<i32>,
+    },
+}
+
+/// A word as the time of day it is ("15:30", "9:05": hour and minute),
+/// why it is none though it looks like one ("25:00"), or nothing where
+/// it is something else.
+fn time_typed(word: &str) -> Option<Result<NaiveTime, String>> {
+    let (hour, minute) = word.split_once(':')?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(hour) || hour.len() > 2 || !digits(minute) || minute.len() != 2 {
+        return None;
+    }
+    let (hour, minute): (u32, u32) = (hour.parse().ok()?, minute.parse().ok()?);
+    Some(
+        NaiveTime::from_hms_opt(hour, minute, 0).ok_or_else(|| {
+            format!("No such time: {hour}:{minute:02}. Type one like 9:05 or 15:30.")
+        }),
+    )
+}
+
+/// A word as the day it names, or nothing where it names none: "today",
+/// "tomorrow", a weekday in English, short or long, "2026-12-24",
+/// "24.12.2026" (also "24.12.26"), "24.12." and "24.12".
+fn day_typed(word: &str) -> Option<Day> {
+    let named = match word {
+        "today" => Some(Day::Ahead(0)),
+        "tomorrow" => Some(Day::Ahead(1)),
+        "mon" | "monday" => Some(Day::Next(Weekday::Mon)),
+        "tue" | "tues" | "tuesday" => Some(Day::Next(Weekday::Tue)),
+        "wed" | "wednesday" => Some(Day::Next(Weekday::Wed)),
+        "thu" | "thur" | "thurs" | "thursday" => Some(Day::Next(Weekday::Thu)),
+        "fri" | "friday" => Some(Day::Next(Weekday::Fri)),
+        "sat" | "saturday" => Some(Day::Next(Weekday::Sat)),
+        "sun" | "sunday" => Some(Day::Next(Weekday::Sun)),
+        _ => None,
+    };
+    if named.is_some() {
+        return named;
+    }
+    // A number of at most `longest` digits, and nothing else.
+    let number = |part: &str, longest: usize| -> Option<u32> {
+        let digits = !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+        (digits && part.len() <= longest)
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let parts: Vec<&str> = word.split('-').collect();
+    if let [year, month, day] = parts[..] {
+        return Some(Day::Date {
+            day: number(day, 2)?,
+            month: number(month, 2)?,
+            year: Some((year.len() == 4).then(|| number(year, 4)).flatten()? as i32),
+        });
+    }
+    let parts: Vec<&str> = word.split('.').collect();
+    let (day, month, year) = match parts[..] {
+        [day, month] | [day, month, ""] => (day, month, None),
+        // Two digits are a year of this century.
+        [day, month, year] => match year.len() {
+            2 => (day, month, Some(2000 + number(year, 2)? as i32)),
+            4 => (day, month, Some(number(year, 4)? as i32)),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(Day::Date {
+        day: number(day, 2)?,
+        month: number(month, 2)?,
+        year,
+    })
+}
+
+/// The time `text` names at `now`, in `now`'s time zone, or why it names
+/// none, as a sentence that says what to type. Every front end reads a
+/// typed time with this, at each key and when it is taken.
+///
+/// It reads a time of day ("15:30", "9:05": today where that is still
+/// to come, else tomorrow), a day (at nine in the morning: "today",
+/// "tomorrow", a weekday in English, short or long, which is the next
+/// such day and never today, "2026-12-24", "24.12.2026", and "24.12."
+/// or "24.12", the next such day whose time is still to come), or a day
+/// and a time in either order ("fri 15:30", "15:30 24.12.", also
+/// "2026-12-24T15:30" and "tomorrow at 9:00"). Capitals and spaces
+/// count for nothing.
+///
+/// Refused are a time that has passed, a day or a time of day there is
+/// none of (30.2., 25:00), a time the zone's clocks leave out on that
+/// day, and what is none of the above. No time is too far ahead: a year
+/// has to have four digits (or two, of this century), and what it then
+/// says ([`Typed::when`], with the year) is shown before it is taken.
+pub fn typed<Tz: TimeZone>(text: &str, now: &DateTime<Tz>) -> Result<Typed, String> {
+    let at = read(text, now)?;
+    Ok(Typed {
+        due: at.timestamp(),
+        when: day_and_time(&at, now),
+    })
+}
+
+/// [`typed`], as the time itself.
+fn read<Tz: TimeZone>(text: &str, now: &DateTime<Tz>) -> Result<DateTime<Tz>, String> {
+    let text = text.to_lowercase();
+    let mut day = None;
+    let mut time = None;
+    for word in text.split_whitespace() {
+        let word = word.trim_end_matches(',');
+        // "2026-12-24t15:30" is a day and a time; no day's name has a
+        // "t" after a digit.
+        let halves = match word.split_once('t') {
+            Some((before, after)) if before.ends_with(|last: char| last.is_ascii_digit()) => {
+                vec![before, after]
+            }
+            _ => vec![word],
+        };
+        for half in halves {
+            if half == "at" || half.is_empty() {
+                continue;
+            }
+            if let Some(read) = time_typed(half) {
+                // One time of day, not two.
+                if time.replace(read?).is_some() {
+                    return Err(NOT_READ.to_owned());
+                }
+            } else if let Some(read) = day_typed(half) {
+                if day.replace(read).is_some() {
+                    return Err(NOT_READ.to_owned());
+                }
+            } else {
+                return Err(NOT_READ.to_owned());
+            }
+        }
+    }
+    let morning = NaiveTime::from_hms_opt(MORNING, 0, 0).ok_or(NOT_READ)?;
+    let today = now.date_naive();
+    // The time in the zone, where its clocks have it on that day (the
+    // earlier one where they have it twice).
+    let zoned = |at: NaiveDateTime| match now.timezone().from_local_datetime(&at) {
+        LocalResult::None => Err(format!(
+            "The clocks leave {}:{:02} out on that day. Type another time, like 15:30 or tomorrow 9:00.",
+            at.hour(),
+            at.minute()
+        )),
+        found => found.earliest().ok_or_else(|| NOT_READ.to_owned()),
+    };
+    // That time, where it is still to come.
+    let ahead = |at: DateTime<Tz>| match at > *now {
+        true => Ok(at),
+        false => Err(format!(
+            "That is past: {}. Type a time still to come, like 15:30 or tomorrow 9:00.",
+            day_and_time(&at, now)
+        )),
+    };
+    match (day, time) {
+        (None, None) => Err(NOT_READ.to_owned()),
+        // A time of day alone: today's, or tomorrow's once that passed.
+        (None, Some(time)) => {
+            let at = zoned(today.and_time(time))?;
+            match at > *now {
+                true => Ok(at),
+                false => zoned((today + Duration::days(1)).and_time(time)),
+            }
+        }
+        (Some(Day::Ahead(days)), time) => ahead(zoned(
+            (today + Duration::days(days)).and_time(time.unwrap_or(morning)),
+        )?),
+        (Some(Day::Next(weekday)), time) => {
+            let from = i64::from(today.weekday().num_days_from_monday());
+            let to = i64::from(weekday.num_days_from_monday());
+            // One to seven days on: today's weekday is next week's.
+            let days = (to - from + 6).rem_euclid(7) + 1;
+            zoned((today + Duration::days(days)).and_time(time.unwrap_or(morning)))
+        }
+        (Some(Day::Date { day, month, year }), time) => {
+            // Said from the numbers read, not with the text typed.
+            let none = || {
+                format!(
+                    "No such day: {day}.{month}.{} Type a date like 24.12. or 2026-12-24.",
+                    year.map(|year| format!("{year}.")).unwrap_or_default()
+                )
+            };
+            let time = time.unwrap_or(morning);
+            if let Some(year) = year {
+                let date = NaiveDate::from_ymd_opt(year, month, day).ok_or_else(none)?;
+                return ahead(zoned(date.and_time(time))?);
+            }
+            // Without a year: the next such day whose time is to come.
+            for year in today.year()..=today.year() + YEARS_AHEAD {
+                let Some(date) = NaiveDate::from_ymd_opt(year, month, day) else {
+                    continue;
+                };
+                let at = zoned(date.and_time(time))?;
+                if at > *now {
+                    return Ok(at);
+                }
+            }
+            Err(none())
+        }
+    }
 }
 
 /// "9:05", "14:00".
@@ -842,6 +1097,366 @@ mod tests {
             .with_ymd_and_hms(2026, 12, 15, 1, 0, 0)
             .unwrap();
         assert_eq!(due_line(due, &west), "today 4:00");
+    }
+
+    /// What `text` is read as at `now`: the time, as RFC 3339.
+    fn read_as(text: &str, now: &DateTime<FixedOffset>) -> Result<String, String> {
+        let typed = typed(text, now)?;
+        Ok(now
+            .timezone()
+            .timestamp_opt(typed.due, 0)
+            .unwrap()
+            .to_rfc3339())
+    }
+
+    fn time(at: &str) -> Result<String, String> {
+        Ok(format!("{at}:00+02:00"))
+    }
+
+    #[test]
+    fn a_time_of_day_alone_is_today_s_while_it_is_to_come_and_tomorrow_s_after() {
+        // Tuesday, 15 December 2026, 14:20 and half a minute.
+        let now = at(2026, 12, 15, 14, 20);
+        assert_eq!(read_as("15:30", &now), time("2026-12-15T15:30"));
+        assert_eq!(read_as("14:21", &now), time("2026-12-15T14:21"));
+        // The minute that began is past by its seconds.
+        assert_eq!(read_as("14:20", &now), time("2026-12-16T14:20"));
+        assert_eq!(read_as("9:05", &now), time("2026-12-16T09:05"));
+        assert_eq!(read_as("09:05", &now), time("2026-12-16T09:05"));
+        assert_eq!(read_as("7:00", &now), time("2026-12-16T07:00"));
+        assert_eq!(read_as("0:00", &now), time("2026-12-16T00:00"));
+        // What it is read as is said as a choice says its time.
+        assert_eq!(typed("15:30", &now).unwrap().when, "today 15:30");
+        assert_eq!(typed("9:05", &now).unwrap().when, "tomorrow 9:05");
+        // Before that time of day, on the same day.
+        let morning = at(2026, 12, 15, 6, 0);
+        assert_eq!(read_as("7:00", &morning), time("2026-12-15T07:00"));
+        // Capitals and spaces count for nothing.
+        assert_eq!(read_as("   15:30  ", &now), time("2026-12-15T15:30"));
+    }
+
+    #[test]
+    fn a_day_alone_is_nine_in_the_morning_and_a_day_and_a_time_go_in_either_order() {
+        let now = at(2026, 12, 15, 14, 20);
+        for day in ["2026-12-24", "24.12.2026", "24.12.26", "24.12.", "24.12"] {
+            assert_eq!(read_as(day, &now), time("2026-12-24T09:00"), "{day}");
+            for text in [
+                format!("{day} 15:30"),
+                format!("15:30 {day}"),
+                format!("  {day}   15:30 "),
+                format!("{day}, 15:30"),
+                format!("{day} at 15:30"),
+            ] {
+                assert_eq!(read_as(&text, &now), time("2026-12-24T15:30"), "{text}");
+            }
+        }
+        assert_eq!(read_as("2026-12-24T15:30", &now), time("2026-12-24T15:30"));
+        assert_eq!(read_as("2026-12-24t9:05", &now), time("2026-12-24T09:05"));
+        assert_eq!(read_as("1.3.2027", &now), time("2027-03-01T09:00"));
+        assert_eq!(read_as("2027-3-1 8:00", &now), time("2027-03-01T08:00"));
+        assert_eq!(
+            typed("24.12. 15:30", &now).unwrap().when,
+            "Thu 24 Dec, 15:30"
+        );
+        assert_eq!(
+            typed("1.3.2027", &now).unwrap().when,
+            "Mon 1 Mar 2027, 9:00"
+        );
+        // Today and tomorrow by their names.
+        assert_eq!(read_as("tomorrow", &now), time("2026-12-16T09:00"));
+        assert_eq!(read_as("Tomorrow 7:30", &now), time("2026-12-16T07:30"));
+        assert_eq!(read_as("7:30 TOMORROW", &now), time("2026-12-16T07:30"));
+        assert_eq!(read_as("today 18:00", &now), time("2026-12-15T18:00"));
+        assert_eq!(
+            read_as("today", &at(2026, 12, 15, 6, 0)),
+            time("2026-12-15T09:00")
+        );
+    }
+
+    #[test]
+    fn a_weekday_is_the_next_such_day_and_never_today() {
+        // A Tuesday.
+        let now = at(2026, 12, 15, 14, 20);
+        for (names, day) in [
+            (&["wed", "Wednesday"][..], "2026-12-16"),
+            (&["thu", "thur", "thurs", "THURSDAY"], "2026-12-17"),
+            (&["fri", "Friday"], "2026-12-18"),
+            (&["sat", "saturday"], "2026-12-19"),
+            (&["sun", "Sunday"], "2026-12-20"),
+            (&["mon", "monday"], "2026-12-21"),
+            // Today's weekday is next week's, also early in the morning
+            // and with a time that is still to come.
+            (&["tue", "tues", "Tuesday"], "2026-12-22"),
+        ] {
+            for name in names {
+                assert_eq!(read_as(name, &now), time(&format!("{day}T09:00")), "{name}");
+                assert_eq!(
+                    read_as(&format!("{name} 18:00"), &now),
+                    time(&format!("{day}T18:00")),
+                    "{name}"
+                );
+                assert_eq!(
+                    read_as(&format!("18:00 {name}"), &now),
+                    time(&format!("{day}T18:00")),
+                    "{name}"
+                );
+            }
+        }
+        assert_eq!(
+            read_as("tue 8:00", &at(2026, 12, 15, 0, 5)),
+            time("2026-12-22T08:00")
+        );
+        assert_eq!(typed("fri 15:30", &now).unwrap().when, "Fri 15:30");
+        assert_eq!(typed("tue", &now).unwrap().when, "Tue 22 Dec, 9:00");
+    }
+
+    #[test]
+    fn a_day_without_a_year_is_the_next_one_whose_time_is_to_come() {
+        // Before that day of the year: this year's.
+        let before = at(2026, 12, 15, 14, 20);
+        assert_eq!(read_as("24.12.", &before), time("2026-12-24T09:00"));
+        // On it, before and after the time: this year's, then next year's.
+        let on = at(2026, 12, 24, 14, 20);
+        assert_eq!(read_as("24.12. 15:30", &on), time("2026-12-24T15:30"));
+        assert_eq!(read_as("24.12. 14:00", &on), time("2027-12-24T14:00"));
+        assert_eq!(read_as("24.12.", &on), time("2027-12-24T09:00"));
+        assert_eq!(
+            read_as("24.12", &at(2026, 12, 24, 8, 0)),
+            time("2026-12-24T09:00")
+        );
+        // After it: next year's, and it says the year.
+        let after = at(2026, 12, 27, 10, 0);
+        assert_eq!(read_as("24.12.", &after), time("2027-12-24T09:00"));
+        assert_eq!(
+            typed("24.12. 15:30", &after).unwrap().when,
+            "Fri 24 Dec 2027, 15:30"
+        );
+        assert_eq!(read_as("3.1.", &after), time("2027-01-03T09:00"));
+        // A 29 February: the next year that has one.
+        assert_eq!(read_as("29.2.", &before), time("2028-02-29T09:00"));
+        assert_eq!(
+            read_as("29.2. 7:00", &at(2028, 2, 29, 8, 0)),
+            time("2032-02-29T07:00")
+        );
+    }
+
+    #[test]
+    fn midnight_and_the_year_s_end_change_the_day_that_is_meant() {
+        // New Year's Eve, a Thursday, half past eleven at night.
+        let eve = at(2026, 12, 31, 23, 30);
+        assert_eq!(read_as("23:45", &eve), time("2026-12-31T23:45"));
+        assert_eq!(read_as("0:15", &eve), time("2027-01-01T00:15"));
+        assert_eq!(read_as("tomorrow", &eve), time("2027-01-01T09:00"));
+        assert_eq!(read_as("fri", &eve), time("2027-01-01T09:00"));
+        assert_eq!(read_as("thu 10:00", &eve), time("2027-01-07T10:00"));
+        assert_eq!(read_as("1.1.", &eve), time("2027-01-01T09:00"));
+        assert_eq!(read_as("31.12. 23:00", &eve), time("2027-12-31T23:00"));
+        assert_eq!(typed("0:15", &eve).unwrap().when, "tomorrow 0:15");
+        // Right after midnight, "today" is the new day.
+        let night = at(2027, 1, 1, 0, 5);
+        assert_eq!(read_as("today", &night), time("2027-01-01T09:00"));
+        assert_eq!(read_as("0:04", &night), time("2027-01-02T00:04"));
+        assert_eq!(read_as("0:10", &night), time("2027-01-01T00:10"));
+        // The zone handed in says which day it is.
+        let west = FixedOffset::west_opt(8 * 3600)
+            .unwrap()
+            .with_ymd_and_hms(2026, 12, 30, 22, 0, 0)
+            .unwrap();
+        assert_eq!(
+            read_as("tomorrow 7:00", &west).unwrap(),
+            "2026-12-31T07:00:00-08:00"
+        );
+    }
+
+    #[test]
+    fn what_is_past_what_does_not_exist_and_what_is_no_time_is_refused_in_a_sentence() {
+        let now = at(2026, 12, 15, 14, 20);
+        let refused = |text: &str| typed(text, &now).expect_err(text);
+        // Past: said with the time it was read as.
+        assert_eq!(
+            refused("today 9:00"),
+            "That is past: today 9:00. Type a time still to come, like 15:30 or tomorrow 9:00."
+        );
+        assert_eq!(
+            refused("today"),
+            "That is past: today 9:00. Type a time still to come, like 15:30 or tomorrow 9:00."
+        );
+        assert_eq!(
+            refused("14.12.2026 18:00"),
+            "That is past: yesterday 18:00. Type a time still to come, like 15:30 or tomorrow 9:00."
+        );
+        assert_eq!(
+            refused("2025-12-24"),
+            "That is past: Wed 24 Dec 2025, 9:00. Type a time still to come, like 15:30 or tomorrow 9:00."
+        );
+        assert_eq!(
+            refused("15.12.2026"),
+            "That is past: today 9:00. Type a time still to come, like 15:30 or tomorrow 9:00."
+        );
+        // Days and times there are none of.
+        assert_eq!(
+            refused("30.2."),
+            "No such day: 30.2. Type a date like 24.12. or 2026-12-24."
+        );
+        assert_eq!(
+            refused("30.02 15:30"),
+            "No such day: 30.2. Type a date like 24.12. or 2026-12-24."
+        );
+        assert_eq!(
+            refused("29.2.2027"),
+            "No such day: 29.2.2027. Type a date like 24.12. or 2026-12-24."
+        );
+        assert_eq!(
+            refused("2027-13-01"),
+            "No such day: 1.13.2027. Type a date like 24.12. or 2026-12-24."
+        );
+        assert_eq!(
+            refused("0.5."),
+            "No such day: 0.5. Type a date like 24.12. or 2026-12-24."
+        );
+        assert_eq!(
+            refused("25:00"),
+            "No such time: 25:00. Type one like 9:05 or 15:30."
+        );
+        assert_eq!(
+            refused("tomorrow 12:60"),
+            "No such time: 12:60. Type one like 9:05 or 15:30."
+        );
+        // Nothing, nonsense, half a time, two times, two days, and what
+        // other people's text might hold.
+        for text in [
+            "",
+            "   ",
+            "soon",
+            "15",
+            "15:3",
+            "15:300",
+            "1530",
+            ":30",
+            "15:30 16:30",
+            "tomorrow fri",
+            "tomorrow 9:00 please",
+            "24.12.2026.1",
+            "24.12.202",
+            "24..",
+            "2026-12",
+            "26-12-24",
+            "-1.5.",
+            "１５:３０",
+            "15:30\u{202e}",
+            "99999999999999999999:00",
+            "at",
+        ] {
+            assert_eq!(
+                refused(text),
+                "Not read as a time. Type one like 15:30, tomorrow 9:00 or 24.12. 15:30.",
+                "{text:?}"
+            );
+        }
+        // Far ahead is not refused: it says its year.
+        assert_eq!(
+            typed("1.1.2100 0:00", &now).unwrap().when,
+            "Fri 1 Jan 2100, 0:00"
+        );
+    }
+
+    /// A zone whose clocks go from 2:00 to 3:00 on 28 March 2027 and
+    /// back from 3:00 to 2:00 on 31 October: one hour east of UTC in
+    /// winter, two in summer.
+    #[derive(Clone, Copy, Debug)]
+    struct Clocks;
+
+    impl Clocks {
+        fn hours(east: i32) -> FixedOffset {
+            FixedOffset::east_opt(east * 3600).unwrap()
+        }
+
+        fn at(date: (u32, u32), time: (u32, u32)) -> NaiveDateTime {
+            NaiveDate::from_ymd_opt(2027, date.0, date.1)
+                .unwrap()
+                .and_hms_opt(time.0, time.1, 0)
+                .unwrap()
+        }
+    }
+
+    impl TimeZone for Clocks {
+        type Offset = FixedOffset;
+
+        fn from_offset(_: &FixedOffset) -> Self {
+            Clocks
+        }
+
+        fn offset_from_local_date(&self, local: &NaiveDate) -> LocalResult<FixedOffset> {
+            self.offset_from_local_datetime(&local.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_local_datetime(&self, local: &NaiveDateTime) -> LocalResult<FixedOffset> {
+            let (winter, summer) = (Self::hours(1), Self::hours(2));
+            if *local < Self::at((3, 28), (2, 0)) || *local >= Self::at((10, 31), (3, 0)) {
+                LocalResult::Single(winter)
+            } else if *local < Self::at((3, 28), (3, 0)) {
+                LocalResult::None
+            } else if *local < Self::at((10, 31), (2, 0)) {
+                LocalResult::Single(summer)
+            } else {
+                LocalResult::Ambiguous(summer, winter)
+            }
+        }
+
+        fn offset_from_utc_date(&self, utc: &NaiveDate) -> FixedOffset {
+            self.offset_from_utc_datetime(&utc.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> FixedOffset {
+            let summer = *utc >= Self::at((3, 28), (1, 0)) && *utc < Self::at((10, 31), (1, 0));
+            Self::hours(if summer { 2 } else { 1 })
+        }
+    }
+
+    #[test]
+    fn a_time_the_clocks_leave_out_is_refused_and_one_they_have_twice_is_the_earlier() {
+        let saturday = Clocks.with_ymd_and_hms(2027, 3, 27, 12, 0, 0).unwrap();
+        let left_out = "The clocks leave 2:30 out on that day. Type another time, like 15:30 or tomorrow 9:00.";
+        assert_eq!(typed("tomorrow 2:30", &saturday), Err(left_out.to_owned()));
+        assert_eq!(typed("28.3. 2:30", &saturday), Err(left_out.to_owned()));
+        assert_eq!(typed("sun 2:30", &saturday), Err(left_out.to_owned()));
+        // A time alone: today's 2:30 is past, and tomorrow's is the one
+        // the clocks skip.
+        assert_eq!(typed("2:30", &saturday), Err(left_out.to_owned()));
+        // The hours around it are there, an hour apart.
+        let before = typed("tomorrow 1:59", &saturday).unwrap();
+        let after = typed("tomorrow 3:00", &saturday).unwrap();
+        assert_eq!(after.due - before.due, 60);
+        assert_eq!(after.when, "tomorrow 3:00");
+        // In autumn 2:30 comes twice: the first, in summer time.
+        let autumn = Clocks.with_ymd_and_hms(2027, 10, 30, 12, 0, 0).unwrap();
+        let twice = typed("tomorrow 2:30", &autumn).unwrap();
+        assert_eq!(
+            Clocks.timestamp_opt(twice.due, 0).unwrap().to_rfc3339(),
+            "2027-10-31T02:30:00+02:00"
+        );
+    }
+
+    #[test]
+    fn the_clock_reads_a_typed_time_at_its_moment() {
+        let clock = Clock::At(at(2026, 12, 15, 14, 20));
+        assert_eq!(
+            clock.typed("fri 15:30"),
+            Ok(Typed {
+                due: at(2026, 12, 18, 15, 30).with_second(0).unwrap().timestamp(),
+                when: "Fri 15:30".to_owned(),
+            })
+        );
+        assert!(clock.typed("friday-ish").is_err());
+        assert_eq!(clock.today(), "2026-12-15");
+        // A picker's value for a day and time is read as it is.
+        assert_eq!(
+            clock
+                .typed(&format!("{}T18:05", clock.today()))
+                .unwrap()
+                .when,
+            "today 18:05"
+        );
     }
 
     fn key(room: &str) -> RoomKey {

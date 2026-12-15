@@ -136,8 +136,15 @@ impl Overlay {
             | Self::RoomSettings(_)
             | Self::EditHistory(_)
             | Self::Drafts(_)
-            | Self::Polls(_)
-            | Self::Reminders(_) => {}
+            | Self::Polls(_) => {}
+            Self::Reminders(dialog) => {
+                if let Some(choosing) = dialog.choosing.as_mut()
+                    && let Some(typing) = choosing.typing.as_mut()
+                {
+                    typing.insert_str(text);
+                    choosing.refused = false;
+                }
+            }
         }
     }
 }

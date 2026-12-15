@@ -1764,7 +1764,15 @@
         "when": "tomorrow 9:00"
       }
     ],
+    "today": "2026-12-15",
     "type": "remind_choices"
+  },
+  {
+    "asked": 18,
+    "text": "24.12. 15:30",
+    "type": "remind_at",
+    "when": "Thu 24 Dec, 15:30",
+    "why": ""
   },
   {
     "asked": 17,

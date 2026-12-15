@@ -36,7 +36,7 @@ use mothrix_core::{
     },
     pref_rows::{self, FrontEnd, PrefRow},
     prefs::Prefs,
-    reminders::{Choice, Clock, ReminderRow, Reminders, When},
+    reminders::{Choice, Clock, ReminderRow, Reminders, Typed, When},
     room_key::RoomKey,
     room_list::Moved,
     room_settings::{RoleChoice, RoomSettings, Row as SettingsRow},
@@ -307,10 +307,24 @@ pub enum Event {
     /// `remind_choices`, with its `asked`), soonest first, in core's
     /// words ([`mothrix_core::reminders::choices`]): a screen lists
     /// them, and sends the `key` of the one taken (`remind`,
-    /// `reschedule_reminder`).
+    /// `reschedule_reminder`). `today` is the day it is, as an ISO date
+    /// in the clock's zone: a calendar offers no day before it.
     RemindChoices {
         asked: u64,
         choices: Vec<Choice>,
+        today: String,
+    },
+    /// What a typed time is read as (answering `remind_at`, with its
+    /// `asked` and the `text` asked about): `when` is the time in core's
+    /// words ("Thu 24 Dec, 15:30"), or `why` the sentence that says why
+    /// it is none ([`mothrix_core::reminders::typed`]); both are empty
+    /// for no text. A screen shows the one or the other under its field
+    /// before the time is taken.
+    RemindAt {
+        asked: u64,
+        text: Cleaned<String>,
+        when: String,
+        why: String,
     },
     /// The messages to come back to (answering `list_reminders`, with
     /// its `asked`, and again with that number when one of them
@@ -888,13 +902,27 @@ pub enum Action {
         #[serde(default)]
         asked: u64,
     },
+    /// What the typed time `text` is read as now: answered with
+    /// `remind_at`. Asked at each change of a field, so that what would
+    /// be taken is seen first; nothing is set by it.
+    RemindAt {
+        #[serde(default)]
+        asked: u64,
+        text: String,
+    },
     /// Remind of a message of the conversation the action names
     /// (`in_room`, `in_thread`) at the time `when` names (a `key` of
-    /// `remind_choices`). A message has one reminder: one it has is put
-    /// to that time.
+    /// `remind_choices`), or at the time typed, `at`, as core reads it
+    /// (`remind_at` says how). One of the two is given; of both, `at`
+    /// counts. With neither, or with text that is read as no time, no
+    /// reminder is made and a notice says why. A message has one
+    /// reminder: one it has is put to that time.
     Remind {
         event_id: String,
+        #[serde(default)]
         when: String,
+        #[serde(default)]
+        at: Option<String>,
     },
     /// The messages to come back to: answered with `reminders`.
     ListReminders {
@@ -913,11 +941,15 @@ pub enum Action {
         room: RoomKey,
         event_id: String,
     },
-    /// Put the reminder of this message to the time `when` names.
+    /// Put the reminder of this message to the time `when` names, or
+    /// to the typed time `at`, as `remind` takes them.
     RescheduleReminder {
         room: RoomKey,
         event_id: String,
+        #[serde(default)]
         when: String,
+        #[serde(default)]
+        at: Option<String>,
     },
     /// Show the conversation a draft was written in: its room, and the
     /// `thread` in it if it is one's. The message box gets the draft
@@ -1303,6 +1335,7 @@ impl Action {
             | Self::OpenPolls { .. }
             | Self::OpenDraft { .. }
             | Self::RemindChoices { .. }
+            | Self::RemindAt { .. }
             | Self::Remind { .. }
             | Self::ListReminders { .. }
             | Self::OpenReminder { .. }
@@ -2184,11 +2217,26 @@ impl View {
         }
     }
 
-    /// The time `when` names among those offered now, with what it is
-    /// called; none (and a line that says so) where it is not offered
+    /// The time a reminder is asked for, with what it is called: the
+    /// typed one, `at`, as core reads it now, else the one `when` names
+    /// among those offered now. None, and a line that says why, where
+    /// the text is read as no time, where the time named is not offered
     /// any more (later today, asked before nine in the evening and
-    /// taken after).
-    fn reminder_time(&mut self, when: &str) -> Option<Choice> {
+    /// taken after), and where neither was given.
+    fn reminder_time(&mut self, when: &str, at: Option<&str>) -> Option<Typed> {
+        if let Some(text) = at {
+            return match self.clock.typed(text) {
+                Ok(typed) => Some(typed),
+                Err(why) => {
+                    self.notice(format!("No reminder. {why}"));
+                    None
+                }
+            };
+        }
+        if when.is_empty() {
+            self.notice("No reminder: no time was given.");
+            return None;
+        }
         let choice = When::from_key(when).and_then(|when| {
             self.clock
                 .choices()
@@ -2198,7 +2246,10 @@ impl View {
         if choice.is_none() {
             self.notice("No reminder: that time is not offered any more.");
         }
-        choice
+        choice.map(|choice| Typed {
+            due: choice.due,
+            when: choice.when,
+        })
     }
 
     /// Keep `text` as the draft of `room` (and `thread`); none where it
@@ -2469,13 +2520,30 @@ impl View {
                 self.events.push(Event::RemindChoices {
                     asked,
                     choices: self.clock.choices(),
+                    today: self.clock.today(),
+                });
+            }
+            // The text comes back with the answer, cleaned as every
+            // word a screen is given: it shows what it is told.
+            Action::RemindAt { asked, text } => {
+                let (when, why) = match self.clock.typed(&text) {
+                    _ if text.trim().is_empty() => Default::default(),
+                    Ok(typed) => (typed.when, String::new()),
+                    Err(why) => (String::new(), why),
+                };
+                self.events.push(Event::RemindAt {
+                    asked,
+                    text: shown(text),
+                    when,
+                    why,
                 });
             }
             // For the conversation the message was seen in, which the
             // action names: a reminder needs nothing of what is loaded,
             // so another conversation shown meanwhile changes nothing.
-            Action::Remind { event_id, when } => {
-                if let (Some(room), Some(choice)) = (place.room.clone(), self.reminder_time(&when))
+            Action::Remind { event_id, when, at } => {
+                if let Some(room) = place.room.clone()
+                    && let Some(choice) = self.reminder_time(&when, at.as_deref())
                 {
                     let of = Conversation::new(room, place.thread.clone());
                     if self
@@ -2500,8 +2568,9 @@ impl View {
                 room,
                 event_id,
                 when,
+                at,
             } => {
-                if let Some(choice) = self.reminder_time(&when)
+                if let Some(choice) = self.reminder_time(&when, at.as_deref())
                     && self.state.reschedule_reminder(&room, &event_id, choice.due)
                 {
                     self.notice(format!("Reminder: {}.", choice.when));
@@ -3981,9 +4050,16 @@ mod tests {
             serde_json::json!({"type": "remind_choices", "asked": 3}),
         );
         let events = view.take_events();
-        let Some(Event::RemindChoices { asked: 3, choices }) = events.first() else {
+        let Some(Event::RemindChoices {
+            asked: 3,
+            choices,
+            today,
+        }) = events.first()
+        else {
             panic!("{events:?}");
         };
+        // The day it is, for a calendar: the clock's, in its zone.
+        assert_eq!(today, "2026-12-15");
         let offered: Vec<(&str, &str, &str)> = choices
             .iter()
             .map(|choice| {
@@ -4099,6 +4175,208 @@ mod tests {
         assert_eq!(reminders_kept(&mut view), Some(Reminders::default()));
     }
 
+    /// The answers about a typed time among `events`: the number, the
+    /// text asked about, what it is read as, and why not.
+    fn read_times(events: &[Event]) -> Vec<(u64, String, String, String)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::RemindAt {
+                    asked,
+                    text,
+                    when,
+                    why,
+                } => Some((*asked, text.to_string(), when.clone(), why.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_typed_time_is_said_back_as_core_reads_it_before_it_is_taken() {
+        let mut view = view_at_afternoon();
+        let mut ask = |asked: u64, text: &str| {
+            act(
+                &mut view,
+                serde_json::json!({"type": "remind_at", "asked": asked, "text": text}),
+            );
+            read_times(&view.take_events())
+        };
+        let said = |asked: u64, text: &str, when: &str, why: &str| {
+            vec![(asked, text.to_owned(), when.to_owned(), why.to_owned())]
+        };
+        assert_eq!(
+            ask(4, "24.12. 15:30"),
+            said(4, "24.12. 15:30", "Thu 24 Dec, 15:30", "")
+        );
+        // A calendar's value is read as typed text is.
+        assert_eq!(
+            ask(5, "2026-12-18T08:15"),
+            said(5, "2026-12-18T08:15", "Fri 8:15", "")
+        );
+        assert_eq!(
+            ask(6, "30.2."),
+            said(
+                6,
+                "30.2.",
+                "",
+                "No such day: 30.2. Type a date like 24.12. or 2026-12-24."
+            )
+        );
+        assert_eq!(
+            ask(7, "2026-12-15T09:00"),
+            said(
+                7,
+                "2026-12-15T09:00",
+                "",
+                "That is past: today 9:00. Type a time still to come, like 15:30 or tomorrow 9:00."
+            )
+        );
+        // Nothing typed is neither a time nor refused.
+        assert_eq!(ask(8, "  "), said(8, "  ", "", ""));
+        // Asking sets nothing and says nothing else.
+        assert!(view.state.reminders.is_empty());
+        let asking: Action =
+            serde_json::from_value(serde_json::json!({"type": "remind_at", "text": "9:00"}))
+                .unwrap();
+        assert!(!asking.writes_into_conversation());
+        // Without a number, the answer names none.
+        view.act(asking);
+        assert_eq!(
+            read_times(&view.take_events()),
+            said(0, "9:00", "tomorrow 9:00", "")
+        );
+    }
+
+    #[test]
+    fn hostile_text_in_the_time_field_comes_back_cleaned_and_is_read_as_no_time() {
+        let mut view = view_at_afternoon();
+        view.act(Action::RemindAt {
+            asked: 3,
+            text: format!("15:30{HOSTILE}"),
+        });
+        let events = view.take_events();
+        let [(3, text, when, why)] = &read_times(&events)[..] else {
+            panic!("{events:?}");
+        };
+        assert_eq!(when, "");
+        // The reason is core's sentence, with nothing of the text in it.
+        assert_eq!(
+            why,
+            "Not read as a time. Type one like 15:30, tomorrow 9:00 or 24.12. 15:30."
+        );
+        assert!(text.starts_with("15:30A"), "{text:?}");
+        let told = serde_json::to_value(&events).unwrap();
+        assert_eq!(obeyed_in(&told), None, "{told}");
+        // Taken all the same: nothing is set, and the notice is clean.
+        view.act_in(
+            Action::Remind {
+                event_id: "$1".into(),
+                when: String::new(),
+                at: Some(format!("15:30{HOSTILE}")),
+            },
+            &place("!a", None),
+        );
+        let events = view.take_events();
+        assert_eq!(
+            notices(&events),
+            [
+                "No reminder. Not read as a time. Type one like 15:30, tomorrow 9:00 or 24.12. 15:30."
+            ]
+        );
+        assert_eq!(obeyed_in(&serde_json::to_value(&events).unwrap()), None);
+        assert!(view.state.reminders.is_empty());
+    }
+
+    #[test]
+    fn a_reminder_is_made_and_put_to_a_typed_time_and_a_refused_one_says_why() {
+        let mut view = view_at_afternoon();
+        let remind = |at: serde_json::Value| -> Action {
+            serde_json::from_value(serde_json::json!({
+                "type": "remind", "event_id": "$1", "at": at,
+            }))
+            .expect("an action the app can send")
+        };
+        // Made for the conversation the action names, as with a choice.
+        view.act_in(remind("fri 8:15".into()), &place("work/!b", Some("$root")));
+        assert_eq!(notices(&view.take_events()), ["Reminder: Fri 8:15."]);
+        let friday = afternoon().timestamp() + 3 * 24 * 3600 - 6 * 3600 - 5 * 60;
+        let kept = reminders_kept(&mut view).expect("kept on disk");
+        let reminder = kept.get(&"work/!b".into(), "$1").expect("the reminder");
+        assert_eq!(reminder.due, friday);
+        assert_eq!(reminder.thread.as_deref(), Some("$root"));
+        // Of a choice's key and a typed time, the typed time counts.
+        act(
+            &mut view,
+            serde_json::json!({
+                "type": "reschedule_reminder", "room": "work/!b", "event_id": "$1",
+                "when": "hour", "at": "24.12.2026 15:30",
+            }),
+        );
+        act(
+            &mut view,
+            serde_json::json!({"type": "list_reminders", "asked": 5}),
+        );
+        let events = view.take_events();
+        assert_eq!(notices(&events), ["Reminder: Thu 24 Dec, 15:30."]);
+        let (_, rows) = reminder_list(&events).expect("the list");
+        assert_eq!(rows[0].when, "Thu 24 Dec, 15:30");
+        let christmas = afternoon().timestamp() + 9 * 24 * 3600 + 70 * 60;
+        assert_eq!(
+            reminders_kept(&mut view)
+                .and_then(|kept| kept.get(&"work/!b".into(), "$1").map(|kept| kept.due)),
+            Some(christmas)
+        );
+
+        // Text that is read as no time, a time that passed, and neither
+        // a key nor a text: nothing changes, nothing is kept, the list
+        // is not told again, and a notice says why.
+        act(
+            &mut view,
+            serde_json::json!({
+                "type": "reschedule_reminder", "room": "work/!b", "event_id": "$1", "at": "soon",
+            }),
+        );
+        act(
+            &mut view,
+            serde_json::json!({
+                "type": "reschedule_reminder", "room": "work/!b", "event_id": "$1",
+                "at": "2026-12-15T09:00",
+            }),
+        );
+        act(
+            &mut view,
+            serde_json::json!({
+                "type": "reschedule_reminder", "room": "work/!b", "event_id": "$1",
+            }),
+        );
+        view.act_in(remind("31.11.".into()), &place("!a", None));
+        view.act_in(remind(serde_json::Value::Null), &place("!a", None));
+        let events = view.take_events();
+        assert_eq!(
+            notices(&events),
+            [
+                "No reminder. Not read as a time. Type one like 15:30, tomorrow 9:00 or 24.12. 15:30.",
+                "No reminder. That is past: today 9:00. Type a time still to come, like 15:30 or tomorrow 9:00.",
+                "No reminder: no time was given.",
+                "No reminder. No such day: 31.11. Type a date like 24.12. or 2026-12-24.",
+                "No reminder: no time was given.",
+            ]
+        );
+        assert_eq!(reminder_list(&events), None);
+        assert_eq!(reminders_kept(&mut view), None);
+        assert_eq!(view.state.reminders.len(), 1);
+        // A typed time for a message without a reminder puts nothing.
+        act(
+            &mut view,
+            serde_json::json!({
+                "type": "reschedule_reminder", "room": "!a", "event_id": "$none", "at": "fri",
+            }),
+        );
+        assert!(notices(&view.take_events()).is_empty());
+        assert_eq!(view.state.reminders.len(), 1);
+    }
+
     #[test]
     fn later_today_taken_too_late_makes_no_reminder() {
         let mut view = view();
@@ -4106,6 +4384,7 @@ mod tests {
         let remind = |when: &str| Action::Remind {
             event_id: "$1".into(),
             when: when.into(),
+            at: None,
         };
         view.act_in(remind("today"), &place("!a", None));
         assert_eq!(
@@ -5091,6 +5370,11 @@ mod tests {
         // already due: listed with the message's words, and said.
         view.state.reminders.set(&"!a".into(), None, "$1", 1, 1);
         view.act(Action::ListReminders { asked: 1 });
+        // A typed time comes back with what it was read as.
+        view.act(Action::RemindAt {
+            asked: 2,
+            text: words(),
+        });
         view.tell_reminders();
         view.tell(Update::OpenPolls {
             nth: 0,
@@ -6821,6 +7105,13 @@ mod tests {
                         due: 1_797_408_000,
                     },
                 ],
+                today: "2026-12-15".into(),
+            },
+            Event::RemindAt {
+                asked: 18,
+                text: shown("24.12. 15:30".to_owned()),
+                when: "Thu 24 Dec, 15:30".into(),
+                why: String::new(),
             },
             Event::Reminders {
                 asked: 17,
@@ -6875,7 +7166,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 40;
+        const KINDS: usize = 41;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -6917,6 +7208,7 @@ mod tests {
             Event::RemindChoices { .. } => 37,
             Event::Reminders { .. } => 38,
             Event::RemindersDue { .. } => 39,
+            Event::RemindAt { .. } => 40,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(

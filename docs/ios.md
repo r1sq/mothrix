@@ -270,7 +270,10 @@ Known gaps:
 - A reminder ("Remind me…" in a message's menu, "Reminders" on the
   search page) is said when the app is open, or the next time it is
   opened: no notification is scheduled for it with iOS, so the app says
-  nothing while it is closed. Its screens were only run in nsh's tests.
+  nothing while it is closed. Its screens were only run in nsh's tests,
+  and so were the field for a time of one's own and the calendar beside
+  it: how the calendar looks, and whether the field stays above the
+  keyboard, was never seen.
 - Not there: signing in through the browser (SSO), the iPad.
 
 The conversation is drawn upside down with each message turned back, so

@@ -3007,17 +3007,21 @@ fn draw_reminders(
 ) {
     let theme = app.theme;
     if let Some(choosing) = &reminders.choosing {
-        let height = rows_for(choosing.choices.len(), 5).min(area.height.saturating_sub(2));
+        // The times offered, "Another time…" under them, and while a
+        // time is typed there three lines for what core reads it as.
+        let count = choosing.choices.len() + 1;
+        let said: u16 = if choosing.typing.is_some() { 3 } else { 0 };
+        let height = rows_for(count, 5 + said).min(area.height.saturating_sub(2));
         let title = match choosing.alone {
             true => "Remind me",
             false => "Remind me at another time",
         };
-        let Some(inner) = dialog(frame, app, area, title, 52, height) else {
+        let Some(inner) = dialog(frame, app, area, title, 60, height) else {
             return;
         };
-        // Enter takes the time under the cursor: all of them are to be
-        // seen first.
-        if (inner.height as usize) < choosing.choices.len() + 3 {
+        // Enter takes the time under the cursor, or the one typed as
+        // the line under it says: all of that is to be seen first.
+        if (inner.height as usize) < count + 3 + said as usize {
             unseen(frame, app, area);
         }
         for (index, choice) in choosing.choices.iter().enumerate() {
@@ -3041,13 +3045,82 @@ fn draw_reminders(
                 action: HitAction::ReminderTime(index),
             });
         }
+        let other = choosing.choices.len();
+        let row = line_at(inner, 1 + other as u16);
+        let foot = line_at(inner, inner.height.saturating_sub(1));
+        let Some(typing) = &choosing.typing else {
+            let style = match other == choosing.cursor {
+                true => Style::new().bg(theme.selection_bg).fg(theme.selection_fg),
+                false => Style::new().fg(theme.fg),
+            };
+            put(
+                frame,
+                Paragraph::new(Span::styled(format!(" {} Another time…", other + 1), style))
+                    .style(style),
+                row,
+            );
+            app.hits.push(Hit {
+                rect: row,
+                action: HitAction::ReminderTime(other),
+            });
+            put(
+                frame,
+                Paragraph::new(Span::styled(
+                    " ↑↓ choose · Enter take · Esc back",
+                    Style::new().fg(theme.dim),
+                )),
+                foot,
+            );
+            return;
+        };
+        let label = format!(" {} When: ", other + 1);
+        let before = label.width() as u16;
+        let (shown, column) = typing.view((row.width as usize).saturating_sub(label.width() + 1));
+        if row.height > 0 && !app.overlay_unseen {
+            frame.set_cursor_position((row.x + before + column, row.y));
+        }
+        put(
+            frame,
+            Paragraph::new(Line::from(vec![
+                Span::styled(label, Style::new().fg(theme.accent)),
+                Span::styled(shown, Style::new().fg(theme.fg)),
+            ])),
+            row,
+        );
+        // What core reads it as, in its words, or why it reads no time:
+        // under the line, where it is typed.
+        let (words, style) = match app.reminder_typed() {
+            _ if typing.is_empty() && !choosing.refused => (
+                crate::reminders::TYPED_HINT.to_owned(),
+                Style::new().fg(theme.dim),
+            ),
+            Some(Ok(typed)) => (typed.when, Style::new().fg(theme.accent)),
+            Some(Err(why)) if choosing.refused => (why, Style::new().fg(theme.error)),
+            Some(Err(why)) => (why, Style::new().fg(theme.dim)),
+            None => (String::new(), Style::new()),
+        };
+        let under = Rect {
+            x: row.x.saturating_add(before),
+            y: row.y.saturating_add(1),
+            width: row.width.saturating_sub(before + 1),
+            height: said,
+        }
+        .intersection(Rect {
+            height: inner.height.saturating_sub(2),
+            ..inner
+        });
+        put(
+            frame,
+            Paragraph::new(Span::styled(words, style)).wrap(ratatui::widgets::Wrap { trim: true }),
+            under,
+        );
         put(
             frame,
             Paragraph::new(Span::styled(
-                " ↑↓ choose · Enter take · Esc back",
+                " Enter take · Esc back to the times",
                 Style::new().fg(theme.dim),
             )),
-            line_at(inner, inner.height.saturating_sub(1)),
+            foot,
         );
         return;
     }
@@ -6467,6 +6540,138 @@ mod tests {
         let screen = render_to_text(&mut app, 130, 34);
         assert!(screen.contains("# Dev Chat  Mon 9:00"), "{screen}");
         assert!(app.overlays.is_open::<crate::app::RemindersDialog>());
+    }
+
+    #[test]
+    fn another_time_is_a_line_that_says_what_core_reads_and_enter_takes_it() {
+        use crate::reminders::Clock;
+        use chrono::TimeZone as _;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        // A Tuesday afternoon, 14:20.
+        let now = chrono::FixedOffset::east_opt(3600)
+            .unwrap()
+            .with_ymd_and_hms(2026, 12, 15, 14, 20, 0)
+            .unwrap();
+        app.clock = Clock::At(now);
+        open_lunch(&mut app);
+        let lunch = RoomKey::from("!lunch");
+        app.remind_of("$3".into());
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains("4 Next week  Mon 9:00"), "{screen}");
+        assert!(screen.contains("5 Another time…"), "{screen}");
+        assert!(
+            screen.contains("↑↓ choose · Enter take · Esc back"),
+            "{screen}"
+        );
+        // A click on it makes it the line to type into, which says what
+        // can be typed while it is empty.
+        assert!(click(&mut app, "Another time…", &screen).is_empty());
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains("5 When: "), "{screen}");
+        assert!(!screen.contains("Another time…"), "{screen}");
+        assert!(
+            screen.contains("A time (15:30), a day (fri, 24.12.) or both."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Enter take · Esc back to the times"),
+            "{screen}"
+        );
+        // The times offered stay above it.
+        assert!(screen.contains("1 In an hour  today 15:20"), "{screen}");
+        let press = |app: &mut App, text: &str| {
+            for c in text.chars() {
+                app.on_event(Event::Key(KeyEvent::from(KeyCode::Char(c))));
+            }
+        };
+        // Half a date is not read yet, and why is said under the line,
+        // on as many rows as the sentence takes.
+        press(&mut app, "24.12. 1");
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains("5 When: 24.12. 1"), "{screen}");
+        assert!(
+            screen.contains("Not read as a time. Type one like 15:30,"),
+            "{screen}"
+        );
+        assert!(screen.contains("24.12. 15:30."), "{screen}");
+        // Read: the day and time in core's words.
+        press(&mut app, "5:30");
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains("5 When: 24.12. 15:30"), "{screen}");
+        assert!(screen.contains("Thu 24 Dec, 15:30"), "{screen}");
+        assert!(!screen.contains("Not read"), "{screen}");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        assert!(app.overlays.is_empty());
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(
+            screen.contains("Reminder: Thu 24 Dec, 15:30. /reminders lists them."),
+            "{screen}"
+        );
+        assert_eq!(
+            app.state.reminders.get(&lunch, "$3").map(|kept| kept.due),
+            Some(now.timestamp() + 9 * 24 * 3600 + 70 * 60)
+        );
+
+        // From the list: the same line, and the list shows the new time.
+        app.focus = Focus::Composer;
+        app.composer.set("/reminders");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let screen = render_to_text(&mut app, 130, 34);
+        click(&mut app, "r another time", &screen);
+        let screen = render_to_text(&mut app, 130, 34);
+        click(&mut app, "Another time…", &screen);
+        press(&mut app, "30.2.");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains(" Remind me at another time "), "{screen}");
+        assert!(
+            screen.contains("No such day: 30.2. Type a date like"),
+            "{screen}"
+        );
+        for _ in 0..5 {
+            app.on_event(Event::Key(KeyEvent::from(KeyCode::Backspace)));
+        }
+        press(&mut app, "tomorrow");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains(" Reminders "), "{screen}");
+        assert!(screen.contains("# Lunch Club  tomorrow 9:00"), "{screen}");
+    }
+
+    #[test]
+    fn a_terminal_too_low_for_the_typed_time_s_line_takes_nothing_typed() {
+        use chrono::TimeZone as _;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        // An afternoon: four times are offered, and a fifth row.
+        app.clock = crate::reminders::Clock::At(
+            chrono::FixedOffset::east_opt(3600)
+                .unwrap()
+                .with_ymd_and_hms(2026, 12, 15, 14, 20, 0)
+                .unwrap(),
+        );
+        open_lunch(&mut app);
+        app.remind_of("$3".into());
+        // High enough for the times and "Another time…".
+        let screen = render_to_text(&mut app, 100, 12);
+        assert!(!app.overlay_unseen, "{screen}");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('5'))));
+        // Not for what is said under the typed line: only Esc answers,
+        // and leads back to the times.
+        let screen = render_to_text(&mut app, 100, 12);
+        assert!(app.overlay_unseen, "{screen}");
+        app.on_event(Event::Paste("tomorrow".into()));
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        assert!(app.state.reminders.is_empty());
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Esc)));
+        let screen = render_to_text(&mut app, 100, 12);
+        assert!(!app.overlay_unseen, "{screen}");
+        assert!(screen.contains("Another time…"), "{screen}");
+        // A higher terminal shows it all.
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('5'))));
+        let screen = render_to_text(&mut app, 100, 16);
+        assert!(!app.overlay_unseen, "{screen}");
     }
 
     #[test]

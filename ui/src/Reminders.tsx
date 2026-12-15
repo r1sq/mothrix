@@ -9,10 +9,24 @@
 // message there); one whose room is not listed or whose account does not
 // run says why (`gone`) and opens nothing: it is there to be dismissed.
 // Each can be dismissed or put to another time; the times offered are
-// Rust's (`remind_choices`), for a new reminder and another time alike.
+// Rust's (`remind_choices`), for a new reminder and another time alike,
+// and a time of one's own is typed or picked from a calendar and read
+// by Rust (`remind_at`): no date is read here.
 
-import { Scroll, Text, untracked, View } from "nsh";
-import { act, ask, place, reminderList, remindChoices, type Reminder, type ReminderChoice } from "./bridge";
+import { effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { DatePicker, Input, type CalendarEntry, type DatePickerValue } from "nsh/base";
+import {
+  act,
+  ask,
+  onDesktop,
+  place,
+  reminderList,
+  remindAt,
+  remindChoices,
+  remindToday,
+  type Reminder,
+  type ReminderChoice,
+} from "./bridge";
 import { Page } from "./Page";
 import { header } from "./theme";
 
@@ -93,42 +107,208 @@ export function RemindersPage(props: { onOpened: () => void; onAgain: (reminder:
   );
 }
 
+/** What a calendar's pick is as the text of the field: its date and
+ * time as one would type them ("24.12.2026 15:30" for the calendar's
+ * "2026-12-24T15:30"), which Rust reads as it reads typed text. Only
+ * the digits are put in another order here; what day that is stays
+ * Rust's to say. Null for no pick (a range is never asked for). */
+export function pickedText(value: DatePickerValue): string | null {
+  if (typeof value !== "string" || !value) return null;
+  const parts = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(value);
+  // A shape the calendar does not give: as it is, for Rust to read.
+  if (!parts) return value;
+  const [, year, month, day, hour, minute] = parts;
+  const date = `${Number(day)}.${Number(month)}.${year}`;
+  return hour === undefined ? date : `${date} ${Number(hour)}:${minute}`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// Two letters: three wrap in a narrow phone's columns ("Mo" over "n").
+const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+/** What each item of the calendar shows: nsh gives a calendar no look
+ * and no words. Its colours follow the item's state (`group-…`). */
+function calendarItem(entry: CalendarEntry) {
+  const words = (text: string, more = "") => (
+    <Text
+      class={`text-[15px] text-foreground group-selected:text-primary-foreground group-disabled:text-muted-foreground/50 group-data-outside:text-muted-foreground ${more}`}
+    >
+      {text}
+    </Text>
+  );
+  switch (entry.kind) {
+    case "previous":
+      return words("‹", "text-[22px]");
+    case "next":
+      return words("›", "text-[22px]");
+    case "monthToggle":
+    case "month":
+      return words(MONTHS[entry.month - 1] ?? "", "font-semibold");
+    case "yearToggle":
+    case "year":
+      return words(String(entry.year), "font-semibold");
+    case "weekday":
+      return <Text class="text-[12px] text-muted-foreground">{WEEKDAYS[entry.value] ?? ""}</Text>;
+    case "day":
+      return words(String(entry.value), "group-data-today:font-bold group-data-today:underline");
+  }
+}
+
 /** When to be reminded of the message `event_id`: of the conversation
  * shown, or, with `room`, the reminder that message has already, for
- * another time. `onDone`: a time was taken, the page goes. */
+ * another time. One of Rust's times is taken with a press. A time of
+ * one's own is typed into the field, or picked from the calendar, whose
+ * pick goes into the field as text; Rust reads it at each change
+ * (`remind_at`) and what it reads shows under the field, or why it reads
+ * none, before the button takes it. `onDone`: a time was taken, the page
+ * goes. */
 export function RemindPage(props: { event_id: string; room?: string; onDone: () => void }) {
   // The times as they are when the page is made.
   ask("remind_choices");
   // Where the message was seen: the reminder is made for that
   // conversation, whatever is shown by the time a time is taken.
   const begunIn = untracked(place);
-  const take = (choice: ReminderChoice) => {
-    if (props.room) act("reschedule_reminder", { room: props.room, event_id: props.event_id, when: choice.key });
-    else act("remind", { event_id: props.event_id, when: choice.key }, begunIn);
+  const set = (time: { when: string } | { at: string }) => {
+    if (props.room) act("reschedule_reminder", { room: props.room, event_id: props.event_id, ...time });
+    else act("remind", { event_id: props.event_id, ...time }, begunIn);
     props.onDone();
   };
+  const take = (choice: ReminderChoice) => set({ when: choice.key });
+  // The time of one's own, as text: typed, or the calendar's pick.
+  const text = signal("");
+  // The calendar's pick, while the field holds it: typing gives it up.
+  const picked = signal<string | null>(null);
+  const open = signal(false);
+  effect(() => {
+    const now = text();
+    untracked(() => ask("remind_at", { text: now }));
+  });
+  const pick = (value: DatePickerValue) => {
+    const at = pickedText(value);
+    if (at === null || typeof value !== "string") return;
+    // The calendar keeps its own form of it, the field the typed one.
+    picked.set(value);
+    text.set(at);
+  };
+  // Taken only once Rust read it as a time: until then the page stays,
+  // and why shows under the field.
+  const understood = () => Boolean(remindAt()?.when);
+  const takeTyped = () => {
+    if (understood()) set({ at: text() });
+  };
+  const row = "flex-row items-center gap-2 px-4 py-3 border-b border-border/60 active:bg-accent hover:bg-accent";
+  const round = "h-10 min-w-10 px-2 rounded-lg items-center justify-center";
+  const sheet = onDesktop()
+    ? "rounded-xl border border-border bg-background p-3"
+    : "rounded-t-2xl border-t border-border bg-background px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+12px)]";
   return (
     <Page headerStyle={header()} title={props.room ? "Another time" : "Remind me"} headerBackTitle="">
-      <Scroll class="flex-1 bg-background" contentClass="pb-12">
-        {() => (
-          <View>
-            {(remindChoices() ?? []).map((choice) => (
-              <View
-                testID={`remind-${choice.key}`}
-                role="button"
-                onPress={() => take(choice)}
-                class="flex-row items-center gap-2 px-4 py-3 border-b border-border/60 active:bg-accent hover:bg-accent"
-              >
-                <Text class="flex-1 text-[16px] text-foreground">{choice.label}</Text>
-                <Text class="text-[13px] text-muted-foreground">{choice.when}</Text>
+      {/* The field stays above the on-screen keyboard, as the search page's. */}
+      <View class="flex-1 bg-background pb-[env(keyboard-inset-height)]">
+        <Scroll class="flex-1" contentClass="pb-12" keyboardDismissMode="on-drag">
+          {() => (
+            <View>
+              {(remindChoices() ?? []).map((choice) => (
+                <View testID={`remind-${choice.key}`} role="button" onPress={() => take(choice)} class={row}>
+                  <Text class="flex-1 text-[16px] text-foreground">{choice.label}</Text>
+                  <Text class="text-[13px] text-muted-foreground">{choice.when}</Text>
+                </View>
+              ))}
+              <DatePicker
+                value={picked()}
+                open={open()}
+                // A pick keeps the calendar open, for the time under
+                // it: "Done" and a press beside it close it.
+                onOpenChange={(event) => open.set(event.reason === "select" ? true : event.open)}
+                onChange={(event) => pick(event.value)}
+                timePrecision="minute"
+                defaultTime="09:00"
+                // No day before today, which is Rust's to say, and the
+                // calendar opens on its month.
+                disabledMatcher={remindToday() ? { before: remindToday() } : null}
+                defaultMonth={remindToday()}
+                accessibilityLabel="Pick a date and time"
+                previousAccessibilityLabel="The month before"
+                nextAccessibilityLabel="The next month"
+                timeAccessibilityLabel="Time"
+                popupClass={sheet}
+                backdropClass="bg-black/40"
+                contentClass="flex-row justify-center"
+                calendarClass="gap-1"
+                headerClass="flex-row items-center justify-between pb-1"
+                bodyClass="gap-1"
+                monthClass="gap-1"
+                rowClass="flex-row justify-between gap-1"
+                itemClass={`group ${round} active:bg-accent hover:bg-accent selected:bg-primary disabled:opacity-50 focus-visible:border focus-visible:border-primary`}
+                renderItem={calendarItem}
+                timeClass="flex-row items-center justify-between mt-2 pt-3 border-t border-border/60"
+                timeLabel={<Text class="text-[16px] text-foreground">Time</Text>}
+                timeFieldClass="flex-row items-center h-10 rounded-xl bg-muted px-2"
+                segmentClass="px-1.5 py-1 rounded-md text-[17px] text-foreground focus:bg-accent focus-visible:bg-accent"
+                separatorClass="text-[17px] text-muted-foreground"
+                trigger={
+                  <View testID="remind-pick" role="button" class={row}>
+                    <Text class="flex-1 text-[16px] text-foreground">Pick a date and time…</Text>
+                    <Text class="text-[13px] text-muted-foreground">calendar</Text>
+                  </View>
+                }
+                footer={
+                  <View
+                    testID="remind-picked"
+                    role="button"
+                    onPress={() => open.set(false)}
+                    class="mt-3 h-11 rounded-xl items-center justify-center bg-primary"
+                  >
+                    <Text class="text-[17px] font-semibold text-primary-foreground">Done</Text>
+                  </View>
+                }
+              />
+              <View class="gap-2 px-4 pt-4">
+                <Text class="text-[13px] font-semibold text-muted-foreground">Date and time</Text>
+                <Input
+                  testID="remind-at"
+                  class="h-11 rounded-xl bg-muted px-3 text-[17px] text-foreground"
+                  placeholder="24.12. 15:30"
+                  value={text()}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="done"
+                  submitBehavior="submit"
+                  onChange={({ value }: { value: string }) => {
+                    picked.set(null);
+                    text.set(value);
+                  }}
+                  onSubmit={takeTyped}
+                />
+                {/* What Rust reads it as, or why it reads no time, in its words. */}
+                {remindAt()?.when || remindAt()?.why ? (
+                  <Text
+                    testID="remind-understood"
+                    class={`text-[13px] ${remindAt()?.when ? "text-primary font-semibold" : "text-muted-foreground"}`}
+                  >
+                    {remindAt()?.when || remindAt()?.why}
+                  </Text>
+                ) : null}
+                <View
+                  testID="remind-set"
+                  role="button"
+                  onPress={takeTyped}
+                  class={`h-11 rounded-xl items-center justify-center ${understood() ? "bg-primary" : "bg-muted"}`}
+                >
+                  <Text
+                    class={`text-[17px] font-semibold ${understood() ? "text-primary-foreground" : "text-muted-foreground"}`}
+                  >
+                    Remind me then
+                  </Text>
+                </View>
               </View>
-            ))}
-            <Text class="px-4 pt-4 text-[13px] text-muted-foreground">
-              Only you see a reminder, and only on this device.
-            </Text>
-          </View>
-        )}
-      </Scroll>
+              <Text class="px-4 pt-4 text-[13px] text-muted-foreground">
+                Only you see a reminder, and only on this device.
+              </Text>
+            </View>
+          )}
+        </Scroll>
+      </View>
     </Page>
   );
 }

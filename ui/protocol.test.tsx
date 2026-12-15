@@ -69,7 +69,8 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   changelog: ["asked", "releases"],
   drafts: ["asked", "drafts"],
   open_polls: ["asked", "polls", "waiting", "scope", "empty"],
-  remind_choices: ["asked", "choices"],
+  remind_choices: ["asked", "choices", "today"],
+  remind_at: ["asked", "text", "when", "why"],
   reminders: ["asked", "reminders"],
   reminders_due: ["due"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
@@ -126,6 +127,7 @@ const QUESTION_OF: Partial<Record<Event["type"], Asking>> = {
   drafts: "list_drafts",
   open_polls: "open_polls",
   remind_choices: "remind_choices",
+  remind_at: "remind_at",
   reminders: "list_reminders",
   formatted: "format",
   checked: "check",
@@ -483,13 +485,19 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   },
   remind_choices: {
     from: asking("remind_choices", 16),
-    changed: ["remindChoices"],
+    changed: ["remindChoices", "remindToday"],
     check: (after) => {
       expect(after.remindChoices?.map((choice) => [choice.key, choice.label, choice.when])).toEqual([
         ["hour", "In an hour", "today 15:20"],
         ["tomorrow", "Tomorrow morning", "tomorrow 9:00"],
       ]);
+      expect(after.remindToday).toBe("2026-12-15");
     },
+  },
+  remind_at: {
+    from: asking("remind_at", 18),
+    changed: ["remindAt"],
+    check: (after) => expect(after.remindAt).toEqual({ text: "24.12. 15:30", when: "Thu 24 Dec, 15:30", why: "" }),
   },
   reminders: {
     from: asking("list_reminders", 17),

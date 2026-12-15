@@ -247,7 +247,12 @@ Everything the terminal client can do, by topic. Keys and commands are in
   "Remind me…" in a message's menu on the iPhone's and the desktop's
   screens, then when: in an hour, later today (three hours on, at the
   full hour; not offered from nine in the evening), tomorrow morning
-  (9:00) or next week (Monday, 9:00). Nobody else sees it (a pin is for
+  (9:00) or next week (Monday, 9:00), or a date and time of your own:
+  typed ("15:30", "tomorrow 7:30", "fri", "24.12. 15:30", "2026-12-24"),
+  in the terminal as "Another time…" under the times, on the screens in
+  a field under them, where a calendar picks one too. What mothrix read
+  it as ("Thu 24 Dec, 15:30") shows before it is taken, or why it is no
+  time (one that passed, a day there is none of). Nobody else sees it (a pin is for
   everyone in the room), and it stays on this device: no server hears of
   it, and it does not travel to your other devices. A reminder names its
   message and holds none of its words. A message has one reminder;

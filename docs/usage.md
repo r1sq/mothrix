@@ -59,7 +59,7 @@ one), `y` copy code, `x` unfold or fold a long message and the names of
 who reacted or read it, `d` delete, `o` open attachment, `h` the earlier
 versions of an edited message, `g` the message a reply answers (a click
 on its quote too), `m` remind me of it (then the time: `↑` `↓` and
-`Enter`, or its number), `b` vote in a poll (then `1`-`9` its
+`Enter`, or its number; the last row takes a typed one), `b` vote in a poll (then `1`-`9` its
 answers; in a poll of several answers each one is ticked or unticked,
 `Esc` when done), `E` end your own poll, `Esc` back. `G` or `End` goes
 back to the newest, with nothing selected, and `i` back to the message
@@ -186,8 +186,19 @@ line under the list says so.
 `m` on a selected message asks when to remind you of it: in an hour
 (sixty minutes from now), later today (three hours on, at the full hour:
 at 14:20 it is 17:00; not offered from 21:00 on), tomorrow morning (the
-next day at 9:00) or next week (the next Monday at 9:00). The reminder
-is yours alone and stays on this computer; a message has one, and `m`
+next day at 9:00) or next week (the next Monday at 9:00). The row under
+them, "Another time…" (`Enter` on it, a click, or its number), becomes
+a line to type a time of your own into: a time of day (`15:30`, `9:05`:
+today while that is still to come, else tomorrow), a day (at 9:00:
+`today`, `tomorrow`, a weekday as `fri` or `friday`, which is the next
+such day and never today, `2026-12-24`, `24.12.2026`, or `24.12.` for
+the next such day), or both in either order (`fri 15:30`, `15:30
+24.12.`, `2026-12-24T15:30`). The line under it says what that is read
+as ("Thu 24 Dec, 15:30") while you type, or why it is no time; `Enter`
+takes it once it is one, pasted text goes into the line, and `Esc`
+leads back to the times. A time that has passed, a day there is none of
+(30.2.) and a time the clocks leave out on that day are not taken. The
+reminder is yours alone and stays on this computer; a message has one, and `m`
 on it again puts it to the other time. When it is due, the status line
 says so once, and a desktop notification does while the terminal does
 not have the focus (where notifications are on); at the next start the

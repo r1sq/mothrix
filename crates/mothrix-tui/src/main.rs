@@ -182,7 +182,8 @@ Inside mothrix (Alt+H or ? shows every key and command):
                p pin, f forward, u first new message, x more (long text,
                all who reacted), b vote in a poll (then 1-9), E end yours,
                g the message a reply answers (or click its quote);
-               m remind me of it (in an hour, later today, tomorrow, next week);
+               m remind me of it (in an hour, later today, tomorrow, next week,
+               or a typed time: 15:30, fri, 24.12. 15:30);
                drag or double-click to copy a part;
                after a: 1-9 your favourites, 0 all emoji
   typing       @name suggests members, :name emoji; Alt+Enter starts a new line;

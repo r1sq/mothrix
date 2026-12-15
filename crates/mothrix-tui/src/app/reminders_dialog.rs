@@ -7,7 +7,9 @@
 //! first. Enter (or a click on the row under the cursor) goes to the
 //! message, `d` dismisses the reminder, `r` puts it to another time. The
 //! times offered are core's (`reminders::choices`), for a new reminder
-//! and for another time alike.
+//! and for another time alike; under them "Another time…" is a line to
+//! type a date and time into, which core reads (`reminders::typed`) and
+//! says back before Enter takes it.
 //!
 //! A reminder whose message cannot be gone to (its room is not listed,
 //! its account does not run here) opens nothing: it says why, and stays
@@ -37,7 +39,15 @@ pub struct Choosing {
     pub event_id: String,
     /// The times offered, as they were when it was asked.
     pub choices: Vec<Choice>,
+    /// The row the cursor is on: one of the times offered, or the one
+    /// after them, "Another time…".
     pub cursor: usize,
+    /// A time is being typed ("Another time…" was taken): the line it
+    /// is typed into. Esc leads back to the times offered.
+    pub typing: Option<Input>,
+    /// Enter was pressed on what is typed and core read no time from
+    /// it: why stands out until the text changes.
+    pub refused: bool,
     /// Asked from a message ("Remind me"), not from the list: the list
     /// is not shown, and the dialog closes with the choice.
     pub alone: bool,
@@ -80,6 +90,8 @@ impl App {
                 event_id,
                 choices: self.clock.choices(),
                 cursor: 0,
+                typing: None,
+                refused: false,
                 alone: true,
             }),
         });
@@ -199,14 +211,68 @@ impl App {
                 event_id: row.event_id,
                 choices,
                 cursor: 0,
+                typing: None,
+                refused: false,
                 alone: false,
             });
         }
     }
 
     /// Take the time in this row of those offered: the reminder is made,
-    /// or put to that time.
+    /// or put to that time. The row after them is "Another time…": it
+    /// becomes the line a time is typed into.
     pub(super) fn reminder_at(&mut self, choice: usize) {
+        let Some(choosing) = self
+            .overlays
+            .get_mut::<RemindersDialog>()
+            .and_then(|dialog| dialog.choosing.as_mut())
+        else {
+            return;
+        };
+        if choice == choosing.choices.len() {
+            choosing.cursor = choice;
+            choosing.typing = Some(Input::default());
+            choosing.refused = false;
+            return;
+        }
+        // No such row: the question stays.
+        let Some(choice) = choosing.choices.get(choice).cloned() else {
+            return;
+        };
+        self.remind_at(choice.due, &choice.when);
+    }
+
+    /// What core reads the typed time as now ([`crate::reminders::typed`]):
+    /// the time in words, or why it is none. None where no time is
+    /// being typed. Drawing asks at each key, so that what Enter would
+    /// take is seen first.
+    pub fn reminder_typed(&self) -> Option<Result<crate::reminders::Typed, String>> {
+        let choosing = self.overlays.get::<RemindersDialog>()?.choosing.as_ref()?;
+        let typing = choosing.typing.as_ref()?;
+        Some(self.clock.typed(typing.text()))
+    }
+
+    /// Enter on the typed time: taken where core reads one, else the
+    /// line stays, and why stands out.
+    fn take_typed_reminder(&mut self) {
+        match self.reminder_typed() {
+            Some(Ok(typed)) => self.remind_at(typed.due, &typed.when),
+            Some(Err(_)) => {
+                if let Some(choosing) = self
+                    .overlays
+                    .get_mut::<RemindersDialog>()
+                    .and_then(|dialog| dialog.choosing.as_mut())
+                {
+                    choosing.refused = true;
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The time asked for is `due` (said as `when`): the reminder is
+    /// made, or put to that time, and the question is answered.
+    fn remind_at(&mut self, due: i64, when: &str) {
         let Some(choosing) = self
             .overlays
             .get_mut::<RemindersDialog>()
@@ -214,28 +280,21 @@ impl App {
         else {
             return;
         };
-        let Some(choice) = choosing.choices.get(choice) else {
-            // No such row: the question stays.
-            if let Some(dialog) = self.overlays.get_mut::<RemindersDialog>() {
-                dialog.choosing = Some(choosing);
-            }
-            return;
-        };
         let now = self.clock.secs();
         if choosing.alone {
             self.overlays.close::<RemindersDialog>();
             if self
                 .state
-                .remind(&choosing.of, &choosing.event_id, choice.due, now)
+                .remind(&choosing.of, &choosing.event_id, due, now)
             {
-                self.notice = Some(format!("Reminder: {}. /reminders lists them.", choice.when));
+                self.notice = Some(format!("Reminder: {when}. /reminders lists them."));
             }
             self.done_with_message();
         } else if self
             .state
-            .reschedule_reminder(&choosing.of.room, &choosing.event_id, choice.due)
+            .reschedule_reminder(&choosing.of.room, &choosing.event_id, due)
         {
-            self.notice = Some(format!("Reminder: {}.", choice.when));
+            self.notice = Some(format!("Reminder: {when}."));
             self.reminders_changed
                 .push((choosing.of.room.clone(), choosing.event_id.clone()));
         }
@@ -265,7 +324,25 @@ impl App {
         let code = crate::keys::as_arrow(key).code;
         // The times to choose from have the keys while they are asked.
         if let Some(choosing) = dialog.choosing.as_mut() {
-            let last = choosing.choices.len().saturating_sub(1);
+            // A time being typed has every key but Enter and Esc, which
+            // leads back to the times offered.
+            if let Some(typing) = choosing.typing.as_mut() {
+                match key.code {
+                    KeyCode::Esc => {
+                        choosing.typing = None;
+                        choosing.refused = false;
+                    }
+                    KeyCode::Enter => self.take_typed_reminder(),
+                    _ => {
+                        if typing.edit(key) {
+                            choosing.refused = false;
+                        }
+                    }
+                }
+                return;
+            }
+            // The row after the times is "Another time…".
+            let last = choosing.choices.len();
             match code {
                 KeyCode::Esc | KeyCode::Char('q') if choosing.alone => {
                     self.overlays.close::<RemindersDialog>();
@@ -464,6 +541,202 @@ mod tests {
         assert_eq!(kept(&app).len(), 1);
     }
 
+    /// The text being typed as a time, if one is.
+    fn typing(app: &App) -> Option<String> {
+        let choosing = app.overlays.get::<RemindersDialog>()?.choosing.as_ref()?;
+        Some(choosing.typing.as_ref()?.text().to_owned())
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            app.on_event(key(KeyCode::Char(c)));
+        }
+    }
+
+    #[test]
+    fn another_time_is_typed_read_by_core_at_each_key_and_taken_with_enter() {
+        let mut app = app();
+        selected(&mut app, "!z", vec![message("$1", "bring the cake")], "$1");
+        app.on_event(key(KeyCode::Char('m')));
+        assert_eq!(app.reminder_typed(), None);
+        // Under the four times: Down stops on it, Enter makes it a line.
+        for _ in 0..9 {
+            app.on_event(key(KeyCode::Down));
+        }
+        let choosing = |app: &App| {
+            app.overlays
+                .get::<RemindersDialog>()
+                .and_then(|dialog| dialog.choosing.clone())
+                .unwrap()
+        };
+        assert_eq!(choosing(&app).cursor, 4);
+        assert_eq!(typing(&app), None);
+        app.on_event(key(KeyCode::Enter));
+        assert_eq!(typing(&app).as_deref(), Some(""));
+        assert!(app.state.reminders.is_empty());
+        // What is typed so far is read at each key: letters and digits
+        // go into the line, also those that are keys among the times.
+        type_text(&mut app, "q");
+        assert_eq!(typing(&app).as_deref(), Some("q"));
+        app.on_event(key(KeyCode::Backspace));
+        type_text(&mut app, "24.12. 1");
+        assert!(matches!(app.reminder_typed(), Some(Err(why)) if why.starts_with("Not read")));
+        type_text(&mut app, "5:30");
+        assert_eq!(
+            app.reminder_typed().unwrap().unwrap().when,
+            "Thu 24 Dec, 15:30"
+        );
+        // Enter takes what it was read as.
+        assert!(app.on_event(key(KeyCode::Enter)).is_empty());
+        assert!(app.overlays.is_empty());
+        let christmas = secs(9 * 24 * 3600 + 70 * 60);
+        assert_eq!(
+            kept(&app),
+            [("!z".to_owned(), None, "$1".to_owned(), christmas)]
+        );
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Reminder: Thu 24 Dec, 15:30. /reminders lists them.")
+        );
+        assert_eq!(app.selected, None);
+        assert!(
+            app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, Effect::SaveState))
+        );
+    }
+
+    #[test]
+    fn a_typed_time_core_does_not_read_is_not_taken_and_esc_leads_back_to_the_times() {
+        let mut app = app();
+        selected(&mut app, "!z", vec![message("$1", "bring the cake")], "$1");
+        app.on_event(key(KeyCode::Char('m')));
+        // By its number, the one after the times offered.
+        app.on_event(key(KeyCode::Char('5')));
+        assert_eq!(typing(&app).as_deref(), Some(""));
+        let refused = |app: &App| {
+            app.overlays
+                .get::<RemindersDialog>()
+                .and_then(|dialog| dialog.choosing.as_ref())
+                .is_some_and(|choosing| choosing.refused)
+        };
+        // Enter on nothing, on nonsense, on a day there is none of and
+        // on a time that passed: the line stays, and why is said.
+        app.on_event(key(KeyCode::Enter));
+        assert!(refused(&app));
+        assert_eq!(typing(&app).as_deref(), Some(""));
+        for (text, why) in [
+            ("soon", "Not read as a time."),
+            ("30.2.", "No such day: 30.2."),
+            ("today 9:00", "That is past: today 9:00."),
+        ] {
+            type_text(&mut app, text);
+            // Typing takes back that it was refused.
+            assert!(!refused(&app), "{text}");
+            app.on_event(key(KeyCode::Enter));
+            assert!(refused(&app), "{text}");
+            assert_eq!(typing(&app).as_deref(), Some(text));
+            assert!(
+                matches!(app.reminder_typed(), Some(Err(said)) if said.starts_with(why)),
+                "{text}"
+            );
+            app.on_event(Event::Key(KeyEvent::new(
+                KeyCode::Char('u'),
+                KeyModifiers::CONTROL,
+            )));
+        }
+        assert!(app.state.reminders.is_empty());
+        assert_eq!(app.notice, None);
+
+        // Pasted text goes into the line, its line break a space, and
+        // not into the message box under the dialog.
+        app.on_event(Event::Paste("Tomorrow\n7:30\n".into()));
+        assert_eq!(typing(&app).as_deref(), Some("Tomorrow 7:30"));
+        assert!(!refused(&app));
+        assert!(app.composer.is_empty());
+        assert_eq!(app.reminder_typed().unwrap().unwrap().when, "tomorrow 7:30");
+
+        // Esc: back to the times, the cursor on "Another time…", where
+        // the keys are the chooser's again; a second Esc closes.
+        app.on_event(key(KeyCode::Esc));
+        assert_eq!(typing(&app), None);
+        assert!(app.overlays.is_open::<RemindersDialog>());
+        // Nothing typed is pasted anywhere now.
+        app.on_event(Event::Paste("8:00".into()));
+        assert_eq!(typing(&app), None);
+        app.on_event(key(KeyCode::Up));
+        app.on_event(key(KeyCode::Enter));
+        assert!(app.overlays.is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Reminder: Mon 9:00. /reminders lists them.")
+        );
+        app.select("$1".to_owned());
+        app.on_event(key(KeyCode::Char('m')));
+        app.on_event(key(KeyCode::Char('5')));
+        app.on_event(key(KeyCode::Esc));
+        app.on_event(key(KeyCode::Esc));
+        assert!(app.overlays.is_empty());
+        assert_eq!(kept(&app).len(), 1);
+    }
+
+    #[test]
+    fn a_reminder_of_the_list_is_put_to_a_typed_time_and_the_list_stays() {
+        let mut app = app();
+        let lunch = RoomKey::from("!z");
+        app.state.reminders.set(&lunch, None, "$l", secs(-600), 1);
+        app.state
+            .reminders
+            .set(&RoomKey::from("!a"), None, "$a", secs(7200), 1);
+        typed(&mut app, "/reminders");
+        app.on_event(key(KeyCode::Char('r')));
+        for _ in 0..4 {
+            app.on_event(key(KeyCode::Down));
+        }
+        app.on_event(key(KeyCode::Enter));
+        assert_eq!(typing(&app).as_deref(), Some(""));
+        // A time refused leaves the reminder as it is.
+        type_text(&mut app, "14.12.2026");
+        app.on_event(key(KeyCode::Enter));
+        assert_eq!(
+            app.state.reminders.get(&lunch, "$l").unwrap().due,
+            secs(-600)
+        );
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('u'),
+            KeyModifiers::CONTROL,
+        )));
+        type_text(&mut app, "FRI 8:15");
+        app.on_event(key(KeyCode::Enter));
+        // Friday is three days on; 8:15 is six hours and five minutes
+        // before the time of day it is.
+        let friday = secs(3 * 24 * 3600 - 6 * 3600 - 5 * 60);
+        assert_eq!(app.state.reminders.get(&lunch, "$l").unwrap().due, friday);
+        assert_eq!(app.notice.as_deref(), Some("Reminder: Fri 8:15."));
+        // The list is there again, the cursor on the reminder, which is
+        // the later one now; the state file is told.
+        let dialog = app.overlays.get::<RemindersDialog>().unwrap();
+        assert_eq!(dialog.choosing, None);
+        assert_eq!(app.reminders_cursor(), Some(1));
+        assert_eq!(app.take_reminders_changed(), [(lunch, "$l".to_owned())]);
+        // Esc from the typed line of a reminder of the list leads to
+        // the times, and from there to the list.
+        app.on_event(key(KeyCode::Char('r')));
+        app.on_event(key(KeyCode::Char('5')));
+        app.on_event(key(KeyCode::Esc));
+        assert!(
+            app.overlays
+                .get::<RemindersDialog>()
+                .is_some_and(|dialog| dialog.choosing.is_some())
+        );
+        app.on_event(key(KeyCode::Esc));
+        assert!(
+            app.overlays
+                .get::<RemindersDialog>()
+                .is_some_and(|dialog| dialog.choosing.is_none())
+        );
+    }
+
     #[test]
     fn a_message_in_a_thread_is_remembered_with_its_thread_and_opens_there() {
         let mut app = app();
@@ -592,7 +865,7 @@ mod tests {
                 .is_some_and(|dialog| dialog.choosing.is_none())
         );
         app.on_event(key(KeyCode::Char('r')));
-        for _ in 0..5 {
+        for _ in 0..3 {
             app.on_event(key(KeyCode::Down));
         }
         app.on_event(key(KeyCode::Enter));

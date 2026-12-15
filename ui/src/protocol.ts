@@ -364,6 +364,16 @@ export interface ReminderChoice {
   due: number;
 }
 
+/** What Rust reads a typed time as (core's `reminders::typed`): the
+ * `text` it was asked about, `when` the time in its words ("Thu 24 Dec,
+ * 15:30") or `why` the sentence that says why it is none. Both are empty
+ * for no text. The screens read no date themselves. */
+export interface TypedTime {
+  text: string;
+  when: string;
+  why: string;
+}
+
 /** A reminder in the list of them (Rust's `ReminderRow`, the terminal's
  * `/reminders`): which message (`room`, `event_id`, the `thread` it was
  * shown in) and, looked up by Rust now, where and when. `account` is the
@@ -717,8 +727,12 @@ export type Event =
   // The open polls that wait for a vote, among what this device has
   // loaded: told again with each account that answers.
   | ({ type: "open_polls"; asked: number } & OpenPolls)
-  // The times a reminder is offered for now, soonest first.
-  | { type: "remind_choices"; asked: number; choices: ReminderChoice[] }
+  // The times a reminder is offered for now, soonest first, and the
+  // day it is (an ISO date): a calendar offers none before it.
+  | { type: "remind_choices"; asked: number; choices: ReminderChoice[]; today: string }
+  // What a typed time (`text`) is read as: `when` in Rust's words, or
+  // `why` it is none; both empty for no text.
+  | { type: "remind_at"; asked: number; text: string; when: string; why: string }
   // The messages to come back to, the due ones first: told again when
   // one of them changed.
   | { type: "reminders"; asked: number; reminders: Reminder[] }
@@ -750,6 +764,7 @@ export type Asking =
   | "list_drafts"
   | "open_polls"
   | "remind_choices"
+  | "remind_at"
   | "list_reminders"
   | "format"
   | "check"
@@ -770,7 +785,8 @@ const ANSWERS: Record<Asking, (keyof State)[]> = {
   changelog: ["changelog"],
   list_drafts: ["draftList"],
   open_polls: ["openPolls"],
-  remind_choices: ["remindChoices"],
+  remind_choices: ["remindChoices", "remindToday"],
+  remind_at: ["remindAt"],
   list_reminders: ["reminderList"],
   format: ["formatted"],
   check: ["checked"],
@@ -923,6 +939,12 @@ export interface State {
   openPolls: OpenPolls | null;
   /** The times a reminder is offered for, as answered last. */
   remindChoices: ReminderChoice[] | null;
+  /** The day it was when they were answered, as Rust says it (an ISO
+   * date, "2026-12-15"). */
+  remindToday: string | null;
+  /** What the time typed last is read as (`TypedTime`); null until Rust
+   * answered. */
+  remindAt: TypedTime | null;
   /** The reminders, as answered last and told again since. */
   reminderList: Reminder[] | null;
   /** How many reminders are due. */
@@ -987,6 +1009,8 @@ export function initialState(): State {
     draftList: null,
     openPolls: null,
     remindChoices: null,
+    remindToday: null,
+    remindAt: null,
     reminderList: null,
     remindersDue: 0,
     linkPreviews: {},
@@ -1264,7 +1288,10 @@ export function reduce(state: State, event: Input): Step {
       });
     case "remind_choices":
       if (!answers(state, "remind_choices", event.asked)) return next({});
-      return next({ remindChoices: event.choices });
+      return next({ remindChoices: event.choices, remindToday: event.today });
+    case "remind_at":
+      if (!answers(state, "remind_at", event.asked)) return next({});
+      return next({ remindAt: { text: event.text, when: event.when, why: event.why } });
     case "reminders":
       // The answer to the last question, and the list again after a
       // reminder changed, which Rust tells with that question's number.
