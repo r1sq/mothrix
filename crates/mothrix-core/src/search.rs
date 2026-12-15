@@ -255,7 +255,8 @@ fn hits_from_server(
         .collect()
 }
 
-async fn room_name(room: &Room) -> String {
+/// A room's name as the lists of what was found in it show it.
+pub(crate) async fn room_name(room: &Room) -> String {
     crate::convert::as_a_name(&match room.cached_display_name() {
         Some(name) => name.to_string(),
         None => room

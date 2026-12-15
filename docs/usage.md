@@ -138,6 +138,7 @@ Typing `/` in the message box lists the commands; `Tab` completes one,
 | `/file <path> [\| caption]` (or `/upload`), `/paste` | send a file, the clipboard's picture |
 | `/search [words]` | search messages |
 | `/drafts` | where something is written and not sent |
+| `/polls` | the open polls you have not voted in, among what this device has loaded |
 | `/catchup [account or section]`, `/catchup skip`, `/catchup stop` | go once through the unread chats of one account or one of your sections |
 | `/info`, `/pins` | the room's info, its pinned messages |
 | `/invite <who>`, `/dm <who>`, `/room <name>`, `/join <#room:server>`, `/leave` | rooms and people |
@@ -171,6 +172,14 @@ list), until the list is closed. `↑` `↓` choose, `Enter` or a click opens
 that room or thread with its draft in the message box, `Esc` closes. The
 conversation you are in is not listed: the command is typed into its
 empty box.
+
+`/polls` lists the open polls you have not voted in: the room, its
+account where there are several, and the question, newest first. `↑` `↓`
+choose, `Enter` or a click opens the room at the poll, where you vote
+(`b` and the answer's number), `Esc` closes. The list is read when the
+command is given, from what this device has loaded: a poll in a chat
+never opened here, or further back than was read, is not in it, and the
+line under the list says so.
 
 `<who>` is a Matrix ID, or a name completed with `@`. A message that is to
 begin with a slash starts with two (`//usr/bin` sends `/usr/bin`, `//me` the

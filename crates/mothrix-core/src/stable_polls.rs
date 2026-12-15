@@ -30,6 +30,17 @@ const END_TYPES: [&str; 3] = [
     "org.matrix.msc3381.poll.end",
 ];
 
+/// Every event type that changes a poll's result ([`is_poll_update`]),
+/// for who reads them out of a store by their type.
+pub const UPDATE_TYPES: [&str; 6] = [
+    RESPONSE_TYPES[0],
+    RESPONSE_TYPES[1],
+    RESPONSE_TYPES[2],
+    END_TYPES[0],
+    END_TYPES[1],
+    END_TYPES[2],
+];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Response {
     pub sender: String,

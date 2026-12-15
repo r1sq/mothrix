@@ -11,7 +11,7 @@ use crate::{
     accounts::*,
     app::App,
     matrix::{self, Command, Update},
-    model::{Conversation, Item, RoomEntry, SearchHit, VerifyState},
+    model::{Conversation, Item, OpenPoll, RoomEntry, SearchHit, VerifyState},
     room_key::RoomKey,
     theme,
     verify::VerifyInput,
@@ -218,6 +218,98 @@ async fn a_search_repeated_for_one_account_takes_no_late_answer_of_another() {
         .map(|search| search.hits.iter().map(|hit| hit.room.clone()).collect())
         .unwrap_or_default();
     assert_eq!(rooms, [RoomKey::from("!a")]);
+}
+
+/// The open polls of both accounts in one list, newest first, each
+/// with its account's label and its room's key; said to be waited for
+/// until both answered; and a late answer to an earlier asking dropped.
+#[tokio::test]
+async fn the_open_polls_of_the_accounts_are_merged_and_a_late_answer_is_dropped() {
+    use crate::app::PollsDialog;
+    let (mut accounts, mut app, mut home, mut work) = two_accounts();
+    let poll = |room: &str, event_id: &str, ts_ms| OpenPoll {
+        room: room.to_owned(),
+        room_name: "Lunch".into(),
+        event_id: event_id.into(),
+        ts_ms,
+        question: "Where?".into(),
+        ..OpenPoll::default()
+    };
+    let answer = |nth, polls| Update::OpenPolls { nth, polls };
+    let listed = |app: &App| -> (Vec<(String, String, String)>, bool) {
+        let dialog = app.overlays.get::<PollsDialog>().expect("the dialog");
+        let polls = dialog
+            .polls
+            .iter()
+            .map(|poll| {
+                (
+                    poll.room.to_string(),
+                    poll.event_id.clone(),
+                    poll.account.clone(),
+                )
+            })
+            .collect();
+        (polls, dialog.waiting)
+    };
+    let row = |room: &str, event_id: &str, account: &str| {
+        (room.to_owned(), event_id.to_owned(), account.to_owned())
+    };
+
+    // Asked once: both accounts, with the asking's number.
+    app.overlays.open(PollsDialog {
+        waiting: true,
+        ..PollsDialog::default()
+    });
+    accounts.send(&app, Command::OpenPolls { nth: 0 });
+    assert_eq!(home.sent(), ["OpenPolls { nth: 1 }"]);
+    assert_eq!(work.sent(), ["OpenPolls { nth: 1 }"]);
+    // Asked again: what the first asking still brings is not this one's.
+    accounts.send(&app, Command::OpenPolls { nth: 0 });
+    assert_eq!(home.sent(), ["OpenPolls { nth: 2 }"]);
+    assert_eq!(work.sent(), ["OpenPolls { nth: 2 }"]);
+    work.updates
+        .send(answer(1, vec![poll("!voted", "$since", 99)]))
+        .unwrap();
+    home.updates
+        .send(answer(
+            2,
+            vec![poll("!a", "$new", 9), poll("!a", "$old", 3)],
+        ))
+        .unwrap();
+    pump(&mut accounts, &mut app).await;
+    // Home's alone, and the other account is still waited for.
+    assert_eq!(
+        listed(&app),
+        (
+            vec![row("!a", "$new", "default"), row("!a", "$old", "default")],
+            true
+        )
+    );
+    work.updates
+        .send(answer(2, vec![poll("!b", "$mid", 5)]))
+        .unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert_eq!(
+        listed(&app),
+        (
+            vec![
+                row("!a", "$new", "default"),
+                row("work/!b", "$mid", "work"),
+                row("!a", "$old", "default"),
+            ],
+            false
+        )
+    );
+
+    // With one account shown, only it is asked, and nothing is waited
+    // for of the other; what that one found before is gone.
+    app.state.account_filter = Some(1);
+    accounts.send(&app, Command::OpenPolls { nth: 0 });
+    assert!(home.sent().is_empty());
+    assert_eq!(work.sent(), ["OpenPolls { nth: 3 }"]);
+    work.updates.send(answer(3, Vec::new())).unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert_eq!(listed(&app), (Vec::new(), false));
 }
 
 #[tokio::test]

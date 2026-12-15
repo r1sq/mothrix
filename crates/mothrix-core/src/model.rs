@@ -471,6 +471,54 @@ pub struct Section<R = RoomKey> {
     pub rooms: Vec<R>,
 }
 
+/// An open poll this account has not voted in, as a list of them shows
+/// it ([`crate::open_polls`]): where it was asked, and what. Never how
+/// many voted or who: of a poll whose results are hidden that is not to
+/// be known, and the ballot itself (the poll's message, `event_id`)
+/// says the rest. Its room named by its key in a front end, by its id
+/// in the backend.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct OpenPoll<R = RoomKey> {
+    #[serde(rename = "room_id")]
+    pub room: R,
+    pub room_name: String,
+    /// The label of the room's account where there are several, else
+    /// empty (`Accounts` says it: a backend knows of no other).
+    pub account: String,
+    /// The poll's first message: the ballot.
+    pub event_id: String,
+    /// When it was asked.
+    pub ts_ms: u64,
+    /// In one line.
+    pub question: String,
+    /// The answers' texts, in the poll's order, each in one line.
+    pub answers: Vec<String>,
+}
+
+impl<R> OpenPoll<R> {
+    /// The same poll, its room named another way.
+    pub fn map_room<S>(self, f: impl FnOnce(R) -> S) -> OpenPoll<S> {
+        let OpenPoll {
+            room,
+            room_name,
+            account,
+            event_id,
+            ts_ms,
+            question,
+            answers,
+        } = self;
+        OpenPoll {
+            room: f(room),
+            room_name,
+            account,
+            event_id,
+            ts_ms,
+            question,
+            answers,
+        }
+    }
+}
+
 /// A message found by search; its room named by its key in a front end,
 /// by its id in the backend.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]

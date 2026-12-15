@@ -31,7 +31,7 @@ use mothrix_core::{
     member,
     message::{self, Offered},
     model::{
-        Conversation, Item, ItemKind, Member, Notify, RoomDetails, RoomEntry, RoomMember,
+        Conversation, Item, ItemKind, Member, Notify, OpenPoll, RoomDetails, RoomEntry, RoomMember,
         SearchHit, VerifyState, Version,
     },
     pref_rows::{self, FrontEnd, PrefRow},
@@ -286,7 +286,27 @@ pub enum Event {
         asked: u64,
         drafts: Cleaned<Vec<DraftRow>>,
     },
+    /// The open polls the accounts shown have not voted in, among what
+    /// this device has loaded (answering `open_polls`, with its `asked`),
+    /// newest first, as the terminal's `/polls`: each poll's room,
+    /// account, question and answers' texts, never a count or a voter.
+    /// Told again with each account that answers; `waiting` while one
+    /// has not. `scope` is core's line about what the list is of, and
+    /// `empty` what to say where it lists nothing (that it is looked
+    /// for, or that none waits). A poll is opened as a search hit
+    /// (`show_hit`).
+    OpenPolls {
+        asked: u64,
+        polls: Cleaned<Vec<OpenPoll>>,
+        waiting: bool,
+        scope: String,
+        empty: String,
+    },
 }
+
+// The room's name, the account's label, the question and the answers
+// are words from outside.
+words!(OpenPoll { room_name, account, question, answers; room, event_id, ts_ms });
 
 // The account's label, a section's name (which travels with the account)
 // and a room's name are words from outside; the line is made of them.
@@ -825,6 +845,13 @@ pub enum Action {
         #[serde(default)]
         asked: u64,
     },
+    /// The open polls that wait for a vote, among what this device has
+    /// loaded: answered with `open_polls`, once per account that
+    /// answers.
+    OpenPolls {
+        #[serde(default)]
+        asked: u64,
+    },
     /// Show the conversation a draft was written in: its room, and the
     /// `thread` in it if it is one's. The message box gets the draft
     /// with `opened`, as with every room or thread shown.
@@ -1206,6 +1233,7 @@ impl Action {
             | Self::FindRoom { .. }
             | Self::Changelog { .. }
             | Self::ListDrafts { .. }
+            | Self::OpenPolls { .. }
             | Self::OpenDraft { .. }
             | Self::Mention { .. }
             | Self::AcceptInvitation { .. }
@@ -1429,6 +1457,9 @@ struct Asked {
     /// By account (its profile: an account's place changes when one
     /// before it goes).
     pushers: HashMap<String, u64>,
+    /// The last asking for the open polls; none before the first, and
+    /// what comes then answers nothing.
+    polls: u64,
 }
 
 impl Asked {
@@ -2258,6 +2289,12 @@ impl View {
                     asked,
                     drafts: shown(self.state.draft_rows()),
                 });
+            }
+            // The accounts answer one by one; `Accounts` drops what an
+            // earlier asking's bring late, so each answer is this one's.
+            Action::OpenPolls { asked } => {
+                self.asked.polls = asked;
+                return vec![Command::OpenPolls { nth: 0 }];
             }
             Action::OpenDraft { room, thread } => {
                 // The room, unless it is open and a thread of it is
@@ -3301,6 +3338,19 @@ impl accounts::FrontEnd for View {
                     hits: shown(hits),
                 });
             }
+            ForFrontEnd::OpenPolls { polls, waiting } => {
+                use mothrix_core::open_polls::{LOOKING, NONE, SCOPE};
+                self.events.push(Event::OpenPolls {
+                    asked: self.asked.polls,
+                    polls: shown(polls),
+                    waiting,
+                    scope: SCOPE.to_owned(),
+                    empty: match waiting {
+                        true => LOOKING.to_owned(),
+                        false => NONE.to_owned(),
+                    },
+                });
+            }
             ForFrontEnd::Reveal(event_id) => {
                 // Told: the screens scroll to it from here.
                 self.state.jumped();
@@ -3635,6 +3685,101 @@ mod tests {
         assert_eq!(kept.get(&RoomKey::from("!a"), Some("$root")), None);
         assert_eq!(kept.get(&RoomKey::from("!a"), None), Some("to the room"));
         assert_eq!(view.snapshot().draft, "");
+    }
+
+    #[test]
+    fn the_open_polls_are_asked_for_told_with_their_scope_and_one_opens_as_a_hit() {
+        use mothrix_core::open_polls::{LOOKING, NONE, SCOPE};
+        let mut view = view();
+        view.tell(Update::Rooms(vec![room("!a", 0), room("work/!b", 1)]));
+        view.take_events();
+        let commands = act(
+            &mut view,
+            serde_json::json!({"type": "open_polls", "asked": 4}),
+        );
+        assert!(
+            matches!(&commands[..], [Command::OpenPolls { .. }]),
+            "{commands:?}"
+        );
+        let told = |view: &mut View| {
+            let events = view.take_events();
+            let answer = events.iter().find_map(|event| match event {
+                Event::OpenPolls {
+                    asked: 4,
+                    polls,
+                    waiting,
+                    scope,
+                    empty,
+                } => Some((polls.to_vec(), *waiting, scope.clone(), empty.clone())),
+                _ => None,
+            });
+            answer.unwrap_or_else(|| panic!("{events:?}"))
+        };
+        // While an account has not answered, nothing is said to be
+        // missing; then, that none waits.
+        view.on_update(ForFrontEnd::OpenPolls {
+            polls: Vec::new(),
+            waiting: true,
+        });
+        let (polls, waiting, scope, empty) = told(&mut view);
+        assert!(polls.is_empty() && waiting);
+        assert_eq!((scope.as_str(), empty.as_str()), (SCOPE, LOOKING));
+        view.on_update(ForFrontEnd::OpenPolls {
+            polls: Vec::new(),
+            waiting: false,
+        });
+        assert_eq!(told(&mut view).3, NONE);
+
+        view.on_update(ForFrontEnd::OpenPolls {
+            polls: vec![OpenPoll {
+                room: "work/!b".into(),
+                room_name: "Standup".into(),
+                account: "work".into(),
+                event_id: "$poll".into(),
+                ts_ms: 7,
+                question: "Which day?".into(),
+                answers: vec!["Monday".into(), "Tuesday".into()],
+            }],
+            waiting: false,
+        });
+        let (polls, ..) = told(&mut view);
+        assert_eq!(polls[0].question, "Which day?");
+        // What the screens are told of a poll: where, and what is
+        // asked; nothing of who voted or how many.
+        let told = serde_json::to_value(&polls[0]).unwrap();
+        let mut fields: Vec<&str> = told
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            [
+                "account",
+                "answers",
+                "event_id",
+                "question",
+                "room_id",
+                "room_name",
+                "ts_ms"
+            ]
+        );
+
+        // Opened as a search hit: its room, and the jump to the ballot.
+        let commands = act(
+            &mut view,
+            serde_json::json!({"type": "show_hit", "room": "work/!b", "event_id": "$poll"}),
+        );
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::Open(room), Command::Reveal { event_id, .. }]
+                    if *room == "work/!b" && event_id == "$poll"
+            ),
+            "{commands:?}"
+        );
     }
 
     #[test]
@@ -4282,6 +4427,18 @@ mod tests {
         // A draft pasted from somewhere, in a thread that is not shown.
         view.state.drafts.keep(&"!a".into(), Some("$t"), HOSTILE);
         view.act(Action::ListDrafts { asked: 1 });
+        view.tell(Update::OpenPolls {
+            nth: 0,
+            polls: vec![OpenPoll {
+                room: "!a".into(),
+                room_name: words(),
+                account: words(),
+                event_id: "$1".into(),
+                ts_ms: 1,
+                question: words(),
+                answers: vec![words()],
+            }],
+        });
         view.tell(Update::SearchResults {
             nth: 0,
             query: "lunch".into(),
@@ -5966,6 +6123,21 @@ mod tests {
                     },
                 ]),
             },
+            Event::OpenPolls {
+                asked: 15,
+                polls: shown(vec![OpenPoll {
+                    room: "work/!b".into(),
+                    room_name: "Standup".into(),
+                    account: "Work".into(),
+                    event_id: "$poll".into(),
+                    ts_ms: 1_700_000_000_000,
+                    question: "Which day?".into(),
+                    answers: vec!["Monday".into(), "Tuesday".into()],
+                }]),
+                waiting: false,
+                scope: mothrix_core::open_polls::SCOPE.into(),
+                empty: mothrix_core::open_polls::NONE.into(),
+            },
             Event::Changelog {
                 asked: 13,
                 releases: vec![ChangelogRelease {
@@ -5987,7 +6159,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 36;
+        const KINDS: usize = 37;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -6025,6 +6197,7 @@ mod tests {
             Event::NextUnread { .. } => 33,
             Event::Drafts { .. } => 34,
             Event::CatchUp { .. } => 35,
+            Event::OpenPolls { .. } => 36,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -8061,6 +8234,21 @@ mod tests {
             serde_json::json!({"type": "list_drafts", "asked": 24}),
         );
         assert_eq!(answered(&mut view, "drafts"), [24]);
+        // The open polls: each account's answer is the question's; one
+        // before any was asked answers none.
+        view.tell(Update::OpenPolls {
+            nth: 0,
+            polls: Vec::new(),
+        });
+        act(
+            &mut view,
+            serde_json::json!({"type": "open_polls", "asked": 25}),
+        );
+        view.tell(Update::OpenPolls {
+            nth: 0,
+            polls: Vec::new(),
+        });
+        assert_eq!(answered(&mut view, "open_polls"), [0, 25]);
 
         // The same words here, then in all chats: the room's late answer
         // answers no question asked now.

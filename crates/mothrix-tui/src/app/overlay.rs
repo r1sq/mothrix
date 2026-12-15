@@ -39,6 +39,7 @@ pub enum Overlay {
     RoomSettings(RoomSettingsDialog),
     EditHistory(EditHistory),
     Drafts(DraftsDialog),
+    Polls(PollsDialog),
 }
 
 /// The settings dialog.
@@ -133,7 +134,8 @@ impl Overlay {
             | Self::Keys(_)
             | Self::RoomSettings(_)
             | Self::EditHistory(_)
-            | Self::Drafts(_) => {}
+            | Self::Drafts(_)
+            | Self::Polls(_) => {}
         }
     }
 }
@@ -210,6 +212,7 @@ overlay_kinds!(
     RoomSettings(RoomSettingsDialog),
     EditHistory(EditHistory),
     Drafts(DraftsDialog),
+    Polls(PollsDialog),
 );
 
 impl Overlays {
@@ -311,6 +314,7 @@ impl App {
             Overlay::RoomSettings(_) => App::on_room_settings_key,
             Overlay::EditHistory(_) => |app, key, _| app.on_edit_history_key(key),
             Overlay::Drafts(_) => App::on_drafts_key,
+            Overlay::Polls(_) => App::on_polls_key,
         };
         handler(self, key, commands);
         true
@@ -476,6 +480,7 @@ mod tests {
             }
             .into(),
             DraftsDialog::default().into(),
+            PollsDialog::default().into(),
         ];
         // A new kind of dialog stops this from compiling until it is in
         // the list above.
@@ -500,7 +505,8 @@ mod tests {
                 | Overlay::Keys(_)
                 | Overlay::RoomSettings(_)
                 | Overlay::EditHistory(_)
-                | Overlay::Drafts(_) => {}
+                | Overlay::Drafts(_)
+                | Overlay::Polls(_) => {}
             }
         }
         all

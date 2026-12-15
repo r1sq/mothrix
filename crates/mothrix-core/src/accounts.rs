@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use crate::{
     client_state::{ClientState, ForFrontEnd},
     matrix::{self, Command, SyncStatus, Update},
-    model::{RoomEntry, SearchHit},
+    model::{OpenPoll, RoomEntry, SearchHit},
     room_key::RoomKey,
 };
 
@@ -415,6 +415,10 @@ struct Slot {
     rooms: Vec<RoomEntry>,
     /// What it found for the running search.
     found: Vec<SearchHit>,
+    /// The polls it has open for the last asking
+    /// ([`Command::OpenPolls`]); none while it is asked and has not
+    /// answered.
+    polls: Option<Vec<OpenPoll>>,
     /// What it stores of the own sections ([`crate::sections`]).
     sections: crate::sections::Sync,
     /// Signed in during this run, and not looked at yet: what the UI
@@ -437,6 +441,9 @@ pub struct Accounts {
     /// Which search that is: each one sent gets the next number, and
     /// only answers that bring it back are the running one's.
     search_nth: u64,
+    /// Which asking for the open polls is the last: numbered as the
+    /// searches are, so that a late answer to an earlier one is dropped.
+    polls_nth: u64,
     /// The account whose room is open.
     open: Option<usize>,
     /// The account a verification is going on with.
@@ -460,6 +467,7 @@ pub fn spawn(clients: Vec<(String, Client)>) -> (Accounts, Vec<Account>) {
         updates,
         search: (String::new(), None),
         search_nth: 0,
+        polls_nth: 0,
         open: None,
         verify: 0,
         verifying: false,
@@ -614,6 +622,7 @@ impl Accounts {
             client,
             rooms: Vec::new(),
             found: Vec::new(),
+            polls: Some(Vec::new()),
             sections: Default::default(),
             fresh: false,
         });
@@ -778,6 +787,30 @@ impl Accounts {
                     query,
                     room,
                     hits: all,
+                });
+            }
+            Update::OpenPolls { nth, mut polls } => {
+                // Only the last asking's, as with a search.
+                if nth != self.polls_nth {
+                    return;
+                }
+                // The same room can turn up in two accounts.
+                if app.state().accounts.len() > 1 {
+                    let label = &app.state().accounts[account].label;
+                    for poll in &mut polls {
+                        poll.account = label.clone();
+                    }
+                }
+                self.slots[account].polls = Some(polls);
+                let mut all: Vec<OpenPoll> = self
+                    .slots
+                    .iter()
+                    .flat_map(|slot| slot.polls.clone().unwrap_or_default())
+                    .collect();
+                crate::open_polls::newest_first(&mut all);
+                app.on_update(ForFrontEnd::OpenPolls {
+                    polls: all,
+                    waiting: self.slots.iter().any(|slot| slot.polls.is_none()),
                 });
             }
             // Read by the open room's account; sent by the target's.
@@ -975,6 +1008,25 @@ impl Accounts {
                         nth,
                         query: query.clone(),
                         room: None,
+                    });
+                }
+            }
+            return;
+        }
+        if matches!(command, Command::OpenPolls { .. }) {
+            // Every account's, or the one being shown, as a search
+            // everywhere. What an earlier asking found goes; an account
+            // that is not asked has nothing to answer.
+            self.polls_nth += 1;
+            for (account, slot) in self.slots.iter_mut().enumerate() {
+                let asked = app
+                    .state()
+                    .account_filter
+                    .is_none_or(|shown| shown == account);
+                slot.polls = (!asked).then(Vec::new);
+                if asked {
+                    let _ = slot.commands.send(Command::OpenPolls {
+                        nth: self.polls_nth,
                     });
                 }
             }

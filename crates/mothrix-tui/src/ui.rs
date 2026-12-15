@@ -276,6 +276,7 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::RoomSettings(dialog) => draw_room_settings(frame, app, area, &dialog),
             Overlay::EditHistory(dialog) => draw_edit_history(frame, app, area, &dialog),
             Overlay::Drafts(dialog) => draw_drafts(frame, app, area, &dialog),
+            Overlay::Polls(dialog) => draw_polls(frame, app, area, &dialog),
         }
     }
 }
@@ -2992,6 +2993,112 @@ fn draw_drafts(frame: &mut Frame, app: &mut App, area: Rect, drafts: &crate::app
             action: HitAction::DraftTexts,
         });
     }
+}
+
+/// The polls dialog: the open polls that wait for a vote, each with its
+/// room (and account) and its question, and under them core's line
+/// about what the list is of ([`crate::open_polls::SCOPE`]).
+fn draw_polls(frame: &mut Frame, app: &mut App, area: Rect, polls: &crate::app::PollsDialog) {
+    use crate::open_polls::{LOOKING, NONE, SCOPE};
+    let theme = app.theme;
+    let width = 76u16.min(area.width.saturating_sub(2));
+    // The frame and its padding take four cells, the lines' margins two.
+    let scope = wrap(SCOPE, usize::from(width.saturating_sub(6)));
+    let listed = polls.polls.len().max(1);
+    let height = rows_for(listed, scope.len() as u16 + 5)
+        .min(area.height.saturating_sub(2))
+        .max(8);
+    let Some(inner) = dialog(frame, app, area, "Open polls", width, height) else {
+        return;
+    };
+    // Under the list: an empty line, the scope and the keys. A low
+    // terminal shows less of the scope before it shows no poll.
+    let scope_rows = (scope.len() as u16).min(inner.height.saturating_sub(4));
+    let shown = inner.height.saturating_sub(scope_rows + 3) as usize;
+    // Enter opens the poll under the cursor: not one of a list without
+    // a line.
+    if shown == 0 && !polls.polls.is_empty() {
+        unseen(frame, app, area);
+    }
+    let cursor = polls.cursor();
+    let first = cursor.saturating_sub(shown.saturating_sub(1));
+    let room = (inner.width as usize).saturating_sub(4);
+    for (offset, (index, poll)) in polls
+        .polls
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(shown)
+        .enumerate()
+    {
+        let row = line_at(inner, 1 + offset as u16);
+        let on = index == cursor;
+        let style = match on {
+            true => Style::new().bg(theme.selection_bg).fg(theme.selection_fg),
+            false => Style::new().fg(theme.fg),
+        };
+        // The room, and whose it is, in a dimmer colour before the
+        // question; no more than two fifths of the line.
+        let beside = match on {
+            true => style,
+            false => Style::new().fg(theme.dim),
+        };
+        let mut place = fit(&poll.room_name, (room * 2 / 5).max(8));
+        if !poll.account.is_empty() {
+            place.push_str(" · ");
+            place.push_str(&fit(&poll.account, 16));
+        }
+        let question = fit(&poll.question, room.saturating_sub(place.width() + 2));
+        let spans = vec![
+            Span::styled(format!(" {place}  "), beside),
+            Span::styled(question, style),
+        ];
+        put(frame, Paragraph::new(Line::from(spans)).style(style), row);
+        app.hits.push(Hit {
+            rect: row,
+            action: HitAction::OpenPoll {
+                room: poll.room.clone(),
+                event_id: poll.event_id.clone(),
+            },
+        });
+    }
+    if polls.polls.is_empty() {
+        let words = match polls.waiting {
+            true => LOOKING,
+            false => NONE,
+        };
+        put(
+            frame,
+            Paragraph::new(Span::styled(
+                format!(" {}", fit(words, room)),
+                Style::new().fg(theme.dim),
+            )),
+            line_at(inner, 1),
+        );
+    }
+    let foot = inner.height.saturating_sub(1);
+    for (offset, words) in scope.iter().take(scope_rows as usize).enumerate() {
+        put(
+            frame,
+            Paragraph::new(Span::styled(
+                format!(" {words}"),
+                Style::new().fg(theme.dim),
+            )),
+            line_at(inner, foot.saturating_sub(scope_rows) + offset as u16),
+        );
+    }
+    let more = match polls.waiting && !polls.polls.is_empty() {
+        true => " · still looking…",
+        false => "",
+    };
+    put(
+        frame,
+        Paragraph::new(Span::styled(
+            format!(" ↑↓ choose · Enter open · Esc close{more}"),
+            Style::new().fg(theme.dim),
+        )),
+        line_at(inner, foot),
+    );
 }
 
 /// The room info dialog: what the room is and who is in it.
@@ -6078,6 +6185,112 @@ mod tests {
                 .is_empty()
         );
         assert!(app.overlays.is_open::<crate::app::DraftsDialog>());
+    }
+
+    #[test]
+    fn the_polls_dialog_lists_room_account_and_question_with_its_scope_and_a_click_opens_one() {
+        use crate::model::OpenPoll;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        app.focus = Focus::Composer;
+        app.composer.set("/polls");
+        let commands = app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        assert!(
+            matches!(&commands[..], [Command::OpenPolls { .. }]),
+            "{commands:?}"
+        );
+        // Until the accounts answered, it says that it looks; the scope
+        // is there from the start.
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains(" Open polls "), "{screen}");
+        assert!(
+            screen.contains("Looking through what this device"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Only polls this device has loaded"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("only what was decrypted here counts"),
+            "{screen}"
+        );
+
+        // None: said in core's words.
+        app.tell(Update::OpenPolls {
+            nth: 0,
+            polls: Vec::new(),
+        });
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(
+            screen.contains("No open poll waits for your vote"),
+            "{screen}"
+        );
+
+        let poll = |room: &str, account: &str, event_id: &str, question: &str| OpenPoll {
+            room: room.into(),
+            room_name: "Lunch Club".into(),
+            account: account.into(),
+            event_id: event_id.into(),
+            ts_ms: 1,
+            question: question.into(),
+            answers: vec!["Pizza".into(), "Sushi".into()],
+        };
+        app.on_update(crate::client_state::ForFrontEnd::OpenPolls {
+            polls: vec![
+                poll("work/!lunch", "work", "$w", "Who brings the cake?"),
+                poll("!lunch", "default", "$p", "Where do we eat?"),
+            ],
+            waiting: true,
+        });
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(
+            screen.contains("Lunch Club · work  Who brings the cake?"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Lunch Club · default  Where do we eat?"),
+            "{screen}"
+        );
+        assert!(screen.contains("still looking"), "{screen}");
+        assert!(
+            screen.contains("Only polls this device has loaded"),
+            "{screen}"
+        );
+        assert!(!screen.contains("No open poll"), "{screen}");
+
+        // A click on a poll opens its room and looks for its message.
+        let commands = click(&mut app, "Where do we eat?", &screen);
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::Open(room), Command::Reveal { event_id, .. }]
+                    if *room == "!lunch" && event_id == "$p"
+            ),
+            "{commands:?}"
+        );
+        assert!(app.overlays.is_empty());
+
+        // Too low for a row: it answers nothing but Esc; and no size
+        // makes drawing it fail.
+        app.overlays.open(crate::app::PollsDialog {
+            polls: vec![poll("!lunch", "", "$p", "Where do we eat?")],
+            ..crate::app::PollsDialog::default()
+        });
+        for (width, height) in (1..=14u16).flat_map(|height| [(100, height), (36, height)]) {
+            render_to_text(&mut app, width, height);
+        }
+        render_to_text(&mut app, 100, 6);
+        assert!(app.overlay_unseen);
+        assert!(
+            app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)))
+                .is_empty()
+        );
+        assert!(app.overlays.is_open::<crate::app::PollsDialog>());
+        // Low, but with a row: the poll shows, less of the scope does.
+        let screen = render_to_text(&mut app, 100, 10);
+        assert!(!app.overlay_unseen);
+        assert!(screen.contains("Lunch Club  Where do we eat?"), "{screen}");
     }
 
     #[test]

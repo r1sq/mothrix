@@ -67,6 +67,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `convert.rs` | timeline items of the SDK to `model::Item` |
 | `room_watch.rs` | decisions about the open room: read receipts, polls to read, pictures to fetch |
 | `stable_polls.rs` | polls in the event formats the SDK does not tally |
+| `open_polls.rs` | the open polls an account has not voted in, for a list of them (the terminal's `/polls`, the screens' "Open polls" page): read from the local message cache as the search reads it (`open_polls`: each room's poll starts, answers and ends by their event types, all three formats), tallied by `stable_polls` (`waiting`, over raw events: in a room that is or may be encrypted only what came encrypted counts, a redacted event for nothing, an edit by its author gives the question); what this mothrix sent about a poll counts before the cache has it (`sent_vote`, `sent_end`, kept by the backend's `Session`); `Accounts` asks every account shown and puts their answers together, numbered as the searches are (a late answer to an earlier asking is dropped), and says while one is missing (`waiting`); the words every front end says with the list (`SCOPE`, `NONE`, `LOOKING`); `model::OpenPoll` is one of them, without counts or voters |
 | `verify.rs` | emoji verification, with own devices and with other people |
 | `model.rs` | the plain data the front ends show; `Conversation`, a room and the thread in it that something is written into |
 | `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, which mentions go out, which reaction counts as an emoji taken (`takes_emoji`), other people's words made fit for printing past the drawn screen (`for_terminal`), and the words said around messages for every front end: who read one (`read_by_line`, `read_by_names`, `read_by_count`), its thread (`thread_line`), who is writing (`typing_line`) |
@@ -134,6 +135,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `app/room_settings.rs` | the room settings dialog (`s` in the room info): a cursor and a chosen one of the core's choices over `RoomSettings::rows`, set with Enter through `change` |
 | `app/edit_history.rs` | the versions of an edited message (`h`), asked from the server (`Command::EditHistory`) |
 | `app/drafts_dialog.rs` | the drafts dialog (`/drafts`): core's `draft_rows`, the texts only after `t`; Enter or a click opens the room and the thread the usual way (`open`, `enter_thread`), which brings the draft into the box |
+| `app/polls_dialog.rs` | the polls dialog (`/polls`): asks the accounts (`Command::OpenPolls`) when opened, lists what they answer (`ForFrontEnd::OpenPolls`, the cursor kept on its poll), with core's scope line; Enter or a click opens the room at the poll's message as a search hit (`go_to_message`, over `ClientState::open_hit`) |
 | `app/updates.rs` | new releases as the app shows them: the watcher's news in words, `/update` (`Effect::Update`, to the watcher), the settings row (the main loop runs the watcher and restarts) |
 | `accounts_tests.rs` | `Accounts` serving `App`, against stand-in backends |
 | `backend.rs` | crossterm's backend, writing wide characters so that every terminal puts them where ratatui did (emoji with VS16 are two columns in some terminals and one in others) |
@@ -625,7 +627,14 @@ could only be tested here.
   room's row pulled sideways (`SwipeRow`), the room's name in the bar
   as a button (`headerTitle`), "next unread" over the conversation, the
   search field above the keyboard. Marking a room unread
-  (`Command::MarkUnread`) was not tried against a server. The drafts
+  (`Command::MarkUnread`) was not tried against a server. The open
+  polls (`/polls`, 2026-12-15) were seen in the terminal against the
+  test server, in one unencrypted room with polls of the older format:
+  listed, opened, gone after a vote (from here, and once it was in the
+  cache), back after the vote was taken back from elsewhere. Not seen:
+  an encrypted room, a poll in the standard or IServ's format read from
+  the cache (tests only), several accounts, and the screens' page
+  (`ui/src/OpenPolls.tsx`), which was only run in nsh's tests. The drafts
   page (`ui/src/Drafts.tsx`, from the search page) and the terminal's
   `/drafts` dialog were only run in tests, never seen drawn on a phone,
   in the desktop's window or in a terminal. Catching up (`/catchup`,

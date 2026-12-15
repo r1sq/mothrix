@@ -352,6 +352,32 @@ export interface Draft {
   shown: boolean;
 }
 
+/** An open poll this account has not voted in (Rust's `OpenPoll`, the
+ * terminal's `/polls`): where it was asked and what, never who voted or
+ * how many. `account` is the room's account's label where there are
+ * several, else empty; `event_id` is the poll's message, which
+ * `show_hit` opens its room at. */
+export interface OpenPoll {
+  room_id: string;
+  room_name: string;
+  account: string;
+  event_id: string;
+  ts_ms: number;
+  question: string;
+  answers: string[];
+}
+
+/** The answer to `open_polls`: the polls, newest first; `waiting` while
+ * an account has not answered; Rust's line about what the list is of
+ * (`scope`: only what this device has loaded) and what to say where it
+ * lists nothing (`empty`). */
+export interface OpenPolls {
+  polls: OpenPoll[];
+  waiting: boolean;
+  scope: string;
+  empty: string;
+}
+
 export interface SearchHit {
   room_id: string;
   room_name: string;
@@ -651,6 +677,9 @@ export type Event =
   | { type: "changelog"; asked: number; releases: ChangelogRelease[] }
   // Where something is written and not sent, in Rust's order.
   | { type: "drafts"; asked: number; drafts: Draft[] }
+  // The open polls that wait for a vote, among what this device has
+  // loaded: told again with each account that answers.
+  | ({ type: "open_polls"; asked: number } & OpenPolls)
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
   | { type: "raise" }
@@ -675,6 +704,7 @@ export type Asking =
   | "find_room"
   | "changelog"
   | "list_drafts"
+  | "open_polls"
   | "format"
   | "check"
   | "mention"
@@ -693,6 +723,7 @@ const ANSWERS: Record<Asking, (keyof State)[]> = {
   find_room: ["foundRooms"],
   changelog: ["changelog"],
   list_drafts: ["draftList"],
+  open_polls: ["openPolls"],
   format: ["formatted"],
   check: ["checked"],
   mention: ["mentions"],
@@ -839,6 +870,9 @@ export interface State {
   /** Where something is written and not sent, as answered last (`draft`
    * is the one of the conversation shown, for its message box). */
   draftList: Draft[] | null;
+  /** The open polls that wait for a vote, as answered last (by every
+   * account that has answered so far). */
+  openPolls: OpenPolls | null;
   /** Link previews by address: (title, description). */
   linkPreviews: Record<string, [string, string]>;
   emojiGroups: EmojiGroup[];
@@ -897,6 +931,7 @@ export function initialState(): State {
     foundRooms: null,
     changelog: null,
     draftList: null,
+    openPolls: null,
     linkPreviews: {},
     emojiGroups: [],
     formats: [],
@@ -1162,6 +1197,13 @@ export function reduce(state: State, event: Input): Step {
     case "drafts":
       if (!answers(state, "list_drafts", event.asked)) return next({});
       return next({ draftList: event.drafts });
+    case "open_polls":
+      // Each account's answer to the last question, the later one with
+      // the earlier one's polls in it.
+      if (!answers(state, "open_polls", event.asked)) return next({});
+      return next({
+        openPolls: { polls: event.polls, waiting: event.waiting, scope: event.scope, empty: event.empty },
+      });
     case "link_preview":
       return next({ linkPreviews: { ...state.linkPreviews, [event.url]: [event.title, event.description] } });
     case "verify":

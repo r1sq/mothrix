@@ -68,6 +68,7 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   found_rooms: ["asked", "query", "rooms"],
   changelog: ["asked", "releases"],
   drafts: ["asked", "drafts"],
+  open_polls: ["asked", "polls", "waiting", "scope", "empty"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
   raise: [],
   about: ["version", "source"],
@@ -120,6 +121,7 @@ const QUESTION_OF: Partial<Record<Event["type"], Asking>> = {
   found_rooms: "find_room",
   changelog: "changelog",
   drafts: "list_drafts",
+  open_polls: "open_polls",
   formatted: "format",
   checked: "check",
   mentions: "mention",
@@ -452,6 +454,26 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
         shown: true,
       });
       expect(after.draftList?.map((draft) => draft.thread)).toEqual([null, "$root"]);
+    },
+  },
+  open_polls: {
+    from: asking("open_polls", 15),
+    changed: ["openPolls"],
+    check: (after) => {
+      expect(after.openPolls?.polls).toEqual([
+        {
+          room_id: "work/!b",
+          room_name: "Standup",
+          account: "Work",
+          event_id: "$poll",
+          ts_ms: 1_700_000_000_000,
+          question: "Which day?",
+          answers: ["Monday", "Tuesday"],
+        },
+      ]);
+      expect(after.openPolls?.waiting).toBe(false);
+      expect(after.openPolls?.scope).toContain("Only polls this device has loaded");
+      expect(after.openPolls?.empty).toContain("No open poll waits");
     },
   },
   notify: { changed: [], effects: [{ type: "notify", room: "work/!b", title: "Standup", body: "Amy: Lunch?" }] },

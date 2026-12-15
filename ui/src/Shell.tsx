@@ -10,6 +10,7 @@ import { effect, Text, untracked, View } from "nsh";
 import { act, apply, lasting, notice, openRoom, openThread, recoveryKey } from "./bridge";
 import { Conversation } from "./Conversation";
 import { DraftsPage } from "./Drafts";
+import { OpenPollsPage } from "./OpenPolls";
 import { EditsPage, EmojiPage, ForwardPage, PollPage, TextPage } from "./Pages";
 import { RoomInfo } from "./RoomInfo";
 import { type Page, pagesFor, wentBack } from "./routes";
@@ -78,9 +79,17 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
         />
       );
     case "search":
-      return <SearchPage everywhere={route.everywhere} onDrafts={() => push({ name: "drafts" })} />;
+      return (
+        <SearchPage
+          everywhere={route.everywhere}
+          onDrafts={() => push({ name: "drafts" })}
+          onPolls={() => push({ name: "polls" })}
+        />
+      );
     case "drafts":
       return <DraftsPage onDone={back} onShown={toConversation} />;
+    case "polls":
+      return <OpenPollsPage onOpened={toConversation} />;
     case "settings":
       return <SettingsPage onChanges={() => push({ name: "changes" })} />;
     case "changes":

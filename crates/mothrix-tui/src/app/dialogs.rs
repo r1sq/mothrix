@@ -681,6 +681,17 @@ impl App {
         if self.overlays.take::<Search>().is_none() {
             return;
         }
+        self.go_to_message(key, event_id, commands);
+    }
+
+    /// Open the room `key` and look for the message `event_id` there: a
+    /// search hit, or a poll of the polls dialog.
+    pub(super) fn go_to_message(
+        &mut self,
+        key: RoomKey,
+        event_id: String,
+        commands: &mut Vec<Command>,
+    ) {
         // The open room again: out of its thread, where the message is
         // not. Looked for only where the hit's room opened.
         let left = self.state.conversation();

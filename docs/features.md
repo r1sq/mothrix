@@ -173,6 +173,22 @@ Everything the terminal client can do, by topic. Keys and commands are in
   (Element), the standard `m.poll.*`, and the mix the IServ messenger
   sends; votes go out in the poll's own format, and answers count
   whatever format they arrive in
+- The open polls you have not voted in, in one list: `/polls` in the
+  terminal, "Open polls" on the search page of the iPhone's and the
+  desktop's screens (until words are typed there). Each is listed with
+  its room, the account where there are several, and its question (the
+  screens show the answers' texts too), newest first, over all accounts
+  shown; never who voted or how many, so hidden results stay hidden.
+  Opening one shows its room at the poll's message, where you vote. A
+  poll is gone from the list once you voted or its author ended it, and
+  back when you take your vote back; the list is made when it is
+  opened, and does not change while it is open. It is read from what
+  this device has loaded, as the search of encrypted rooms is, and says
+  so: a poll in a chat never opened here, or further back than was
+  read, is missing, and so may a vote given on another device be that
+  this one has not loaded. In an encrypted chat only what came
+  encrypted counts. A poll inside a thread opens its room, not the
+  thread (as a search hit does)
 
 ## Writing
 

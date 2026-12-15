@@ -366,6 +366,13 @@ pub enum Update<R = RoomKey> {
         room: Option<R>,
         hits: Vec<SearchHit<R>>,
     },
+    /// The answer to [`Command::OpenPolls`]: the open polls this account
+    /// has not voted in, among what this device has loaded, newest
+    /// first. `nth` is the command's, as a search's.
+    OpenPolls {
+        nth: u64,
+        polls: Vec<crate::model::OpenPoll<R>>,
+    },
     /// The message asked for with [`Command::Reveal`] is now loaded
     /// (`found`), or was not there to load. `nth` is the command's: only
     /// the last jump asked counts, in the conversation it was asked in
@@ -464,6 +471,7 @@ impl<R> Command<R> {
             | Self::Reply { .. }
             | Self::Edit { .. }
             | Self::ClipboardPaste
+            | Self::OpenPolls { .. }
             | Self::Reveal { .. }
             | Self::VerifyStart
             | Self::VerifyUser { .. }
@@ -570,6 +578,7 @@ impl<R> Command<R> {
                 query,
                 room: room.map(f),
             },
+            Self::OpenPolls { nth } => Command::OpenPolls { nth },
             Self::Reveal { nth, event_id } => Command::Reveal { nth, event_id },
             Self::VerifyStart => Command::VerifyStart,
             Self::VerifyUser { user_id } => Command::VerifyUser { user_id },
@@ -789,6 +798,10 @@ impl<R> Update<R> {
                 room: room.map(&mut f),
                 hits: hits.into_iter().map(|one| one.map_room(&mut f)).collect(),
             },
+            Self::OpenPolls { nth, polls } => Update::OpenPolls {
+                nth,
+                polls: polls.into_iter().map(|one| one.map_room(&mut f)).collect(),
+            },
             Self::Reveal {
                 nth,
                 event_id,
@@ -921,6 +934,13 @@ pub enum Command<R = RoomKey> {
         room: Option<R>,
     },
     /// Load history of the open room until this message is on hand.
+    /// List the open polls this account has not voted in, among what
+    /// this device has loaded ([`crate::open_polls`]). Sent to every
+    /// account shown; `nth` says which asking it is and comes back with
+    /// the answer, as a search's (`Accounts::send` gives it).
+    OpenPolls {
+        nth: u64,
+    },
     /// Made by `ClientState::jump_to`, which numbers the jumps (`nth`,
     /// brought back by the answer).
     Reveal {
@@ -1571,6 +1591,7 @@ async fn run(
         beside,
         sections,
         paused,
+        sent_about_polls: Vec::new(),
     };
 
     let mut gate = EmptyListGate::default();
@@ -2127,6 +2148,11 @@ struct Session {
     /// Paused by the app ([`Command::Pause`]): the sync is stopped, and
     /// the timers that look into the store wait.
     paused: tokio::sync::watch::Sender<bool>,
+    /// What was sent about polls since the start (a vote, an end), with
+    /// the room it went to, as [`crate::open_polls::open_polls`] takes
+    /// it: the list of polls to vote in is right about them before the
+    /// server sent them back.
+    sent_about_polls: Vec<(String, Value)>,
 }
 
 impl Session {
@@ -2164,6 +2190,7 @@ impl Session {
             beside,
             sections: sections_to_keep,
             paused,
+            sent_about_polls,
         } = self;
         let (client, sync, tx) = (&*client, &*sync, &*tx);
         let own_user_id = own_user_id.as_deref();
@@ -2361,6 +2388,17 @@ impl Session {
                     });
                 });
             }
+            Command::OpenPolls { nth } => {
+                let client = client.clone();
+                let tx = tx.clone();
+                let own = own_user_id.map(ToString::to_string).unwrap_or_default();
+                let sent = sent_about_polls.clone();
+                // It reads the store's events: not while paused.
+                spawn_resumed(paused.subscribe(), async move {
+                    let polls = crate::open_polls::open_polls(&client, &own, &sent).await;
+                    let _ = tx.send(Update::OpenPolls { nth, polls });
+                });
+            }
             Command::Reveal { nth, event_id } => {
                 let timeline = Arc::clone(timeline_of(open)?);
                 let tx = tx.clone();
@@ -2503,6 +2541,7 @@ impl Session {
                 format,
             } => {
                 let timeline = timeline_of(open)?;
+                let sent = answers.clone();
                 // Answer in the format the poll was asked in.
                 match format {
                     PollFormat::Unstable => {
@@ -2523,6 +2562,12 @@ impl Session {
                         let room = timeline.room().clone();
                         let _ = beside.send((room, event_type.into(), content, "the vote"));
                     }
+                }
+                if let (Some(own), Some(current)) = (own_user_id, open.as_ref()) {
+                    sent_about_polls.push((
+                        current.room_id.clone(),
+                        crate::open_polls::sent_vote(own.as_str(), &poll_event_id, &sent, now_ms()),
+                    ));
                 }
             }
             Command::Reply {
@@ -2609,6 +2654,12 @@ impl Session {
                         let room = timeline.room().clone();
                         let _ = beside.send((room, event_type.into(), content, "the poll's end"));
                     }
+                }
+                if let (Some(own), Some(current)) = (own_user_id, open.as_ref()) {
+                    sent_about_polls.push((
+                        current.room_id.clone(),
+                        crate::open_polls::sent_end(own.as_str(), &poll_event_id, now_ms()),
+                    ));
                 }
             }
             Command::TogglePin { event_id } => {
@@ -3476,6 +3527,14 @@ fn seconds_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default()
+}
+
+/// The time in milliseconds, as events are dated.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or_default()
 }
 

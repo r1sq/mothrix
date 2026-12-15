@@ -24,7 +24,7 @@ mod ui;
 // modules.
 use mothrix_core::{
     accounts, checking, client_state, codeblock, composed, drafts, emoji, features, format, inline,
-    matrix, member, message, model,
+    matrix, member, message, model, open_polls,
     room_key::{self, RoomKey},
     room_settings, search, sections, sidebar, spell, update, verify,
 };
@@ -189,6 +189,8 @@ Inside mothrix (Alt+H or ? shows every key and command):
   /            lists the commands of the message box, like /poll, /file,
                /room, /dm, /invite, /info, /pins, /verify, /backup, /settings;
                /drafts lists where something is written and not sent;
+               /polls the open polls you have not voted in (among what
+               this device has loaded);
                /catchup [account or section] goes once through its unread
                chats as they are now (Alt+N next, /catchup skip, stop)
 

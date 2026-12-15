@@ -188,6 +188,15 @@ pub enum ForFrontEnd {
         room: Option<RoomKey>,
         hits: Vec<crate::model::SearchHit>,
     },
+    /// The open polls the accounts shown have not voted in, among what
+    /// this device has loaded ([`crate::open_polls`]), over all of them,
+    /// newest first: the answer to [`Command::OpenPolls`], told again
+    /// with each account that answers. `waiting`: not every account
+    /// asked has answered yet.
+    OpenPolls {
+        polls: Vec<crate::model::OpenPoll>,
+        waiting: bool,
+    },
     /// The message asked for with [`Command::Reveal`] is now loaded.
     Reveal(String),
     /// An attachment asked for with [`Command::OpenMedia`] is on disk, for
@@ -946,6 +955,12 @@ impl ClientState {
             Update::SearchResults {
                 query, room, hits, ..
             } => ForFrontEnd::SearchResults { query, room, hits },
+            // `Accounts` puts the accounts' answers together and says
+            // whether one is missing; alone, an answer is whole.
+            Update::OpenPolls { polls, .. } => ForFrontEnd::OpenPolls {
+                polls,
+                waiting: false,
+            },
             // Only the last jump asked, and only while its conversation
             // is shown (another one shown gave it up): an earlier one's
             // answer, come late, would move the selection away again or

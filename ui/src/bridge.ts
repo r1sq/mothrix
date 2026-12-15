@@ -96,6 +96,7 @@ export const {
   foundRooms,
   changelog,
   draftList,
+  openPolls,
   linkPreviews,
   emojiGroups,
   formats,

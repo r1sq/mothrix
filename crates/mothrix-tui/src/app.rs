@@ -35,6 +35,7 @@ mod help;
 mod info_panel;
 mod keys_dialog;
 mod overlay;
+mod polls_dialog;
 mod room_settings;
 mod roominfo;
 mod select_text;
@@ -72,6 +73,7 @@ pub use drafts_dialog::DraftsDialog;
 pub use format_menu::FormatMenu;
 pub use help::{Help, HelpLine};
 pub use keys_dialog::{KeysDialog, Listening};
+pub use polls_dialog::PollsDialog;
 pub use select_text::{Drag, ScreenText, TextSelect, rows as select_text_rows};
 pub use settings::Setting;
 pub use spell_languages::SpellLanguages;
@@ -96,7 +98,7 @@ pub enum Focus {
 /// Two clicks on a message within this are a double-click.
 const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
 
-pub const COMMANDS: [(&str, &str, bool); 25] = [
+pub const COMMANDS: [(&str, &str, bool); 26] = [
     ("me", "<action>  say what you are doing", true),
     (
         "poll",
@@ -111,6 +113,11 @@ pub const COMMANDS: [(&str, &str, bool); 25] = [
     ("paste", "send the picture on the clipboard", false),
     ("search", "[words]  search messages", true),
     ("drafts", "where something is written and not sent", false),
+    (
+        "polls",
+        "the open polls you have not voted in, among what is loaded",
+        false,
+    ),
     (
         "catchup",
         "[account or section | skip | stop]  go once through its unread chats, as they are now",
@@ -322,6 +329,11 @@ pub enum HitAction {
     OpenDraft(Conversation),
     /// Show what was written in the drafts listed, or only where again.
     DraftTexts,
+    /// Open this poll of the polls dialog: its room, at its message.
+    OpenPoll {
+        room: RoomKey,
+        event_id: String,
+    },
     /// Change this setting.
     Setting(Setting),
     OpenSearch,
@@ -1600,6 +1612,7 @@ impl App {
             ForFrontEnd::SearchResults { query, room, hits } => {
                 self.on_search_results(query, room.is_none(), hits)
             }
+            ForFrontEnd::OpenPolls { polls, waiting } => self.on_open_polls(polls, waiting),
             // The jump core keeps (`ClientState::jump`): its message is
             // loaded, and selected once it is among the items.
             ForFrontEnd::Reveal(_) => self.try_reveal(),
@@ -2308,6 +2321,7 @@ impl App {
             "update" => self.update_command(),
             "accounts" => self.open_accounts(),
             "drafts" => self.open_drafts(),
+            "polls" => self.open_polls(commands),
             "catchup" => self.catch_up_command(text, argument, commands),
             "search" => {
                 self.open_search(argument.trim());
@@ -2688,6 +2702,7 @@ impl App {
             HitAction::ForwardTo(room) => self.forward_to(room, commands),
             HitAction::OpenDraft(of) => self.open_draft(of, commands),
             HitAction::DraftTexts => self.drafts_show_texts(),
+            HitAction::OpenPoll { room, event_id } => self.open_poll(room, event_id, commands),
             HitAction::Setting(setting) => {
                 if let Some(settings) = self.overlays.get_mut::<SettingsDialog>() {
                     settings.cursor = setting.index();
@@ -4285,7 +4300,7 @@ mod tests {
         // "/p" narrows it down; Tab completes and leaves room for the argument.
         app.on_event(key(KeyCode::Char('p')));
         let names: Vec<String> = app.popup().rows.into_iter().map(|row| row.0).collect();
-        assert_eq!(names, ["/poll", "/paste", "/pins"]);
+        assert_eq!(names, ["/poll", "/paste", "/polls", "/pins"]);
         app.on_event(key(KeyCode::Tab));
         assert_eq!(app.composer.text(), "/poll ");
         assert!(

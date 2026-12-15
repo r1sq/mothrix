@@ -17,6 +17,8 @@ export type Page =
   | { name: "find" }
   // Where something is written and not sent (from the search page).
   | { name: "drafts" }
+  // The open polls that wait for a vote (from the search page).
+  | { name: "polls" }
   // What each release brought (the settings' About).
   | { name: "changes" }
   | Subpage;

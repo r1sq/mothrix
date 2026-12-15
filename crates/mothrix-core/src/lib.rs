@@ -31,6 +31,7 @@ pub mod member;
 pub mod message;
 pub mod model;
 pub mod omarchy;
+pub mod open_polls;
 pub mod pref_rows;
 pub mod prefs;
 pub mod preview;
