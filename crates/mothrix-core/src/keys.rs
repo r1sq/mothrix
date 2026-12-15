@@ -90,6 +90,7 @@ pub const BINDINGS: &[Binding] = &[
     b("paste", E, &["ctrl+v", "shift+insert"], "paste a picture or text from the clipboard"),
     b("previous_room", E, &["alt+up"], "the room above"),
     b("next_room", E, &["alt+down"], "the room below"),
+    b("next_unread", E, &["alt+n"], "the next unread chat; while catching up (/catchup), the next chat of that pass"),
     b("switch_pane", E, &["tab"], "between the room list, the message box and the room info beside the conversation (with Shift the other way)"),
     b("scroll_up", E, &["pageup"], "scroll the conversation up"),
     b("scroll_down", E, &["pagedown"], "scroll the conversation down"),

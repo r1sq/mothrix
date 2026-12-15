@@ -85,7 +85,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `theme.rs` | the colour themes, built in and own (`[[themes]]`), as plain `#rrggbb` colours; a sender's colour |
 | `sidebar.rs` | the room list: sections, order, folding, filters, its lines (`Sidebar::lines`); `Folds`, the fold state |
 | `room_key.rs` | `RoomKey`, how the front ends know a room: made from an account's prefix and a room id (`of`), never handed to the SDK; the types that carry rooms between a front end and a backend name them by it or by their ids |
-| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, unfold all, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`), rooms found by name in the list's order (`find_rooms`: the terminal's filter and Enter, the screens' "Find a room"); `ClientState::sidebar` builds the `Sidebar` |
+| `room_list.rs` | what the user does to the room list, with its rules (`impl ClientState`): fold a line, unfold all, the unread view and the own sections it lists too (`keep_section_unread`), one account alone, a room into an own section or moved among its rooms (`Moved`), a pin, the room above or below the open one (`neighbour`), the next unread chat of the list as it is (`next_unread`), rooms found by name in the list's order (`find_rooms`: the terminal's filter and Enter, the screens' "Find a room"); `ClientState::sidebar` builds the `Sidebar` |
+| `catch_up.rs` | catching up, alike in every front end (`impl ClientState`): one pass through the chats that are unread in one account or own section with its subsections (`Scope`; `catch_up_scope` reads a name) when it starts (`catch_up_start`), in the list's order, kept as it was then (`CatchUp`, in `ClientState`, never on disk): going on (`catch_up_next`; `next_unread_step` is what "next unread" does, with or without a pass), the next chat passed by unopened (`catch_up_skip`), the end and what became unread meanwhile (`Ended`), the second pass over that (`catch_up_again`), giving up (`catch_up_stop`); each a `Step` with core's words (`notice`), and the pass as it is shown (`catch_up`, `Progress`: "School: 3 of 12", the chat that is next) |
 | `inline.rs`, `codeblock.rs` | Markdown as shown in messages |
 | `preview.rs` | pictures made small for showing |
 | `emoji.rs` | finding emoji by short name (`:name`), all of them by group (`all_groups`), a picker's search (`search`, `rank`: every word typed, whole words before starts before insides, favourites first among equals; the terminal's picker and the screens' emoji page, through `find_emoji`), and `Usage`: the ones the user takes most (`emoji.json`) |
@@ -434,6 +435,20 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   `move_in_section`, `set_favourite` and words what came of it. A line
   says what can be done to it (`Line::foldable`, `Line::own`), so the
   screens do not work that out.
+- **A pass through unread chats** (`catch_up.rs`) is `ClientState`'s:
+  a front end begins it for a `Scope` (the terminal's `/catchup NAME`
+  through `catch_up_scope`; the screens' `Action::CatchUp` from a line
+  that says `Line::catch_up`, an account's or an own section's header),
+  opens the room a `Step::Open` names the usual way, says a step's
+  `notice`, and shows `ClientState::catch_up` (the terminal in its
+  status line where no notice is, `App::catch_up_line`; the screens
+  over the message box, told with `Event::CatchUp` when it differs).
+  "Next unread" (the terminal's key `next_unread`, the desktop's
+  `Action::OpenNextUnread`) is `next_unread_step`: the pass's next chat
+  while one runs, else the list's. The pass names its next chat before
+  it is opened, which is what lets one be skipped unread: opening a
+  room reads it, and no step marks a room unread or read by itself. No
+  front end keeps a list or a place of its own.
 - **What goes with a room or an account** is `ClientState`'s:
   leaving a room is `leave` (closed if open, its drafts and its threads'
   gone), whatever front end; what this device keeps of an account
@@ -613,7 +628,17 @@ could only be tested here.
   (`Command::MarkUnread`) was not tried against a server. The drafts
   page (`ui/src/Drafts.tsx`, from the search page) and the terminal's
   `/drafts` dialog were only run in tests, never seen drawn on a phone,
-  in the desktop's window or in a terminal.
+  in the desktop's window or in a terminal. Catching up (`/catchup`,
+  2026-12-15) was only run in tests too, never against a server: the
+  pass's line over the message box (`CatchUpLine` in
+  `ui/src/Conversation.tsx`) and the terminal's status line were never
+  seen drawn, and "Catch up" in the menu of an account's line or a
+  section's header (`WithHeaderMenu` in `ui/src/RoomList.tsx`) was not
+  even pressed in a test: nsh's headless tests do not show the system's
+  menu, so only what it would send is tested (`passOf`). Whether holding
+  a header on the iPhone opens that menu beside its tap (fold, or the
+  accounts) is unseen; so is `Alt+N` reaching the terminal in every
+  terminal emulator, and the desktop's window.
 - **The terminal's accounts dialog** lists the accounts that run. One
   that did not start is named in the status bar at the start and removed
   with `mothrix logout --profile NAME`; the dialog neither shows nor

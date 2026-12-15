@@ -32,6 +32,7 @@ import {
   apply,
   ask as askRust,
   askPreview,
+  catchUp,
   favourites,
   items,
   linkPreviews,
@@ -48,6 +49,7 @@ import {
   settings,
   typing,
   type Block,
+  type CatchUp,
   type Message,
   type Poll,
   type Reaction,
@@ -596,6 +598,71 @@ function MessageRow(props: {
   );
 }
 
+/** The pass through unread chats over the message box, in Rust's words:
+ * how far it is, the chat going on leads to (a press: on to it; with
+ * none left, the end), that chat skipped without being opened, so that
+ * it stays unread, and the pass stopped. Once it is through: the second
+ * pass it offers over what became unread meanwhile, or done. */
+function CatchUpLine(props: { pass: CatchUp }) {
+  const pass = props.pass;
+  const step = (step: "next" | "skip" | "again" | "stop") => act("catch_up_step", { step });
+  const small = "h-8 px-3 rounded-full items-center justify-center border border-border active:opacity-60";
+  return (
+    <View testID="catch-up" class="flex-row flex-wrap items-center gap-2 px-3 pt-1 pb-1.5">
+      <Text testID="catch-up-line" class="text-[13px] font-semibold text-muted-foreground">
+        {pass.line}
+      </Text>
+      {pass.running ? (
+        <View
+          testID="catch-up-next"
+          role="button"
+          accessibilityLabel={pass.next ? `Next of ${pass.label}: ${pass.next_name}` : `Finish ${pass.label}`}
+          onPress={() => step("next")}
+          class="h-8 max-w-[60%] flex-row items-center gap-2 px-3.5 rounded-full bg-card border border-border active:opacity-60"
+        >
+          <View class="w-2 h-2 rounded-full bg-primary" />
+          <Text class="shrink text-[14px] font-semibold text-foreground line-clamp-1">
+            {pass.next ? pass.next_name : "Finish"}
+          </Text>
+          <Text class="text-[16px] text-primary">›</Text>
+        </View>
+      ) : (
+        <View
+          testID="catch-up-again"
+          role="button"
+          accessibilityLabel={`Go through what is new in ${pass.label}`}
+          onPress={() => step("again")}
+          class="h-8 flex-row items-center gap-2 px-3.5 rounded-full bg-card border border-border active:opacity-60"
+        >
+          <Text class="text-[14px] font-semibold text-foreground">Go through them</Text>
+          <Text class="text-[16px] text-primary">›</Text>
+        </View>
+      )}
+      {pass.running && pass.next ? (
+        <View
+          testID="catch-up-skip"
+          role="button"
+          accessibilityLabel={`Skip ${pass.next_name}: it stays unread`}
+          tooltip="Skip it: it stays unread"
+          onPress={() => step("skip")}
+          class={small}
+        >
+          <Text class="text-[13px] text-foreground">Skip</Text>
+        </View>
+      ) : null}
+      <View
+        testID="catch-up-stop"
+        role="button"
+        accessibilityLabel={pass.running ? `Stop catching up with ${pass.label}` : "Done"}
+        onPress={() => step("stop")}
+        class={small}
+      >
+        <Text class="text-[13px] text-muted-foreground">{pass.running ? "Stop" : "Done"}</Text>
+      </View>
+    </View>
+  );
+}
+
 export function Conversation(props: {
   room: string;
   thread?: string | null;
@@ -781,6 +848,7 @@ export function Conversation(props: {
   effect(() => {
     keyboardFrame();
     nextUnread();
+    catchUp();
     typing();
     if (isAtEnd()) toEnd(false);
   });
@@ -972,6 +1040,11 @@ export function Conversation(props: {
             the list (the desktop has the list beside it): in a line of
             its own over the message box, so that it covers no message. */}
         {() => {
+          // A pass through the unread chats of an account or section
+          // (begun from its line in the room list) takes its place: on
+          // the desktop too, which has no other way to go on with it.
+          const pass = catchUp();
+          if (pass) return <CatchUpLine pass={pass} />;
           const next = onDesktop() ? undefined : roomOf(nextUnread());
           return next ? (
             <View class="flex-row px-3 pt-1 pb-1.5">

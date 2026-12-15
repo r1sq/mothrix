@@ -75,6 +75,7 @@ export const {
   avatars,
   typing,
   nextUnread,
+  catchUp,
   settings,
   signIn,
   favourites,

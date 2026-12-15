@@ -44,6 +44,7 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   link_preview: ["url", "title", "description"],
   typing: ["room", "line"],
   next_unread: ["room"],
+  catch_up: ["pass"],
   notice: ["text"],
   settings: ["prefs", "rows", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"],
   verify: ["state"],
@@ -79,7 +80,7 @@ const ENGINE_ONLY = ["release", "raise", "about"];
 /** What the screens read of the snapshot and of what is inside events:
  * each must be there (Rust may send more). */
 const SNAPSHOT: (keyof Snapshot)[] = [
-  "accounts", "rooms", "lines", "open_room", "thread", "pinned", "next_unread", "items", "pictures", "avatars",
+  "accounts", "rooms", "lines", "open_room", "thread", "pinned", "next_unread", "catch_up", "items", "pictures", "avatars",
   "link_previews", "settings", "verify", "sign_in", "problems", "favourites", "emoji", "formats", "draft",
 ];
 const MESSAGE: (keyof Message)[] = [
@@ -93,7 +94,7 @@ const ROOM: (keyof Room)[] = [
   "mentions", "marked_unread", "notify", "space", "latest", "latest_line", "avatar",
 ];
 const ACCOUNT: (keyof Account)[] = ["label", "profile", "user_id", "own_name", "sync", "verified", "badge"];
-const LINE: (keyof Line)[] = ["row", "label", "indent", "unread", "mentions", "folded", "foldable", "own", "target"];
+const LINE: (keyof Line)[] = ["row", "label", "indent", "unread", "mentions", "folded", "foldable", "own", "catch_up", "target"];
 const SETTINGS: (keyof Settings)[] = ["prefs", "rows", "section_rows", "account_filter", "unread_only", "theme", "themes", "shortcuts"];
 const PREF_ROW: string[] = ["key", "label", "note", "group", "value", "kind"];
 
@@ -283,6 +284,15 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   },
   typing: { changed: ["typing"], check: (after) => expect(after.typing).toBe("Amy is writing…") },
   next_unread: { changed: ["nextUnread"], check: (after) => expect(after.nextUnread).toBe("!b") },
+  catch_up: {
+    changed: ["catchUp"],
+    check: (after) => {
+      expect(after.catchUp?.line).toBe("School: 3 of 12");
+      expect(after.catchUp?.running).toBe(true);
+      expect(after.catchUp?.next).toBe("work/!b");
+      expect(after.catchUp?.next_name).toBe("Standup");
+    },
+  },
   notice: { changed: ["notice"], check: (after) => expect(after.notice).toBe("Open a room first.") },
   settings: {
     changed: ["settings"],

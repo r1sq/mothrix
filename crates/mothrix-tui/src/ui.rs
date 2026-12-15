@@ -1721,7 +1721,9 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
             Style::new().fg(theme.unread),
         ));
     }
-    if let Some(notice) = &app.notice {
+    // Where nothing else is said: the pass through unread chats that
+    // runs, and what is next in it.
+    if let Some(notice) = app.notice.clone().or_else(|| app.catch_up_line()) {
         left.push(Span::styled(
             format!("  {notice}"),
             Style::new().fg(theme.unread),
@@ -5368,6 +5370,41 @@ mod tests {
             "{screen}"
         );
         assert!(!screen.contains("Dev Chat"), "{screen}");
+    }
+
+    #[test]
+    fn a_pass_through_unread_chats_shows_in_the_status_line_while_nothing_else_is_said() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        let last_line = |app: &mut App| {
+            let screen = render_to_text(app, 120, 24);
+            screen.lines().last().unwrap_or_default().to_owned()
+        };
+        assert!(!last_line(&mut app).contains(" of "));
+        app.focus = Focus::Composer;
+        app.composer.set("/catchup default");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        // The first of its two unread chats is open; the other is named.
+        let line = last_line(&mut app);
+        assert!(
+            line.contains("default: 1 of 2 · Alt+N next: Amy Winter"),
+            "{line}"
+        );
+        // A notice is said in its place, and the pass again after it.
+        app.notice = Some("Copied.".into());
+        let line = last_line(&mut app);
+        assert!(
+            line.contains("Copied.") && !line.contains("1 of 2"),
+            "{line}"
+        );
+        app.notice = None;
+        app.composer.set("/catchup stop");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let line = last_line(&mut app);
+        assert!(
+            line.contains("Stopped catching up with default at 1 of 2."),
+            "{line}"
+        );
     }
 
     #[test]

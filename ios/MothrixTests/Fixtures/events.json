@@ -50,6 +50,7 @@
   {
     "lines": [
       {
+        "catch_up": true,
         "foldable": true,
         "folded": false,
         "indent": false,
@@ -67,6 +68,7 @@
         "unread": 2
       },
       {
+        "catch_up": false,
         "foldable": true,
         "folded": false,
         "indent": false,
@@ -84,6 +86,7 @@
         "unread": 0
       },
       {
+        "catch_up": false,
         "foldable": false,
         "folded": false,
         "indent": false,
@@ -101,6 +104,7 @@
         "unread": 2
       },
       {
+        "catch_up": true,
         "foldable": true,
         "folded": false,
         "indent": false,
@@ -118,6 +122,7 @@
         "unread": 0
       },
       {
+        "catch_up": false,
         "foldable": true,
         "folded": false,
         "indent": false,
@@ -135,6 +140,7 @@
         "unread": 0
       },
       {
+        "catch_up": false,
         "foldable": false,
         "folded": false,
         "indent": false,
@@ -645,6 +651,7 @@
   {
     "lines": [
       {
+        "catch_up": true,
         "foldable": true,
         "folded": false,
         "indent": false,
@@ -662,6 +669,7 @@
         "unread": 2
       },
       {
+        "catch_up": false,
         "foldable": true,
         "folded": false,
         "indent": false,
@@ -679,6 +687,7 @@
         "unread": 0
       },
       {
+        "catch_up": false,
         "foldable": false,
         "folded": false,
         "indent": false,
@@ -696,6 +705,7 @@
         "unread": 2
       },
       {
+        "catch_up": true,
         "foldable": true,
         "folded": false,
         "indent": false,
@@ -713,6 +723,7 @@
         "unread": 0
       },
       {
+        "catch_up": false,
         "foldable": true,
         "folded": false,
         "indent": false,
@@ -730,6 +741,7 @@
         "unread": 0
       },
       {
+        "catch_up": false,
         "foldable": false,
         "folded": false,
         "indent": false,
@@ -773,6 +785,19 @@
   {
     "room": "!b",
     "type": "next_unread"
+  },
+  {
+    "pass": {
+      "again": 0,
+      "at": 3,
+      "label": "School",
+      "line": "School: 3 of 12",
+      "next": "work/!b",
+      "next_name": "Standup",
+      "running": true,
+      "total": 12
+    },
+    "type": "catch_up"
   },
   {
     "text": "Open a room first.",
@@ -1237,6 +1262,16 @@
           "Alt+↓"
         ],
         "name": "next_room"
+      },
+      {
+        "does": "The next unread chat; while catching up, the next of that pass",
+        "keys": [
+          "alt+n"
+        ],
+        "labels": [
+          "Alt+N"
+        ],
+        "name": "next_unread"
       },
       {
         "does": "To the newest message",

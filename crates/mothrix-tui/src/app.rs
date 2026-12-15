@@ -21,7 +21,7 @@ use crate::{
     theme::{self, Theme},
     verify::VerifyInput,
 };
-use mothrix_core::{theme::Palette, theme_choice::ThemeChoice};
+use mothrix_core::{catch_up::Step, theme::Palette, theme_choice::ThemeChoice};
 
 mod accounts;
 mod actions;
@@ -96,7 +96,7 @@ pub enum Focus {
 /// Two clicks on a message within this are a double-click.
 const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
 
-pub const COMMANDS: [(&str, &str, bool); 24] = [
+pub const COMMANDS: [(&str, &str, bool); 25] = [
     ("me", "<action>  say what you are doing", true),
     (
         "poll",
@@ -111,6 +111,11 @@ pub const COMMANDS: [(&str, &str, bool); 24] = [
     ("paste", "send the picture on the clipboard", false),
     ("search", "[words]  search messages", true),
     ("drafts", "where something is written and not sent", false),
+    (
+        "catchup",
+        "[account or section | skip | stop]  go once through its unread chats, as they are now",
+        false,
+    ),
     ("settings", "open the settings", false),
     ("help", "every key and command", false),
     ("accounts", "add, rename or sign out accounts", false),
@@ -1065,6 +1070,93 @@ impl App {
         }
     }
 
+    /// The next chat with something unread: of the pass through an
+    /// account's or a section's unread chats while one runs
+    /// ([`mothrix_core::catch_up`]), else the next one in the list after
+    /// the open room, of whatever account.
+    fn open_next_unread(&mut self, commands: &mut Vec<Command>) {
+        match self.state.next_unread_step() {
+            Step::NoPass => self.notice = Some("Nothing else is unread.".to_owned()),
+            step => self.catch_up_step(step, commands),
+        }
+    }
+
+    /// `/catchup`: a pass through the unread chats of the account or own
+    /// section named (the open room's account with no name), which goes
+    /// on with the key for the next unread chat or the command alone;
+    /// `skip` passes the chat named next by, `stop` gives the pass up.
+    fn catch_up_command(&mut self, text: &str, argument: &str, commands: &mut Vec<Command>) {
+        let step = match argument.trim() {
+            "stop" => {
+                self.notice = Some(
+                    self.state
+                        .catch_up_stop()
+                        .unwrap_or_else(|| "No catching up is going on.".to_owned()),
+                );
+                return;
+            }
+            "skip" => self.state.catch_up_skip(),
+            // Alone: on with the pass that runs, or the second one a pass
+            // that is through offers.
+            "" if self.state.catch_up().is_some_and(|pass| pass.running) => {
+                self.state.catch_up_next()
+            }
+            "" if self.state.catch_up().is_some() => self.state.catch_up_again(),
+            name => match self.state.catch_up_scope(name) {
+                Ok(scope) => self.state.catch_up_start(scope),
+                Err(problem) => {
+                    // Kept, so that the name can be put right.
+                    self.composer.set(text);
+                    self.notice = Some(problem);
+                    return;
+                }
+            },
+        };
+        self.catch_up_step(step, commands);
+    }
+
+    /// What follows from a step of a pass: its room opened, and what
+    /// came of it said. The progress itself stays in the status line
+    /// while nothing else is said there ([`App::catch_up_line`]).
+    fn catch_up_step(&mut self, step: Step, commands: &mut Vec<Command>) {
+        if let Step::Open(room) = &step {
+            self.open(room.clone(), commands);
+            return;
+        }
+        let mut notice = step.notice().unwrap_or_default();
+        match &step {
+            Step::Ended(ended) if ended.again > 0 => {
+                notice.push_str(" /catchup goes through them.");
+            }
+            Step::Skipped(_) => {
+                if let Some(line) = self.catch_up_line() {
+                    notice.push_str(&format!(" {line}"));
+                }
+            }
+            _ => {}
+        }
+        self.notice = Some(notice);
+    }
+
+    /// The pass that runs, for the status line: how far it is, which
+    /// chat is next and what goes there; of a pass that is through, the
+    /// second one it offers. None without a pass.
+    pub(crate) fn catch_up_line(&self) -> Option<String> {
+        let pass = self.state.catch_up()?;
+        let key = self.key_for(crate::keys::Act::NextUnread, "/catchup");
+        Some(match (pass.running, &pass.next) {
+            (true, Some(_)) => format!(
+                "{} · {key} next: {} · /catchup skip, /catchup stop",
+                pass.line, pass.next_name
+            ),
+            (true, None) => format!("{} · {key} ends the pass", pass.line),
+            (false, _) => format!(
+                "{} · /catchup goes through them, /catchup stop not",
+                pass.line
+            ),
+        })
+    }
+
     fn toggle_pin(&mut self, key: &RoomKey, commands: &mut Vec<Command>) {
         let pinned = self.state.rooms.iter().find(|room| room.id == *key);
         let value = !pinned.is_some_and(|room| room.favourite);
@@ -1790,6 +1882,7 @@ impl App {
             Act::BorderRight => self.move_border(true),
             Act::PreviousRoom => self.open_neighbour(-1, commands),
             Act::NextRoom => self.open_neighbour(1, commands),
+            Act::NextUnread => self.open_next_unread(commands),
             Act::ScrollUp => self.scroll_by(self.viewport.page(), commands),
             Act::ScrollDown => self.scroll_by(-self.viewport.page(), commands),
             Act::Bottom => self.viewport.follow_newest(),
@@ -2215,6 +2308,7 @@ impl App {
             "update" => self.update_command(),
             "accounts" => self.open_accounts(),
             "drafts" => self.open_drafts(),
+            "catchup" => self.catch_up_command(text, argument, commands),
             "search" => {
                 self.open_search(argument.trim());
                 if !argument.trim().is_empty() {
@@ -2880,6 +2974,137 @@ mod tests {
                 SidebarRow::Room { index } => app.state.rooms[index].name.clone(),
             })
             .collect()
+    }
+
+    #[test]
+    fn catchup_goes_once_through_an_accounts_unread_chats_and_the_key_goes_on() {
+        let mut app = two_accounts();
+        let typed = |app: &mut App, text: &str| {
+            app.focus = Focus::Composer;
+            app.composer.set(text);
+            app.on_event(key(KeyCode::Enter))
+        };
+        let next = |app: &mut App| {
+            app.on_event(Event::Key(KeyEvent::new(
+                KeyCode::Char('n'),
+                KeyModifiers::ALT,
+            )))
+        };
+        let opens = |commands: &[Command], room: &str| {
+            assert!(
+                commands
+                    .iter()
+                    .any(|command| matches!(command, Command::Open(key) if key.as_str() == room)),
+                "{room}: {commands:?}"
+            );
+        };
+        let unread = |app: &mut App, room: &str, count: u64| {
+            let entry = app.state.rooms.iter_mut().find(|entry| entry.id == room);
+            entry.unwrap().unread = count;
+        };
+        // Something unread in the other account, before the pass's rooms
+        // in the list: the pass is the account's alone.
+        unread(&mut app, "!a", 3);
+
+        // A name that is nobody's: said, and kept to be put right.
+        assert!(typed(&mut app, "/catchup nobody").is_empty());
+        assert_eq!(app.composer.text(), "/catchup nobody");
+        assert!(app.notice.as_deref().unwrap().contains("'nobody'"));
+        assert_eq!(app.catch_up_line(), None);
+
+        opens(&typed(&mut app, "/catchup work"), "work/!a");
+        assert_eq!(app.composer.text(), "");
+        assert_eq!(app.notice, None);
+        assert_eq!(
+            app.catch_up_line().as_deref(),
+            Some("work: 1 of 2 · Alt+N next: Boss · /catchup skip, /catchup stop")
+        );
+        // Read, and busy again at once: the key goes on to the next of
+        // the pass, not back and not to the other account's chat.
+        unread(&mut app, "work/!a", 5);
+        opens(&next(&mut app), "work/!z");
+        unread(&mut app, "work/!z", 0);
+        assert_eq!(
+            app.catch_up_line().as_deref(),
+            Some("work: 2 of 2 · Alt+N ends the pass")
+        );
+        assert!(next(&mut app).is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some(
+                "Caught up with work: 2 chats. 1 more has something new. /catchup goes through them."
+            )
+        );
+        // The second pass, by the command alone.
+        opens(&typed(&mut app, "/catchup"), "work/!a");
+        unread(&mut app, "work/!a", 0);
+        assert_eq!(
+            app.catch_up_line().as_deref(),
+            Some("work: 1 of 1 · Alt+N ends the pass")
+        );
+        assert!(typed(&mut app, "/catchup stop").is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Stopped catching up with work at 1 of 1.")
+        );
+        assert_eq!(app.catch_up_line(), None);
+        assert!(typed(&mut app, "/catchup stop").is_empty());
+        assert_eq!(app.notice.as_deref(), Some("No catching up is going on."));
+
+        // Without a pass the key is the next unread chat of the list as
+        // it is, whatever account's.
+        opens(&next(&mut app), "!a");
+        unread(&mut app, "!a", 0);
+        assert!(next(&mut app).is_empty());
+        assert_eq!(app.notice.as_deref(), Some("Nothing else is unread."));
+    }
+
+    #[test]
+    fn catchup_skips_a_chat_without_opening_it() {
+        let mut app = two_accounts();
+        let typed = |app: &mut App, text: &str| {
+            app.focus = Focus::Composer;
+            app.composer.set(text);
+            app.on_event(key(KeyCode::Enter))
+        };
+        // No name: the account of the open room.
+        app.open("work/!a".into(), &mut Vec::new());
+        app.state.rooms[1].unread = 1;
+        let commands = typed(&mut app, "/catchup");
+        assert!(
+            matches!(&commands[..], [.., Command::Open(room)] if room.as_str() == "work/!z"),
+            "{commands:?}"
+        );
+        app.state.rooms[4].unread = 0;
+        // The open room is being read and was none of it; one chat came
+        // in since, which the pass does not have.
+        assert_eq!(
+            app.catch_up_line().as_deref(),
+            Some("work: 1 of 1 · Alt+N ends the pass")
+        );
+        assert!(typed(&mut app, "/catchup stop").is_empty());
+
+        app.state.rooms[0].unread = 1;
+        app.state.rooms[2].unread = 1;
+        let commands = typed(&mut app, "/catchup default");
+        assert!(
+            matches!(&commands[..], [.., Command::Open(room)] if room.as_str() == "!a"),
+            "{commands:?}"
+        );
+        app.state.rooms[0].unread = 0;
+        // Listed: Lunch Club, Dev Chat, then the people: Amy Winter.
+        assert!(typed(&mut app, "/catchup skip").is_empty());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some(
+                "Dev Chat skipped: it stays unread. default: 2 of 3 · Alt+N next: Amy Winter · /catchup skip, /catchup stop"
+            )
+        );
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
+        assert_eq!(app.state.rooms[2].unread, 1);
     }
 
     #[test]

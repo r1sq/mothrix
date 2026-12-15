@@ -179,7 +179,7 @@ words!(Poll {
 // and so is what went wrong with the sync.
 words!(Account { label, own_name, sync; profile, user_id, verified, iserv });
 // The target is a room key or a fold key, which the screens hand back.
-words!(Line { row, label; indent, unread, mentions, folded, foldable, own, target });
+words!(Line { row, label; indent, unread, mentions, folded, foldable, own, catch_up, target });
 words!(Question { title, detail, yes; });
 
 impl Words for Item {

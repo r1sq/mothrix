@@ -163,6 +163,7 @@ Inside mothrix (Alt+H or ? shows every key and command):
   Ctrl+V       paste (Shift+Insert too)
   Alt+A        with several accounts: show all, or one at a time
   Alt+U        only unread chats, or all
+  Alt+N        the next unread chat (of the pass, while /catchup runs)
   Alt+E        all emoji: search, pick one for the message box
   Alt+M        format the word or line at the cursor (bold, code, lists …)
   Alt+I        the open room's info beside the conversation, or not
@@ -187,7 +188,9 @@ Inside mothrix (Alt+H or ? shows every key and command):
                Ctrl+Left/Right by words, Ctrl+Backspace/Delete delete one
   /            lists the commands of the message box, like /poll, /file,
                /room, /dm, /invite, /info, /pins, /verify, /backup, /settings;
-               /drafts lists where something is written and not sent
+               /drafts lists where something is written and not sent;
+               /catchup [account or section] goes once through its unread
+               chats as they are now (Alt+N next, /catchup skip, stop)
 
 Files:
   config   ~/.config/mothrix/config.toml

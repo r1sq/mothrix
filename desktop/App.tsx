@@ -89,6 +89,9 @@ function Desktop() {
     // ends, past invitations, which a second open would join).
     previous_room: () => act("open_neighbour", { down: false }),
     next_room: () => act("open_neighbour", { down: true }),
+    // The next unread chat: of the pass through unread chats while one
+    // runs, else of the list as it is (Rust's rule too).
+    next_unread: () => act("open_next_unread"),
   });
 
   // Only whether there is an account: the accounts are told anew with

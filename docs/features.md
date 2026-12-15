@@ -59,6 +59,31 @@ Everything the terminal client can do, by topic. Keys and commands are in
   under "Own sections" there (marked `●`). The view is on again at the
   next start if that is how it was left. The sections it keeps fold there (`z`, a click or tap on
   the header) apart from the list of all chats; what is unread does not
+- Next unread chat: `Alt+N` in the terminal and the desktop GUI, the
+  button over the message box on the iPhone. It goes by the list as it
+  is now, across all accounts, to the next chat with something unread
+  after the open one
+- Catching up: one pass through the unread chats of one account or one
+  own section (with its subsections), so that a batch can be finished
+  while new messages keep arriving elsewhere. `/catchup [name]` in the
+  terminal; in the iPhone app and the desktop GUI "Catch up" in the menu
+  of an account's line or an own section's header in the room list (held
+  on the iPhone, a right click on the desktop). The pass takes the chats
+  that are unread at that moment, in the list's order, opens the first,
+  and keeps that list: "next unread" goes to its next chat while it
+  runs, new arrivals are not added, and a chat it has been to is not
+  gone to again. A chat read on another device meanwhile, or left, is
+  passed over. Its progress ("School: 3 of 12") and the chat that is
+  next show in the terminal's status line and, on the screens, over the
+  message box, with "Skip" and "Stop" beside the chat that is next
+  (`/catchup skip`, `/catchup stop`). Skipping passes the next chat by
+  without opening it, so it stays unread; a chat that was opened is
+  read, as always (mark it unread from its row's menu to have it in the
+  second pass). When the pass is through, mothrix says how many chats of
+  that account or section got something new meanwhile and offers a
+  second pass over those, the skipped ones left out (`/catchup` again;
+  "Go through them" on the screens). Nothing of a pass is kept over a
+  restart
 - Notifications per room: all messages, mentions only, muted, or as the
   account's own rules say (`M` goes round them); muted rooms are dimmed
 

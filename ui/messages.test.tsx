@@ -448,6 +448,52 @@ test("the next unread chat is offered beside the message box as Rust names it, a
   await app.waitUntil(() => app.count("id:next-unread") === 0);
 });
 
+test("a pass through unread chats takes the place of next unread: its progress, on, skip and stop as Rust says them", async () => {
+  const app = await started();
+  const steps = () => sent(app).filter((action) => action.type === "catch_up_step").map((action) => action.step);
+  await app.host.send("event", JSON.stringify({ type: "next_unread", room: "work/!b" }));
+  await app.waitFor("id:next-unread");
+  const pass = { label: "School", running: true, at: 3, total: 12, next: "work/!b", next_name: "Standup", line: "School: 3 of 12", again: 0 };
+  await app.host.send("event", JSON.stringify({ type: "catch_up", pass }));
+  await app.waitFor("id:catch-up");
+  // The chat of the list as it is now is not offered beside it.
+  expect(app.count("id:next-unread")).toBe(0);
+  expect(app.shows("text:School: 3 of 12")).toBe(true);
+  expect(app.shows("label:Next of School: Standup")).toBe(true);
+  // Over the message box, under the messages.
+  const edge = (selector: string) => app.layout(selector)!;
+  expect(edge("id:catch-up").y + edge("id:catch-up").height <= edge("id:composer").y).toBe(true);
+  expect(edge("id:messages").y + edge("id:messages").height <= edge("id:catch-up").y).toBe(true);
+  // On goes to the pass's next chat by Rust, never by opening a room itself.
+  await app.press("id:catch-up-next");
+  await app.waitUntil(() => steps().length === 1);
+  await app.press("id:catch-up-skip");
+  await app.waitUntil(() => steps().length === 2);
+  expect(steps()).toEqual(["next", "skip"]);
+  expect(sent(app).some((action) => action.type === "open")).toBe(false);
+  // The last one: nothing to skip, going on finishes.
+  await app.host.send("event", JSON.stringify({ type: "catch_up", pass: { ...pass, at: 12, next: null, next_name: "", line: "School: 12 of 12" } }));
+  await app.waitFor("label:Finish School");
+  expect(app.count("id:catch-up-skip")).toBe(0);
+  // Through, with something new meanwhile: the second pass is offered.
+  await app.host.send(
+    "event",
+    JSON.stringify({ type: "catch_up", pass: { ...pass, running: false, at: 12, next: null, next_name: "", line: "School: 3 more have something new", again: 3 } }),
+  );
+  await app.waitFor("id:catch-up-again");
+  expect(app.shows("text:School: 3 more have something new")).toBe(true);
+  expect(app.count("id:catch-up-next")).toBe(0);
+  await app.press("id:catch-up-again");
+  await app.waitUntil(() => steps().length === 3);
+  await app.press("id:catch-up-stop");
+  await app.waitUntil(() => steps().length === 4);
+  expect(steps().slice(2)).toEqual(["again", "stop"]);
+  // No pass any more: next unread is back.
+  await app.host.send("event", JSON.stringify({ type: "catch_up", pass: null }));
+  await app.waitUntil(() => app.count("id:catch-up") === 0);
+  expect(app.count("id:next-unread")).toBe(1);
+});
+
 test("a conversation with unread messages opens at the line over them, not at its end", async () => {
   const told = JSON.parse(JSON.stringify(snapshot));
   const text = told.snapshot.items[1];

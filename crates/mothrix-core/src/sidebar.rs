@@ -185,6 +185,10 @@ pub struct Line {
     /// their rooms: it can be moved among them (not in the unread view,
     /// which has its own order).
     pub own: bool,
+    /// A pass through its unread chats can be begun from it
+    /// ([`crate::catch_up`]): an account's line, or the header of one of
+    /// the user's own sections (`row`'s title is its name).
+    pub catch_up: bool,
     pub target: Target,
 }
 
@@ -256,6 +260,7 @@ impl Sidebar<'_> {
             folded,
             foldable: !self.unread_view() || self.kept(title),
             own: false,
+            catch_up: self.prefs.mixed_list && self.sections.iter().any(|own| own.name == title),
             target: Target::Fold(self.section_fold_key(account, title)),
         };
         match &row {
@@ -277,6 +282,7 @@ impl Sidebar<'_> {
                     folded: self.folded.contains(&key),
                     foldable: !self.unread_view(),
                     own: false,
+                    catch_up: true,
                     target: Target::Fold(key),
                     row,
                 }
@@ -300,6 +306,7 @@ impl Sidebar<'_> {
                     folded: false,
                     foldable: false,
                     own: !self.unread_view() && self.sections.iter().any(|own| own.name == section),
+                    catch_up: false,
                     target: Target::Room(room.id.clone()),
                     row,
                 }

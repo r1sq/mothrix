@@ -8,7 +8,7 @@
 import { expect, open, test } from "nsh/test";
 import snapshot from "../ios/MothrixTests/Fixtures/snapshot.json";
 import { apply, type Line, type Room } from "./src/bridge";
-import { fromBottom, roomOf, roomRow, rowKey } from "./src/RoomList";
+import { fromBottom, headerMenu, passOf, roomOf, roomRow, rowKey } from "./src/RoomList";
 
 const room = (id: string) => ({ id, name: id }) as Room;
 const line = (key: string, index: number) =>
@@ -81,6 +81,25 @@ test("from the bottom, a section's first room is lowest and its header above its
 });
 
 /** The room list alone, told the sample snapshot with `prefs` and the unread view as said. */
+test("catching up is offered on the lines Rust says a pass begins from, for that account or section", () => {
+  const header = (row: Line["row"], catch_up: boolean) => ({ row, label: "x", catch_up, target: { type: "fold", key: "k" } }) as unknown as Line;
+  const account = header({ type: "account", index: 1 }, true);
+  expect(headerMenu(account).map((entry) => entry.label)).toEqual(["Catch up"]);
+  expect(passOf(account)).toEqual({ account: 1 });
+  // An own section by its full name, folded or not.
+  expect(passOf(header({ type: "header", title: "School/Maths" }, true))).toEqual({ section: "School/Maths" });
+  expect(passOf(header({ type: "folded", title: "School", rooms: 2, unread: 1, mentions: 0 }, true))).toEqual({ section: "School" });
+  // A section that is not the user's own (Rust says so), and a room.
+  const rooms = header({ type: "header", title: "ROOMS" }, false);
+  expect(headerMenu(rooms)).toEqual([]);
+  expect(passOf(rooms)).toBe(undefined);
+  expect(passOf({ ...line("!a", 0), catch_up: true } as Line)).toBe(undefined);
+  // As Rust sends them: each of the fixture's two accounts' lines, and
+  // none of its other lines.
+  const told = (snapshot.snapshot.lines as unknown as Line[]).filter((line) => passOf(line));
+  expect(told.map((line) => passOf(line))).toEqual([{ account: 0 }, { account: 1 }]);
+});
+
 async function listed(prefs: Record<string, unknown>, unreadOnly: boolean, change?: (told: typeof snapshot) => void) {
   const told = JSON.parse(JSON.stringify(snapshot));
   change?.(told);

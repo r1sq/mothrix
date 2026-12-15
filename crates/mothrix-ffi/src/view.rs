@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use base64::Engine;
 use mothrix_core::{
     accounts::{self, Account},
+    catch_up::{Progress, Step},
     checking,
     client_state::{ClientState, ForFrontEnd, Opening},
     codeblock,
@@ -96,6 +97,14 @@ pub enum Event {
     /// message box; none where nothing else is unread.
     NextUnread {
         room: Option<RoomKey>,
+    },
+    /// The pass through the unread chats of one account or own section
+    /// ([`mothrix_core::catch_up`]): how far it is and which chat is
+    /// next, in core's words; once it is through, the second pass it
+    /// offers; none without one. While one runs, "next unread" is its
+    /// next chat ([`Action::CatchUpStep`]).
+    CatchUp {
+        pass: Cleaned<Option<Progress>>,
     },
     /// The conversation shown, oldest first.
     Timeline {
@@ -278,6 +287,10 @@ pub enum Event {
         drafts: Cleaned<Vec<DraftRow>>,
     },
 }
+
+// The account's label, a section's name (which travels with the account)
+// and a room's name are words from outside; the line is made of them.
+words!(Progress { label, next_name, line; running, at, total, next, again });
 
 // The account's label and the room's name are words from outside; the
 // text is the user's own, but may be pasted from anywhere and is drawn.
@@ -558,7 +571,7 @@ pub struct Shortcut {
 
 /// The terminal's keys that work everywhere which the desktop's screens
 /// have something for, with what they do there.
-const DESKTOP_SHORTCUTS: [(&str, &str); 13] = [
+const DESKTOP_SHORTCUTS: [(&str, &str); 14] = [
     ("find_room", "Find a room by name"),
     ("search", "Search messages"),
     ("settings", "Settings"),
@@ -570,6 +583,10 @@ const DESKTOP_SHORTCUTS: [(&str, &str); 13] = [
     ("theme", "The next theme"),
     ("previous_room", "The room above"),
     ("next_room", "The room below"),
+    (
+        "next_unread",
+        "The next unread chat; while catching up, the next of that pass",
+    ),
     ("bottom", "To the newest message"),
     ("quit", "Quit"),
 ];
@@ -620,6 +637,8 @@ pub struct Snapshot {
     pub pinned: bool,
     /// As [`Event::NextUnread`] tells it.
     pub next_unread: Option<RoomKey>,
+    /// As [`Event::CatchUp`] tells it.
+    pub catch_up: Cleaned<Option<Progress>>,
     pub items: Vec<Message>,
     pub pictures: HashMap<String, String>,
     /// The rooms' pictures by room key, as `data:` addresses.
@@ -691,6 +710,26 @@ pub enum Action {
     /// ([`ClientState::neighbour`]).
     OpenNeighbour {
         down: bool,
+    },
+    /// "Next unread" by a key: the next chat of the pass through unread
+    /// chats while one runs, else the next unread chat of the list as it
+    /// is ([`ClientState::next_unread_step`]).
+    OpenNextUnread,
+    /// Begin a pass through what is unread right now in one own section
+    /// (its name, with its subsections) or one account (its index), as a
+    /// line of the room list offers it (`catch_up`), and show its first
+    /// chat ([`ClientState::catch_up_start`]).
+    CatchUp {
+        #[serde(default)]
+        account: Option<usize>,
+        #[serde(default)]
+        section: Option<String>,
+    },
+    /// A step of the pass: on to its next chat, the next chat passed by
+    /// unopened (it stays unread), the second pass a pass that is
+    /// through offers, or the pass given up.
+    CatchUpStep {
+        step: PassStep,
     },
     /// "Join" in the app's own question about an invitation: opens (and
     /// so joins) it without asking again.
@@ -1119,6 +1158,16 @@ pub enum Action {
     NextTheme,
 }
 
+/// What [`Action::CatchUpStep`] asks of the pass.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PassStep {
+    Next,
+    Skip,
+    Again,
+    Stop,
+}
+
 /// The conversation the app showed when an action was begun: every
 /// action carries it (`in_room`, and `in_thread` inside a thread), and
 /// [`Action::writes_into_conversation`] says which it binds. A poll sheet, a
@@ -1149,6 +1198,9 @@ impl Action {
             Self::PreviewLink { .. }
             | Self::Open { .. }
             | Self::OpenNeighbour { .. }
+            | Self::OpenNextUnread
+            | Self::CatchUp { .. }
+            | Self::CatchUpStep { .. }
             | Self::ForwardTargets { .. }
             | Self::FindEmoji { .. }
             | Self::FindRoom { .. }
@@ -1328,6 +1380,7 @@ struct Told {
     lines: Vec<Line>,
     opened: (Option<RoomKey>, Option<String>),
     next_unread: Option<RoomKey>,
+    catch_up: Option<Progress>,
     settings: Option<Settings>,
     /// What the settings were made of: the same again, they are not
     /// made again.
@@ -1583,6 +1636,7 @@ impl View {
             thread: self.state.open_thread.clone(),
             pinned: self.state.pinned_view(),
             next_unread: self.next_unread(),
+            catch_up: shown(self.state.catch_up()),
             items: self.messages(),
             pictures: self.pictures.clone(),
             avatars: self.avatars.clone(),
@@ -1798,6 +1852,13 @@ impl View {
         if next_unread != self.told.next_unread {
             self.told.next_unread = next_unread.clone();
             events.push(Event::NextUnread { room: next_unread });
+        }
+        let catch_up = self.state.catch_up();
+        if catch_up != self.told.catch_up {
+            self.told.catch_up = catch_up.clone();
+            events.push(Event::CatchUp {
+                pass: shown(catch_up),
+            });
         }
         if !self
             .told
@@ -2089,6 +2150,39 @@ impl View {
                 if let Some(room) = self.state.neighbour("", if down { 1 } else { -1 }) {
                     return self.open(room);
                 }
+            }
+            Action::OpenNextUnread => {
+                let step = self.state.next_unread_step();
+                return self.catch_up_step(step);
+            }
+            Action::CatchUp { account, section } => {
+                let scope = match &section {
+                    Some(name) => self.state.catch_up_section(name),
+                    None => account.and_then(|account| self.state.catch_up_account(account)),
+                };
+                match scope {
+                    Some(scope) => {
+                        let step = self.state.catch_up_start(scope);
+                        return self.catch_up_step(step);
+                    }
+                    // Renamed, removed or signed out since the line was
+                    // drawn.
+                    None => self.notice("That is no longer in the list."),
+                }
+            }
+            Action::CatchUpStep { step } => {
+                let step = match step {
+                    PassStep::Next => self.state.catch_up_next(),
+                    PassStep::Skip => self.state.catch_up_skip(),
+                    PassStep::Again => self.state.catch_up_again(),
+                    PassStep::Stop => {
+                        if let Some(stopped) = self.state.catch_up_stop() {
+                            self.notice(stopped);
+                        }
+                        return Vec::new();
+                    }
+                };
+                return self.catch_up_step(step);
             }
             Action::Mention {
                 asked,
@@ -2815,6 +2909,23 @@ impl View {
         // Again: out of a thread, back to the room.
         let opening = self.state.open(&room);
         self.opened(opening)
+    }
+
+    /// What follows from a step of the pass through unread chats: its
+    /// room shown, or what came of it said. A step of a pass that is no
+    /// more (two presses, the second after it ended) says nothing: the
+    /// pass told as gone ([`Event::CatchUp`]) says it.
+    fn catch_up_step(&mut self, step: Step) -> Vec<Command> {
+        match &step {
+            Step::Open(room) => return self.open(room.clone()),
+            Step::NoPass => {}
+            Step::Skipped(_) | Step::Ended(_) | Step::Nothing(_) => {
+                if let Some(said) = step.notice() {
+                    self.notice(said);
+                }
+            }
+        }
+        Vec::new()
     }
 
     /// Show a room nobody tapped just now (one the account says to go
@@ -5562,6 +5673,18 @@ mod tests {
             Event::NextUnread {
                 room: Some("!b".into()),
             },
+            Event::CatchUp {
+                pass: shown(Some(Progress {
+                    label: "School".into(),
+                    running: true,
+                    at: 3,
+                    total: 12,
+                    next: Some("work/!b".into()),
+                    next_name: "Standup".into(),
+                    line: "School: 3 of 12".into(),
+                    again: 0,
+                })),
+            },
             Event::Notice {
                 text: shown("Open a room first.".into()),
             },
@@ -5864,7 +5987,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 35;
+        const KINDS: usize = 36;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -5901,6 +6024,7 @@ mod tests {
             Event::Changelog { .. } => 32,
             Event::NextUnread { .. } => 33,
             Event::Drafts { .. } => 34,
+            Event::CatchUp { .. } => 35,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -6087,6 +6211,219 @@ mod tests {
         assert_eq!(view.snapshot().next_unread, None);
         offered(&mut view, true);
         assert_eq!(told(&mut view), Some(Some("!c".into())));
+    }
+
+    #[test]
+    fn a_pass_through_a_sections_unread_chats_is_told_step_by_step() {
+        let mut view = View::new(
+            vec![account("default"), account("work")],
+            Vec::new(),
+            &Config::default(),
+        );
+        let rooms = |unread: [u64; 4]| {
+            Update::Rooms(
+                [("!a", 0), ("!b", 0), ("!c", 0), ("work/!w", 1)]
+                    .into_iter()
+                    .zip(unread)
+                    .map(|((id, account), unread)| RoomEntry {
+                        unread,
+                        ..room(id, account)
+                    })
+                    .collect(),
+            )
+        };
+        view.tell(rooms([1, 1, 1, 1]));
+        for id in ["!a", "!b", "!c"] {
+            act(
+                &mut view,
+                serde_json::json!({"type": "move_to_section", "room": id, "section": "School"}),
+            );
+        }
+        // The section's header and each account's line say that a pass
+        // begins there; a room's line does not.
+        let offered: Vec<String> = view
+            .state
+            .sidebar("")
+            .lines()
+            .into_iter()
+            .filter(|line| line.catch_up)
+            .map(|line| line.label)
+            .collect();
+        assert_eq!(offered, ["default", "School", "work"]);
+        view.take_events();
+
+        let told = |view: &mut View| -> Vec<Option<Progress>> {
+            view.take_events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::CatchUp { pass } => Some((*pass).clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let noticed = |view: &mut View| -> Vec<String> {
+            view.take_events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Notice { text } => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let step = |view: &mut View, step: &str| {
+            act(
+                view,
+                serde_json::json!({"type": "catch_up_step", "step": step}),
+            )
+        };
+        // No pass: a step is nothing, and nothing is said.
+        assert!(step(&mut view, "next").is_empty());
+        assert!(view.take_events().is_empty());
+
+        let commands = act(
+            &mut view,
+            serde_json::json!({"type": "catch_up", "section": "School"}),
+        );
+        assert!(
+            matches!(&commands[..], [Command::Open(room)] if *room == "!a"),
+            "{commands:?}"
+        );
+        let pass = told(&mut view).pop().flatten().expect("the pass is told");
+        assert!(pass.running);
+        assert_eq!(
+            (pass.line.as_str(), pass.next.as_ref().map(RoomKey::as_str)),
+            ("School: 1 of 3", Some("!b"))
+        );
+        assert_eq!(view.snapshot().catch_up.as_ref(), Some(&pass));
+        // Read, and something new there at once; the other account's
+        // chat is unread all along. The next chat is skipped: not opened.
+        view.tell(rooms([4, 1, 1, 1]));
+        assert!(step(&mut view, "skip").is_empty());
+        assert_eq!(
+            view.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!a")
+        );
+        let pass = told(&mut view).pop().flatten().expect("told again");
+        assert_eq!(
+            (pass.line.as_str(), pass.next.as_ref().map(RoomKey::as_str)),
+            ("School: 2 of 3", Some("!c"))
+        );
+        // On: the last one, and then the end, with the second pass offered.
+        let commands = step(&mut view, "next");
+        assert!(
+            matches!(&commands[..], [Command::Open(room)] if *room == "!c"),
+            "{commands:?}"
+        );
+        view.tell(rooms([4, 1, 0, 1]));
+        assert_eq!(
+            told(&mut view).pop().flatten().map(|pass| pass.line),
+            Some("School: 3 of 3".into())
+        );
+        assert!(step(&mut view, "next").is_empty());
+        let events = view.take_events();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                Event::Notice { text } if text.as_str()
+                    == "Caught up with School: 3 chats (2 opened, 1 skipped). 1 more has something new."
+            )),
+            "{events:?}"
+        );
+        let offer = events.iter().find_map(|event| match event {
+            Event::CatchUp { pass } => (**pass).clone(),
+            _ => None,
+        });
+        let offer = offer.expect("the second pass is offered");
+        assert!(!offer.running);
+        assert_eq!(
+            (offer.again, offer.line.as_str()),
+            (1, "School: 1 more has something new")
+        );
+        // Taken: the busy room alone, the skipped one left out.
+        let commands = step(&mut view, "again");
+        assert!(
+            matches!(&commands[..], [Command::Open(room)] if *room == "!a"),
+            "{commands:?}"
+        );
+        assert_eq!(
+            told(&mut view).pop().flatten().map(|pass| pass.line),
+            Some("School: 1 of 1".into())
+        );
+        // Given up: said, and told as gone.
+        assert!(step(&mut view, "stop").is_empty());
+        let events = view.take_events();
+        assert!(events.contains(&Event::CatchUp { pass: shown(None) }));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            Event::Notice { text } if text.as_str() == "Stopped catching up with School at 1 of 1."
+        )));
+
+        // Without a pass, the key for the next unread chat goes by the
+        // list as it is: to the skipped chat, the first one unread.
+        let commands = act(&mut view, serde_json::json!({"type": "open_next_unread"}));
+        assert!(
+            matches!(&commands[..], [Command::Open(room)] if *room == "!b"),
+            "{commands:?}"
+        );
+        // An account, by its place in the list; one with nothing unread
+        // says so, and a section that is no more too.
+        view.tell(rooms([0, 0, 0, 1]));
+        view.take_events();
+        let commands = act(
+            &mut view,
+            serde_json::json!({"type": "catch_up", "account": 1}),
+        );
+        assert!(
+            matches!(&commands[..], [Command::Open(room)] if *room == "work/!w"),
+            "{commands:?}"
+        );
+        assert_eq!(
+            told(&mut view).pop().flatten().map(|pass| pass.line),
+            Some("work: 1 of 1".into())
+        );
+        act(
+            &mut view,
+            serde_json::json!({"type": "catch_up", "account": 0}),
+        );
+        assert_eq!(noticed(&mut view), ["Nothing unread in default."]);
+        act(
+            &mut view,
+            serde_json::json!({"type": "catch_up", "section": "Gone"}),
+        );
+        assert_eq!(noticed(&mut view), ["That is no longer in the list."]);
+    }
+
+    #[test]
+    fn a_pass_is_told_without_what_would_be_obeyed() {
+        let mut view = View::new(vec![account("default")], Vec::new(), &Config::default());
+        view.state.accounts[0].label = HOSTILE.into();
+        view.tell(Update::Rooms(
+            ["!a", "!b"]
+                .map(|id| RoomEntry {
+                    unread: 1,
+                    name: HOSTILE.into(),
+                    ..room(id, 0)
+                })
+                .into(),
+        ));
+        view.act(Action::CatchUp {
+            account: Some(0),
+            section: None,
+        });
+        view.act(Action::CatchUpStep {
+            step: PassStep::Skip,
+        });
+        let mut events = view.take_events();
+        events.push(Event::Snapshot {
+            snapshot: Box::new(view.snapshot()),
+        });
+        let mut told = 0;
+        for event in &events {
+            let json = serde_json::to_value(event).unwrap();
+            assert_eq!(obeyed_in(&json), None, "{json}");
+            told += usize::from(matches!(event, Event::CatchUp { pass } if pass.is_some()));
+        }
+        assert_eq!(told, 1, "{events:?}");
     }
 
     #[test]

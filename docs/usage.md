@@ -21,6 +21,7 @@ there is to find is in [features.md](features.md); the config file in
 | `Alt+I` | the open room's info beside the conversation, or not (a dialog where the terminal is too narrow for it) |
 | `Alt+Shift+←` `→` | move the room list's border; while the room info beside the conversation has the keys, its border |
 | `Alt+↑` `Alt+↓` | previous / next room (invitations are passed over) |
+| `Alt+N` | the next unread chat after the open one, of whatever account; while catching up (`/catchup`), the next chat of that pass |
 | `PgUp` `PgDn` | scroll the conversation |
 | `Ctrl+End` | to the newest message (a click on `↓ jump to newest` too) |
 | `Ctrl+T` | next theme |
@@ -137,11 +138,31 @@ Typing `/` in the message box lists the commands; `Tab` completes one,
 | `/file <path> [\| caption]` (or `/upload`), `/paste` | send a file, the clipboard's picture |
 | `/search [words]` | search messages |
 | `/drafts` | where something is written and not sent |
+| `/catchup [account or section]`, `/catchup skip`, `/catchup stop` | go once through the unread chats of one account or one of your sections |
 | `/info`, `/pins` | the room's info, its pinned messages |
 | `/invite <who>`, `/dm <who>`, `/room <name>`, `/join <#room:server>`, `/leave` | rooms and people |
 | `/verify [who]`, `/recover <key>`, `/backup [new]`, `/reset-identity` | encryption |
 | `/update` | install a new release of mothrix ([updates.md](updates.md)) |
 | `/settings`, `/accounts`, `/theme <name>`, `/stop`, `/quit` (or `/q`) | the rest |
+
+`/catchup` is for finishing one batch of unread chats, the school's
+before the private ones, without a busy room pulling you back. It takes
+the chats that are unread right now in the account or own section named
+(its subsections with it; the open room's account with no name), in the
+room list's order, and opens the first. `Alt+N` (or `/catchup` alone)
+then goes to the next one of that list, which stays as it was: what
+comes in meanwhile is not added, and a chat you have been to is not gone
+to again, whatever arrives there. A chat read elsewhere meanwhile, or
+gone, is passed over. The status line says how far the pass is and which
+chat is next ("School: 3 of 12 · Alt+N next: Maths"); `/catchup skip`
+passes that next chat by without opening it, so it stays unread.
+After the last one, `Alt+N` ends the pass and says how many chats there
+got something new meanwhile; `/catchup` then goes through those (the
+skipped ones are left out), and `/catchup stop` ends a pass early or
+puts that offer away. A name is an account's label or profile, or a
+section's name (`School/Maths`, or `Maths` where only one is called
+so); one that is both an account and a section is refused. A pass is not
+kept over a restart.
 
 `/drafts` lists the rooms and threads that have a draft: the room, its
 account where there are several, and "in a thread" for a thread's. What

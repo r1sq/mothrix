@@ -84,7 +84,26 @@ export interface Line {
   foldable: boolean;
   /** A room in an own section, which keeps an order of its rooms. */
   own: boolean;
+  /** A pass through its unread chats can be begun from it: an account's
+   * line, or the header of an own section (its `row`'s title). */
+  catch_up: boolean;
   target: { type: "fold"; key: string } | { type: "room"; key: string };
+}
+
+/** The pass through the unread chats of one account or own section, as
+ * Rust tells it (core's `catch_up::Progress`): while it runs, how far it
+ * is (`line`: "School: 3 of 12") and the chat going on leads to (none:
+ * going on ends it); once it is through (`running` false), the second
+ * pass it offers over the `again` chats that became unread meanwhile. */
+export interface CatchUp {
+  label: string;
+  running: boolean;
+  at: number;
+  total: number;
+  next: string | null;
+  next_name: string;
+  line: string;
+  again: number;
 }
 
 export interface Run {
@@ -571,6 +590,7 @@ export interface Snapshot {
   thread: string | null;
   pinned: boolean;
   next_unread: string | null;
+  catch_up: CatchUp | null;
   items: Message[];
   pictures: Record<string, string>;
   avatars: Record<string, string>;
@@ -602,6 +622,8 @@ export type Event =
   | { type: "typing"; room: string; line: string }
   // The next chat with something unread after the open one, by its key.
   | { type: "next_unread"; room: string | null }
+  // The pass through unread chats that runs or offers a second one.
+  | { type: "catch_up"; pass: CatchUp | null }
   | { type: "notice"; text: string }
   | ({ type: "settings" } & Settings)
   | { type: "verify"; state: Verify | null }
@@ -778,6 +800,9 @@ export interface State {
   /** The next chat with something unread after the open one (its key),
    * as Rust says it; null where nothing else is unread. */
   nextUnread: string | null;
+  /** The pass through the unread chats of an account or section, as Rust
+   * says it; null without one. */
+  catchUp: CatchUp | null;
   settings: Settings | null;
   signIn: SignIn;
   favourites: string[];
@@ -851,6 +876,7 @@ export function initialState(): State {
     avatars: {},
     typing: "",
     nextUnread: null,
+    catchUp: null,
     settings: null,
     signIn: { busy: false, error: null, lines: [] },
     favourites: [],
@@ -986,6 +1012,7 @@ export function reduce(state: State, event: Input): Step {
         openThread: s.thread ?? null,
         openPinned: !!s.pinned,
         nextUnread: s.next_unread ?? null,
+        catchUp: s.catch_up ?? null,
         items: s.items,
         pictures: s.pictures ?? {},
         avatars: s.avatars ?? {},
@@ -1048,6 +1075,8 @@ export function reduce(state: State, event: Input): Step {
       return next({ pictures: { ...state.pictures, [event.event_id]: event.url } });
     case "next_unread":
       return next({ nextUnread: event.room ?? null });
+    case "catch_up":
+      return next({ catchUp: event.pass ?? null });
     case "typing":
       return event.room === state.openRoom ? next({ typing: event.line }) : next({});
     case "settings": {

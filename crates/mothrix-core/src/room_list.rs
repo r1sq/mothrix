@@ -230,6 +230,25 @@ impl ClientState {
     /// and no invitation (opening one asks). None where nothing else is
     /// unread.
     pub fn next_unread(&self) -> Option<&RoomEntry> {
+        let rooms = self.rooms_in_order();
+        let after = self
+            .open_room
+            .as_ref()
+            .and_then(|open| rooms.iter().position(|room| room.id == *open))
+            .map_or(0, |at| at + 1);
+        let unread =
+            |room: &&&RoomEntry| self.open_room.as_ref() != Some(&room.id) && has_unread(room);
+        rooms[after..]
+            .iter()
+            .chain(&rooms[..after])
+            .find(unread)
+            .copied()
+    }
+
+    /// Every room the list has, in its order, the folds, the unread view
+    /// and an account shown alone set aside: what "next unread" and a
+    /// pass through the unread chats ([`crate::catch_up`]) go along.
+    pub(crate) fn rooms_in_order(&self) -> Vec<&RoomEntry> {
         let folded = Folds::default();
         let listed = Sidebar {
             folded: &folded,
@@ -237,29 +256,14 @@ impl ClientState {
             account_filter: None,
             ..self.sidebar("")
         };
-        let rooms: Vec<&RoomEntry> = listed
+        listed
             .rows()
             .into_iter()
             .filter_map(|row| match row {
                 Row::Room { index } => self.rooms.get(index),
                 Row::Header { .. } | Row::Folded { .. } | Row::Account { .. } => None,
             })
-            .collect();
-        let after = self
-            .open_room
-            .as_ref()
-            .and_then(|open| rooms.iter().position(|room| room.id == *open))
-            .map_or(0, |at| at + 1);
-        let unread = |room: &&&RoomEntry| {
-            !room.is_invite
-                && self.open_room.as_ref() != Some(&room.id)
-                && (room.unread > 0 || room.mentions > 0 || room.marked_unread)
-        };
-        rooms[after..]
-            .iter()
-            .chain(&rooms[..after])
-            .find(unread)
-            .copied()
+            .collect()
     }
 
     /// Pin a room or take its pin away, shown at once; the account's
@@ -285,6 +289,13 @@ impl ClientState {
             None => false,
         }
     }
+}
+
+/// Whether a room has something to read for "next unread": something
+/// unread, a mention, or the mark "unread". Never an invitation: opening
+/// one asks.
+pub(crate) fn has_unread(room: &RoomEntry) -> bool {
+    !room.is_invite && (room.unread > 0 || room.mentions > 0 || room.marked_unread)
 }
 
 #[cfg(test)]

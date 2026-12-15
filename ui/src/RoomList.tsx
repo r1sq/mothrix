@@ -30,11 +30,48 @@ function Badge(props: { unread: number; mentions: number }) {
     ) : null;
 }
 
+/** What a pass through unread chats is begun with from a line where
+ * Rust says one begins (`catch_up`): its account's place in the list, or
+ * its own section's name. */
+export function passOf(line: Line): { account: number } | { section: string } | undefined {
+  if (!line.catch_up) return undefined;
+  if (line.row.type === "account") return { account: line.row.index };
+  if (line.row.type === "header" || line.row.type === "folded") return { section: line.row.title };
+  return undefined;
+}
+
+/** The menu of an account's line or a section's header: "Catch up" where
+ * a pass begins there, none elsewhere. */
+export function headerMenu(line: Line) {
+  return passOf(line) ? [{ id: "catch_up", label: "Catch up", icon: "checklist" }] : [];
+}
+
+/** A header with its menu (held on the iPhone, a right click on the
+ * desktop); as it is where it has none. */
+function WithHeaderMenu(props: { line: Line; trigger: JSX.Element }) {
+  const items = headerMenu(props.line);
+  if (!items.length) return props.trigger;
+  return (
+    <ItemMenu
+      items={items}
+      title={props.line.label}
+      onSelect={({ id }) => {
+        const pass = passOf(props.line);
+        if (id === "catch_up" && pass) act("catch_up", pass);
+      }}
+      trigger={props.trigger}
+    />
+  );
+}
+
 function SectionHeader(props: { line: Line }) {
   const fold = () => {
     if (props.line.foldable && props.line.target.type === "fold") act("fold", { key: props.line.target.key });
   };
   return (
+    <WithHeaderMenu
+      line={props.line}
+      trigger={
     <View
       role="button"
       onPress={fold}
@@ -59,6 +96,8 @@ function SectionHeader(props: { line: Line }) {
         }
       </View>
     </View>
+      }
+    />
   );
 }
 
@@ -572,10 +611,15 @@ export function RoomList(props: { onSettings: () => void; onSearch: () => void }
         return <RoomRow line={l} />;
       case "account":
         return (
-          <View role="button" onPress={() => void chooseAccount()} class="flex-row items-center gap-2 px-5 pt-6 pb-1">
-            <View class="w-2 h-2 rounded-full bg-primary" />
-            <Text class="text-[20px] font-bold text-foreground">{l.label}</Text>
-          </View>
+          <WithHeaderMenu
+            line={l}
+            trigger={
+              <View role="button" onPress={() => void chooseAccount()} class="flex-row items-center gap-2 px-5 pt-6 pb-1">
+                <View class="w-2 h-2 rounded-full bg-primary" />
+                <Text class="text-[20px] font-bold text-foreground">{l.label}</Text>
+              </View>
+            }
+          />
         );
       default:
         return <SectionHeader line={l} />;

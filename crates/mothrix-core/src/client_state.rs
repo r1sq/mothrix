@@ -280,6 +280,9 @@ pub struct ClientState {
     /// each is read and not the open one: for so long after it the
     /// unread view keeps it among the unread ones (`unread_linger`).
     pub(crate) read_since: HashMap<RoomKey, Instant>,
+    /// The pass through the unread chats of one account or section that
+    /// runs, or is through and offers a second one ([`crate::catch_up`]).
+    pub(crate) catch_up: Option<crate::catch_up::CatchUp>,
 }
 
 impl Default for ClientState {
@@ -313,6 +316,7 @@ impl Default for ClientState {
             invite_asked: None,
             wanted: HashMap::new(),
             read_since: HashMap::new(),
+            catch_up: None,
         }
     }
 }
@@ -548,6 +552,10 @@ impl ClientState {
         // whose unread rooms are no news ([`ClientState::set_rooms`]).
         let gone = self.accounts.remove(account);
         self.accounts_seen.remove(&gone.profile);
+        // A pass through its unread chats has nothing left to go through.
+        if (self.catch_up.as_ref()).is_some_and(|pass| pass.is_of_account(&gone.profile)) {
+            self.catch_up = None;
+        }
         for room in self.rooms.iter().filter(|room| room.account == account) {
             self.last_unread.remove(&room.id);
         }
