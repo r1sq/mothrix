@@ -357,15 +357,24 @@ pub enum Update<R = RoomKey> {
     /// nothing of its store any more.
     Paused,
     /// Results for the search that asked for `query` in the room
-    /// `room_id`, or with `None` everywhere: an answer is known by both
-    /// (one room's late answer is not one for all chats).
+    /// `room_id`, or with `None` everywhere. Which search it answers is
+    /// `nth`, the command's: the same words can be looked for twice, in
+    /// other accounts or another place, and only the last one's count.
     SearchResults {
+        nth: u64,
         query: String,
         room: Option<R>,
         hits: Vec<SearchHit<R>>,
     },
-    /// The message asked for with [`Command::Reveal`] is now loaded.
-    Reveal(String),
+    /// The message asked for with [`Command::Reveal`] is now loaded
+    /// (`found`), or was not there to load. `nth` is the command's: only
+    /// the last jump asked counts, in the conversation it was asked in
+    /// (`ClientState::take`).
+    Reveal {
+        nth: u64,
+        event_id: String,
+        found: bool,
+    },
     /// What the account stores of the user's own sections
     /// ([`crate::sections`]).
     Sections(crate::sections::Told),
@@ -556,11 +565,12 @@ impl<R> Command<R> {
                 into: into.map_room(f),
             },
             Self::ClipboardPaste => Command::ClipboardPaste,
-            Self::Search { query, room } => Command::Search {
+            Self::Search { nth, query, room } => Command::Search {
+                nth,
                 query,
                 room: room.map(f),
             },
-            Self::Reveal { event_id } => Command::Reveal { event_id },
+            Self::Reveal { nth, event_id } => Command::Reveal { nth, event_id },
             Self::VerifyStart => Command::VerifyStart,
             Self::VerifyUser { user_id } => Command::VerifyUser { user_id },
             Self::Verify(x) => Command::Verify(x),
@@ -768,12 +778,26 @@ impl<R> Update<R> {
             Self::Preview { event_id, preview } => Update::Preview { event_id, preview },
             Self::Sync(x) => Update::Sync(x),
             Self::Paused => Update::Paused,
-            Self::SearchResults { query, room, hits } => Update::SearchResults {
+            Self::SearchResults {
+                nth,
+                query,
+                room,
+                hits,
+            } => Update::SearchResults {
+                nth,
                 query,
                 room: room.map(&mut f),
                 hits: hits.into_iter().map(|one| one.map_room(&mut f)).collect(),
             },
-            Self::Reveal(x) => Update::Reveal(x),
+            Self::Reveal {
+                nth,
+                event_id,
+                found,
+            } => Update::Reveal {
+                nth,
+                event_id,
+                found,
+            },
             Self::Sections(x) => Update::Sections(x),
             Self::MediaFile { event_id, path } => Update::MediaFile { event_id, path },
             Self::NotSent { into, text } => Update::NotSent {
@@ -889,12 +913,18 @@ pub enum Command<R = RoomKey> {
     /// Ctrl+V: hand the clipboard's picture (as a file) or text to the UI.
     ClipboardPaste,
     /// Search messages in one room (by id) or, with `None`, everywhere.
+    /// `nth` says which search it is, and comes back with the answer:
+    /// `Accounts::send` numbers them, whatever a front end put (0).
     Search {
+        nth: u64,
         query: String,
         room: Option<R>,
     },
     /// Load history of the open room until this message is on hand.
+    /// Made by `ClientState::jump_to`, which numbers the jumps (`nth`,
+    /// brought back by the answer).
     Reveal {
+        nth: u64,
         event_id: String,
     },
     /// Ask our other devices to verify this one.
@@ -2313,6 +2343,7 @@ impl Session {
                     .context("could not send the voice message")?;
             }
             Command::Search {
+                nth,
                 query,
                 room: room_id,
             } => {
@@ -2323,13 +2354,14 @@ impl Session {
                     let room = room_id.as_deref().and_then(|id| RoomId::parse(id).ok());
                     let hits = crate::search::search(&client, &query, room.as_deref()).await;
                     let _ = tx.send(Update::SearchResults {
+                        nth,
                         query,
                         room: room_id,
                         hits,
                     });
                 });
             }
-            Command::Reveal { event_id } => {
+            Command::Reveal { nth, event_id } => {
                 let timeline = Arc::clone(timeline_of(open)?);
                 let tx = tx.clone();
                 let mut paused = paused.subscribe();
@@ -2344,7 +2376,11 @@ impl Session {
                             return;
                         }
                         if timeline.item_by_event_id(&id).await.is_some() {
-                            let _ = tx.send(Update::Reveal(event_id));
+                            let _ = tx.send(Update::Reveal {
+                                nth,
+                                event_id,
+                                found: true,
+                            });
                             return;
                         }
                         match timeline.paginate_backwards(100).await {
@@ -2352,12 +2388,12 @@ impl Session {
                             Ok(true) | Err(_) => break,
                         }
                     }
-                    let update = if timeline.item_by_event_id(&id).await.is_some() {
-                        Update::Reveal(event_id)
-                    } else {
-                        Update::Notice("That message could not be loaded here.".to_owned())
-                    };
-                    let _ = tx.send(update);
+                    let found = timeline.item_by_event_id(&id).await.is_some();
+                    let _ = tx.send(Update::Reveal {
+                        nth,
+                        event_id,
+                        found,
+                    });
                 });
             }
             Command::PasteImage { into } => {

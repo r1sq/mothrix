@@ -670,7 +670,11 @@ impl App {
         search.hits.clear();
         search.selected = 0;
         let room = if search.all_chats { None } else { open_room };
-        commands.push(Command::Search { query, room });
+        commands.push(Command::Search {
+            nth: 0,
+            query,
+            room,
+        });
     }
 
     pub(super) fn open_hit(&mut self, key: RoomKey, event_id: String, commands: &mut Vec<Command>) {
@@ -683,7 +687,6 @@ impl App {
         let (opening, reveal) = self.state.open_hit(&key, &event_id);
         self.opened(key, left, opening, true, commands);
         let Some(reveal) = reveal else { return };
-        self.pending_reveal = Some(event_id);
         self.notice = Some("Loading that message…".to_owned());
         commands.push(reveal);
         self.try_reveal();
@@ -760,16 +763,18 @@ impl App {
         if event_id.is_empty() || self.state.open_room.is_none() {
             return;
         }
-        self.pending_reveal = Some(event_id.clone());
+        let reveal = self.state.jump_to(&event_id);
         self.try_reveal();
-        if self.pending_reveal.is_some() {
+        if self.state.jump().is_some() {
             self.notice = Some("Loading that message…".to_owned());
-            commands.push(Command::Reveal { event_id });
+            commands.push(reveal);
         }
     }
 
     pub(super) fn try_reveal(&mut self) {
-        let Some(event_id) = self.pending_reveal.clone() else {
+        // The jump is core's (`ClientState::jump`): the last one asked
+        // in the conversation shown.
+        let Some(event_id) = self.state.jump().map(str::to_owned) else {
             return;
         };
         if self
@@ -778,7 +783,7 @@ impl App {
             .iter()
             .any(|item| item.event_id == event_id)
         {
-            self.pending_reveal = None;
+            self.state.jumped();
             self.notice = None;
             self.select(event_id);
             self.viewport.reveal_selection();
@@ -1114,7 +1119,7 @@ mod tests {
         app.open_hit("!a".into(), "$2".into(), &mut commands);
         assert!(matches!(
             &commands[..],
-            [Command::CloseThread, Command::Reveal { event_id }] if event_id == "$2"
+            [Command::CloseThread, Command::Reveal { event_id, .. }] if event_id == "$2"
         ));
         assert_eq!(app.state.open_thread, None);
         // The room's conversation comes back, and the message is selected.
@@ -1159,7 +1164,7 @@ mod tests {
             app.state.open_room.as_ref().map(RoomKey::as_str),
             Some("!a")
         );
-        assert_eq!(app.pending_reveal, None);
+        assert_eq!(app.state.jump(), None);
     }
 
     #[test]
@@ -1188,7 +1193,7 @@ mod tests {
         // Not loaded: asked for, and selected once it is.
         app.select("$4".into());
         let commands = app.on_event(key(KeyCode::Char('g')));
-        assert!(matches!(&commands[..], [Command::Reveal { event_id }] if event_id == "$0"));
+        assert!(matches!(&commands[..], [Command::Reveal { event_id, .. }] if event_id == "$0"));
         assert_eq!(app.selected.as_deref(), Some("$4"));
         let mut items = app.state.items.clone();
         items.insert(
@@ -1204,7 +1209,12 @@ mod tests {
             room: "!a".into(),
             items,
         });
-        app.tell(Update::Reveal("$0".into()));
+        // The second jump asked here (the first found its message).
+        app.tell(Update::Reveal {
+            nth: 2,
+            event_id: "$0".into(),
+            found: true,
+        });
         assert_eq!(app.selected.as_deref(), Some("$0"));
         // A message that replies to nothing offers nothing to go to.
         let commands = app.on_event(key(KeyCode::Char('g')));
@@ -1227,9 +1237,10 @@ mod tests {
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(
             &commands[..],
-            [Command::Search { query, room: Some(room) }] if query == "pizza" && room == "!a"
+            [Command::Search { query, room: Some(room), .. }] if query == "pizza" && room == "!a"
         ));
         app.tell(Update::SearchResults {
+            nth: 0,
             query: "pizza".into(),
             room: Some("!a".into()),
             hits: vec![hit("!a", "$9", "pizza one"), hit("!a", "$1", "pizza two")],
@@ -1237,7 +1248,7 @@ mod tests {
 
         app.on_event(key(KeyCode::Down));
         let commands = app.on_event(key(KeyCode::Enter));
-        assert!(matches!(&commands[..], [Command::Reveal { event_id }] if event_id == "$1"));
+        assert!(matches!(&commands[..], [Command::Reveal { event_id, .. }] if event_id == "$1"));
         assert!(!app.overlays.is_open::<Search>());
         // "$1" is already loaded, so it is selected right away.
         assert_eq!(app.selected.as_deref(), Some("$1"));
@@ -1255,6 +1266,7 @@ mod tests {
             [Command::Search { room: None, .. }]
         ));
         app.tell(Update::SearchResults {
+            nth: 0,
             query: "deploy".into(),
             room: None,
             hits: vec![hit("!b", "$77", "deploy now")],
@@ -1263,12 +1275,16 @@ mod tests {
         let commands = app.on_event(key(KeyCode::Enter));
         assert!(matches!(
             &commands[..],
-            [Command::Open(room), Command::Reveal { event_id }] if room == "!b" && event_id == "$77"
+            [Command::Open(room), Command::Reveal { event_id, .. }] if room == "!b" && event_id == "$77"
         ));
         assert!(app.selected.is_none());
 
         // The message arrives later; then it gets selected.
-        app.tell(Update::Reveal("$77".into()));
+        app.tell(Update::Reveal {
+            nth: 1,
+            event_id: "$77".into(),
+            found: true,
+        });
         assert!(app.selected.is_none());
         app.tell(Update::Timeline {
             room: "!b".into(),
@@ -1289,6 +1305,7 @@ mod tests {
         type_text(&mut app, "new");
         app.on_event(key(KeyCode::Enter));
         app.tell(Update::SearchResults {
+            nth: 0,
             query: "old".into(),
             room: Some("!a".into()),
             hits: vec![hit("!a", "$1", "old")],
@@ -1316,6 +1333,7 @@ mod tests {
         );
         // The room's answer comes late.
         app.tell(Update::SearchResults {
+            nth: 0,
             query: "lunch".into(),
             room: Some("!a".into()),
             hits: vec![hit("!a", "$1", "lunch")],

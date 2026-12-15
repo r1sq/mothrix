@@ -167,12 +167,66 @@ async fn commands_go_to_the_account_of_their_room() {
     assert!(home.sent().is_empty());
 }
 
+/// The same words looked for again, now with one account shown: the
+/// other account's answer to the first search comes late, and is not
+/// one of this search's (issue 3 on GitHub).
+#[tokio::test]
+async fn a_search_repeated_for_one_account_takes_no_late_answer_of_another() {
+    let (mut accounts, mut app, mut home, mut work) = two_accounts();
+    let everywhere = || Command::Search {
+        nth: 0,
+        query: "lunch".into(),
+        room: None,
+    };
+    accounts.send(&app, everywhere());
+    assert_eq!(
+        work.sent(),
+        [r#"Search { nth: 1, query: "lunch", room: None }"#]
+    );
+    home.sent();
+    // Only home is shown: the same search goes to it alone.
+    app.state.account_filter = Some(0);
+    accounts.send(&app, everywhere());
+    assert_eq!(
+        home.sent(),
+        [r#"Search { nth: 2, query: "lunch", room: None }"#]
+    );
+    assert!(work.sent().is_empty());
+    let answer = |nth, room: &str, ts_ms| Update::SearchResults {
+        nth,
+        query: "lunch".into(),
+        room: None,
+        hits: vec![SearchHit {
+            room: room.into(),
+            room_name: "Room".into(),
+            ts_ms,
+            ..SearchHit::default()
+        }],
+    };
+    // Home's answer to the first search too: an older one of its own.
+    home.updates.send(answer(1, "!old", 9)).unwrap();
+    home.updates.send(answer(2, "!a", 1)).unwrap();
+    work.updates.send(answer(1, "!b", 2)).unwrap();
+    app.overlays.open(crate::app::Search {
+        searched: Some(("lunch".into(), true)),
+        ..crate::app::Search::default()
+    });
+    pump(&mut accounts, &mut app).await;
+    let rooms: Vec<_> = app
+        .overlays
+        .get::<crate::app::Search>()
+        .map(|search| search.hits.iter().map(|hit| hit.room.clone()).collect())
+        .unwrap_or_default();
+    assert_eq!(rooms, [RoomKey::from("!a")]);
+}
+
 #[tokio::test]
 async fn a_search_everywhere_merges_the_accounts_newest_first() {
     let (mut accounts, mut app, mut home, mut work) = two_accounts();
     accounts.send(
         &app,
         Command::Search {
+            nth: 0,
             query: "lunch".into(),
             room: None,
         },
@@ -187,6 +241,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     };
     home.updates
         .send(Update::SearchResults {
+            nth: 1,
             query: "lunch".into(),
             room: None,
             hits: vec![hit("!a", 1)],
@@ -194,6 +249,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
         .unwrap();
     work.updates
         .send(Update::SearchResults {
+            nth: 1,
             query: "lunch".into(),
             room: None,
             hits: vec![hit("!b", 2)],
@@ -202,6 +258,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     // An answer to an older search is left out.
     work.updates
         .send(Update::SearchResults {
+            nth: 0,
             query: "old".into(),
             room: None,
             hits: vec![hit("!c", 3)],
@@ -211,6 +268,7 @@ async fn a_search_everywhere_merges_the_accounts_newest_first() {
     // which came late: it is not one for all chats.
     home.updates
         .send(Update::SearchResults {
+            nth: 0,
             query: "lunch".into(),
             room: Some("!a".into()),
             hits: vec![hit("!d", 4)],

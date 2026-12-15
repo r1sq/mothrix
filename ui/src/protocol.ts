@@ -904,23 +904,38 @@ function knownBy(m: Message): string {
  * drawn again.
  */
 function keepSame(before: Message[], items: Message[]): Message[] {
-  if (before.length === 0) return items;
   const was = new Map(before.map((m) => [m.key, m]));
   const known = new Map<string, Message>();
   for (const m of before) {
     const by = knownBy(m);
     if (by && !known.has(by)) known.set(by, m);
   }
+  // Each message known from before under the key it had then, whatever
+  // key it is told with now (the first one, where two were one's).
+  const claimed = new Set<string>();
+  const had = items.map((m) => {
+    const old = known.get(knownBy(m));
+    if (!old || claimed.has(old.key)) return undefined;
+    claimed.add(old.key);
+    return old.key;
+  });
+  // The others under the key they are told with. No two rows under one
+  // key: a timeline built anew may give a key one message had to
+  // another (its own key is the one it had), and then that other one
+  // gets a key of its own.
+  const told = new Set(items.map((m) => m.key));
   const taken = new Set<string>();
   let same = items.length === before.length;
-  const kept = items.map((told, index) => {
-    // Under the key it had before, unless that is another message's now.
-    let m = told;
-    if (!was.has(m.key)) {
-      const old = known.get(knownBy(m));
-      if (old && !taken.has(old.key)) m = { ...m, key: old.key };
+  const kept = items.map((item, index) => {
+    let key = had[index] ?? item.key;
+    if (had[index] === undefined && (claimed.has(key) || taken.has(key))) {
+      let nth = 2;
+      const free = (k: string) => !claimed.has(k) && !taken.has(k) && !told.has(k);
+      while (!free(`${item.key}#${nth}`)) nth++;
+      key = `${item.key}#${nth}`;
     }
-    taken.add(m.key);
+    taken.add(key);
+    const m = key === item.key ? item : { ...item, key };
     // Where it was (most often), else by its key (older ones came in front).
     const text = JSON.stringify(m);
     const keep =
@@ -976,8 +991,10 @@ export function reduce(state: State, event: Input): Step {
         // tells the new room's as they come).
         ...(room ? { pictures: {} } : {}),
         // Another conversation: the last one's messages are not shown
-        // over it until its timeline comes (none comes for a room closed).
-        ...(other ? { items: [] } : {}),
+        // over it until its timeline comes (none comes for a room closed),
+        // and a message looked for in the last one is not looked for here
+        // (a hit's `reveal` comes after its room's `opened`).
+        ...(other ? { items: [], reveal: null } : {}),
         // A file asked for in the conversation shown before would open
         // over this one.
         ...(room || thread !== state.openThread ? { asked: forgotten(state, "open_media") } : {}),

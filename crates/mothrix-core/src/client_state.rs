@@ -226,6 +226,13 @@ pub struct ClientState {
     /// or [`crate::matrix::PINNED_VIEW`]).
     pub open_room: Option<RoomKey>,
     pub open_thread: Option<String>,
+    /// The message looked for in the conversation shown (a search hit,
+    /// the message a reply quotes), with its jump's number: the last one
+    /// asked ([`ClientState::jump_to`]). Another conversation shown, and
+    /// it is no longer looked for.
+    jump: Option<(u64, String)>,
+    /// How many jumps were asked.
+    jumps: u64,
     /// The conversation of the open room or thread.
     pub items: Vec<Item>,
     /// The open room's members.
@@ -287,6 +294,8 @@ impl Default for ClientState {
             unread_only: false,
             open_room: None,
             open_thread: None,
+            jump: None,
+            jumps: 0,
             items: Vec::new(),
             members: Vec::new(),
             typing: Vec::new(),
@@ -600,10 +609,33 @@ impl ClientState {
     pub fn open_hit(&mut self, room: &RoomKey, event_id: &str) -> (Opening, Option<Command>) {
         let opening = self.open(room);
         let opened = matches!(opening, Opening::Opened { .. } | Opening::Again { .. });
-        let reveal = opened.then(|| Command::Reveal {
-            event_id: event_id.to_owned(),
-        });
+        let reveal = opened.then(|| self.jump_to(event_id));
         (opening, reveal)
+    }
+
+    /// Look for the message `event_id` in the conversation shown: the
+    /// command that loads history until it is there. It is the jump now
+    /// ([`ClientState::jump`]); one asked before is given up, and its
+    /// answer, whenever it comes, moves nothing (`take`).
+    pub fn jump_to(&mut self, event_id: &str) -> Command {
+        self.jumps += 1;
+        self.jump = Some((self.jumps, event_id.to_owned()));
+        Command::Reveal {
+            nth: self.jumps,
+            event_id: event_id.to_owned(),
+        }
+    }
+
+    /// The message looked for in the conversation shown, until it was
+    /// shown ([`ClientState::jumped`]), could not be loaded or another
+    /// conversation is shown.
+    pub fn jump(&self) -> Option<&str> {
+        self.jump.as_ref().map(|(_, event_id)| event_id.as_str())
+    }
+
+    /// The front end showed the message looked for.
+    pub fn jumped(&mut self) {
+        self.jump = None;
     }
 
     /// Show a room (by its key), if it is listed; the open one again
@@ -671,6 +703,7 @@ impl ClientState {
         // or not the one it followed yet) is asked again in the next.
         self.link_previews_asked.clear();
         self.open_thread = None;
+        self.jump = None;
         self.items.clear();
         self.members.clear();
         self.typing.clear();
@@ -710,6 +743,7 @@ impl ClientState {
     /// Show no room. Returns whether one was shown.
     pub fn close(&mut self) -> bool {
         self.open_thread = None;
+        self.jump = None;
         self.items.clear();
         self.members.clear();
         self.typing.clear();
@@ -771,6 +805,7 @@ impl ClientState {
             return false;
         }
         self.open_thread = Some(root.to_owned());
+        self.jump = None;
         self.items.clear();
         true
     }
@@ -900,10 +935,25 @@ impl ClientState {
             Update::RoomAvatar { room, url, png } => ForFrontEnd::RoomAvatar { room, url, png },
             Update::OwnAvatar { user_id, png } => ForFrontEnd::OwnAvatar { user_id, png },
             Update::Preview { event_id, preview } => ForFrontEnd::Preview { event_id, preview },
-            Update::SearchResults { query, room, hits } => {
-                ForFrontEnd::SearchResults { query, room, hits }
+            Update::SearchResults {
+                query, room, hits, ..
+            } => ForFrontEnd::SearchResults { query, room, hits },
+            // Only the last jump asked, and only while its conversation
+            // is shown (another one shown gave it up): an earlier one's
+            // answer, come late, would move the selection away again or
+            // say of a message nobody waits for that it is not there.
+            Update::Reveal { nth, .. } if self.jump.as_ref().map(|(n, _)| *n) != Some(nth) => {
+                return None;
             }
-            Update::Reveal(event_id) => ForFrontEnd::Reveal(event_id),
+            Update::Reveal {
+                event_id,
+                found: true,
+                ..
+            } => ForFrontEnd::Reveal(event_id),
+            Update::Reveal { .. } => {
+                self.jump = None;
+                ForFrontEnd::Notice("That message could not be loaded here.".to_owned())
+            }
             Update::MediaFile { event_id, path } => ForFrontEnd::MediaFile { event_id, path },
             Update::NotSent { into, text } => ForFrontEnd::NotSent { into, text },
             Update::MediaKept {
@@ -933,6 +983,7 @@ impl ClientState {
     pub fn leave_thread(&mut self) -> bool {
         let left = self.open_thread.take().is_some();
         if left {
+            self.jump = None;
             self.items.clear();
         }
         left
@@ -1433,6 +1484,82 @@ mod tests {
         assert!(!state.config_dirty && !state.drafts_dirty);
     }
 
+    /// Issue 4 on GitHub: a jump's answer said only which message, so
+    /// an earlier jump's, come late, moved the selection again, also in
+    /// the room opened meanwhile.
+    #[test]
+    fn only_the_last_jump_of_the_conversation_shown_is_answered() {
+        let answer = |command: &Command, found| match command {
+            Command::Reveal { nth, event_id } => Update::Reveal {
+                nth: *nth,
+                event_id: event_id.clone(),
+                found,
+            },
+            other => panic!("{other:?}"),
+        };
+        let mut state = invited();
+        state.open(&RoomKey::from("!a"));
+        // X, then Y; Y's answer comes first, X's last.
+        let x = state.jump_to("$x");
+        let y = state.jump_to("$y");
+        assert_eq!(state.jump(), Some("$y"));
+        assert!(matches!(
+            state.take(answer(&y, true)),
+            Some(ForFrontEnd::Reveal(event_id)) if event_id == "$y"
+        ));
+        assert!(state.take(answer(&x, true)).is_none());
+        // Nor does X's failure say anything: nobody waits for it.
+        assert!(state.take(answer(&x, false)).is_none());
+        assert_eq!(state.jump(), Some("$y"));
+        state.jumped();
+        assert_eq!(state.jump(), None);
+
+        // Another conversation shown gives the jump up: another room,
+        // a thread, out of it, no room. Its answer moves nothing there,
+        // nor back in the room it was asked in.
+        let changes: [fn(&mut ClientState); 4] = [
+            |state| {
+                state.open(&RoomKey::from("!b"));
+            },
+            |state| {
+                state.enter_thread("$root");
+            },
+            |state| {
+                state.enter_thread("$root");
+                state.leave_thread();
+            },
+            |state| {
+                state.close();
+            },
+        ];
+        for change in changes {
+            let mut state = invited();
+            state.open(&RoomKey::from("!a"));
+            let x = state.jump_to("$x");
+            change(&mut state);
+            assert_eq!(state.jump(), None);
+            assert!(state.take(answer(&x, true)).is_none());
+            state.open(&RoomKey::from("!a"));
+            assert!(state.take(answer(&x, false)).is_none());
+        }
+
+        // The last one, not found: said, and no longer looked for. Found
+        // later than it was asked: still the one to show.
+        let mut state = invited();
+        state.open(&RoomKey::from("!a"));
+        let x = state.jump_to("$x");
+        assert!(matches!(
+            state.take(answer(&x, false)),
+            Some(ForFrontEnd::Notice(text)) if text.contains("could not be loaded")
+        ));
+        assert_eq!(state.jump(), None);
+        let z = state.jump_to("$z");
+        assert!(matches!(
+            state.take(answer(&z, true)),
+            Some(ForFrontEnd::Reveal(event_id)) if event_id == "$z"
+        ));
+    }
+
     #[test]
     fn a_search_hit_is_looked_for_only_where_its_room_opened() {
         let mut state = invited();
@@ -1441,11 +1568,11 @@ mod tests {
         // The open room again: out of its thread, and looked for there.
         let (opening, reveal) = state.open_hit(&RoomKey::from("!a"), "$1");
         assert_eq!(opening, Opening::Again { left_thread: true });
-        assert!(matches!(reveal, Some(Command::Reveal { event_id }) if event_id == "$1"));
+        assert!(matches!(reveal, Some(Command::Reveal { event_id, .. }) if event_id == "$1"));
         // Another room opens, and the message is looked for in it.
         let (opening, reveal) = state.open_hit(&RoomKey::from("!b"), "$2");
         assert!(matches!(opening, Opening::Opened { .. }));
-        assert!(matches!(reveal, Some(Command::Reveal { event_id }) if event_id == "$2"));
+        assert!(matches!(reveal, Some(Command::Reveal { event_id, .. }) if event_id == "$2"));
         // A room no longer listed, or an invitation, does not open: the
         // message is not looked for in the room that stays open.
         assert!(matches!(

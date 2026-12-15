@@ -5207,7 +5207,7 @@ mod tests {
         // Not loaded: asked for.
         let commands = click(&mut app, "Amy: Where do we eat?", &screen);
         assert!(
-            matches!(&commands[..], [Command::Reveal { event_id }] if event_id == "$older"),
+            matches!(&commands[..], [Command::Reveal { event_id, .. }] if event_id == "$older"),
             "{commands:?}"
         );
     }

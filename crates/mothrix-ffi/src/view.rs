@@ -2261,11 +2261,15 @@ impl View {
                         self.state.open_room.clone()
                     };
                     self.asked.search = Some((asked, query.clone(), room.clone()));
-                    return vec![Command::Search { query, room }];
+                    return vec![Command::Search {
+                        nth: 0,
+                        query,
+                        room,
+                    }];
                 }
             }
             Action::Reveal { event_id } if self.state.open_room.is_some() => {
-                return vec![Command::Reveal { event_id }];
+                return vec![self.state.jump_to(&event_id)];
             }
             Action::Reveal { .. } => {}
             Action::ShowHit { room, event_id } => {
@@ -3130,7 +3134,11 @@ impl accounts::FrontEnd for View {
                     hits: shown(hits),
                 });
             }
-            ForFrontEnd::Reveal(event_id) => self.events.push(Event::Reveal { event_id }),
+            ForFrontEnd::Reveal(event_id) => {
+                // Told: the screens scroll to it from here.
+                self.state.jumped();
+                self.events.push(Event::Reveal { event_id });
+            }
             ForFrontEnd::MediaFile { event_id, path } => self.events.push(Event::Media {
                 asked: Asked::answers(&self.asked.media, &event_id),
                 event_id,
@@ -3945,6 +3953,7 @@ mod tests {
         }));
         view.tell(Update::Notice(words()));
         view.tell(Update::SearchResults {
+            nth: 0,
             query: "lunch".into(),
             room: None,
             hits: vec![SearchHit {
@@ -5222,6 +5231,7 @@ mod tests {
             room: "!a".into(),
             items: vec![
                 Item {
+                    key: "k1".into(),
                     event_id: "$1".into(),
                     sender_id: "@amy:example.org".into(),
                     sender_name: "Amy".into(),
@@ -5237,6 +5247,7 @@ mod tests {
                     )
                 },
                 Item {
+                    key: "k2".into(),
                     event_id: "$2".into(),
                     is_own: true,
                     reply: Some(("Amy".into(), "Hello there".into())),
@@ -5245,21 +5256,25 @@ mod tests {
                     ..item("Yes!")
                 },
                 Item {
+                    key: "k3".into(),
                     event_id: "$3".into(),
                     kind: ItemKind::Media,
                     image: true,
                     ..item("photo.jpg")
                 },
                 Item {
+                    key: "k4".into(),
                     event_id: "$4".into(),
                     kind: ItemKind::Poll(poll),
                     ..item("Lunch?")
                 },
                 Item {
+                    key: "k5".into(),
                     kind: ItemKind::DateDivider,
                     ..item("Today")
                 },
                 Item {
+                    key: "k6".into(),
                     event_id: "$5".into(),
                     kind: ItemKind::Redacted,
                     sender_id: "@ben:example.org".into(),
@@ -5849,7 +5864,7 @@ mod tests {
         view.act(Action::Open { room: "!a".into() });
         assert!(matches!(
             &act(&mut view, serde_json::json!({"type": "reveal", "event_id": "$1"}))[..],
-            [Command::Reveal { event_id }] if event_id == "$1"
+            [Command::Reveal { event_id, .. }] if event_id == "$1"
         ));
     }
 
@@ -6787,7 +6802,7 @@ mod tests {
         );
         assert!(matches!(
             &view.act(Action::Search { asked: 0, text: " lunch ".into(), everywhere: true })[..],
-            [Command::Search { query, room: None }] if query == "lunch"
+            [Command::Search { query, room: None, .. }] if query == "lunch"
         ));
         view.act(Action::Open { room: "!a".into() });
         assert!(matches!(
@@ -6796,9 +6811,13 @@ mod tests {
         ));
         assert!(matches!(
             &view.act(Action::ShowHit { room: "work/!b".into(), event_id: "$9".into() })[..],
-            [Command::Open(room), Command::Reveal { event_id }] if room == "work/!b" && event_id == "$9"
+            [Command::Open(room), Command::Reveal { event_id, .. }] if room == "work/!b" && event_id == "$9"
         ));
-        view.tell(Update::Reveal("$9".into()));
+        view.tell(Update::Reveal {
+            nth: 1,
+            event_id: "$9".into(),
+            found: true,
+        });
         assert!(view.take_events().contains(&Event::Reveal {
             event_id: "$9".into()
         }));
@@ -6828,7 +6847,7 @@ mod tests {
         // In the open room itself: only looked for.
         assert!(matches!(
             &view.act(hit("!a"))[..],
-            [Command::Reveal { event_id }] if event_id == "$9"
+            [Command::Reveal { event_id, .. }] if event_id == "$9"
         ));
     }
 
@@ -7467,6 +7486,7 @@ mod tests {
         );
         for (query, room) in [("lunch", Some("!a")), ("lunch", None), ("old", None)] {
             view.tell(Update::SearchResults {
+                nth: 0,
                 query: query.into(),
                 room: room.map(RoomKey::from),
                 hits: Vec::new(),

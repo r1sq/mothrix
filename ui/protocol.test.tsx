@@ -633,6 +633,35 @@ test("a timeline built anew, with other keys and told empty first, changes nothi
   expect(pinned.state.items).toEqual([]);
 });
 
+test("a timeline built anew that gives an old key to another message leaves no two rows under one key", () => {
+  // Issue 6 on GitHub: $a was A and is told as C, $b was B and is told
+  // as A. Never seen from the SDK; two rows under one key would be one row.
+  const before = afterSnapshot();
+  const told = JSON.parse(JSON.stringify(sample("timeline")));
+  const one = told.items[told.items.length - 1];
+  const of = (key: string, event_id: string) => ({ ...one, key, event_id, body: `said in ${event_id}` });
+  const open = { ...before, items: [], openRoom: told.room, openThread: told.thread ?? null };
+  const first = step(open, { ...told, items: [of("A", "$a"), of("B", "$b")] }).state;
+  const after = step(first, { ...told, items: [of("C", "$a"), of("A", "$b")] }).state;
+  expect(after.items.map((m) => m.event_id)).toEqual(["$a", "$b"]);
+  expect(new Set(after.items.map((m) => m.key)).size).toBe(2);
+  // Told the same key twice (which no timeline should): two rows still.
+  const twice = step(first, { ...told, items: [of("A", "$a"), of("A", "$b"), of("A", "$c")] }).state;
+  expect(new Set(twice.items.map((m) => m.key)).size).toBe(3);
+});
+
+test("a message looked for is no longer looked for once another conversation is shown", () => {
+  // Issue 4 on GitHub: the target stayed over a room switch.
+  const before = { ...afterSnapshot(), openRoom: "!a", openThread: null, openPinned: false, reveal: "$x" };
+  const opened = { type: "opened", room: "!a", thread: null, pinned: false, draft: "" } as const;
+  // The conversation shown, told again: still looked for.
+  expect(step(before, opened).state.reveal).toBe("$x");
+  expect(step(before, { ...opened, room: "!b" }).state.reveal).toBe(null);
+  expect(step(before, { ...opened, thread: "$root" }).state.reveal).toBe(null);
+  expect(step(before, { ...opened, pinned: true }).state.reveal).toBe(null);
+  expect(step(before, { ...opened, room: null }).state.reveal).toBe(null);
+});
+
 test("the desktop engine's events: a release with what to say, raising the window, and which mothrix runs", () => {
   const release: Event = {
     type: "release",

@@ -453,8 +453,6 @@ pub struct App {
     pub spell_missing: Vec<String>,
     /// Where dictionaries are looked for (`spell::dictionary_dirs`).
     pub dictionary_dirs: Vec<std::path::PathBuf>,
-    /// A search result waiting for its message to be loaded.
-    pending_reveal: Option<String>,
     /// Checking the message box: what it marks, what LanguageTool is
     /// asked, the words never marked.
     pub(crate) checking: crate::checking::Checking,
@@ -542,7 +540,6 @@ impl App {
             spell_languages: Vec::new(),
             spell_missing: Vec::new(),
             dictionary_dirs: crate::spell::dictionary_dirs(),
-            pending_reveal: None,
             checking: Default::default(),
             spell_popup: None,
             composer_text_area: Rect::default(),
@@ -1504,16 +1501,15 @@ impl App {
             ForFrontEnd::SearchResults { query, room, hits } => {
                 self.on_search_results(query, room.is_none(), hits)
             }
-            ForFrontEnd::Reveal(event_id) => {
-                self.pending_reveal = Some(event_id);
-                self.try_reveal();
-            }
+            // The jump core keeps (`ClientState::jump`): its message is
+            // loaded, and selected once it is among the items.
+            ForFrontEnd::Reveal(_) => self.try_reveal(),
             // Only for apps that show attachments themselves (iOS); the
             // terminal opens them with the desktop's viewer.
             ForFrontEnd::MediaFile { .. } => {}
             // The terminal's room list shows no pictures (and never asks).
             ForFrontEnd::RoomAvatar { .. } | ForFrontEnd::OwnAvatar { .. } => {}
-            ForFrontEnd::NotSent { into, text } => self.not_sent(into.room, text),
+            ForFrontEnd::NotSent { into, text } => self.not_sent(&into, text),
             ForFrontEnd::MediaKept { path, .. } => {
                 self.notice = Some(format!(
                     "Saved as {path} and not opened: mothrix only opens pictures, sound, video \
@@ -2286,9 +2282,15 @@ impl App {
     /// message box when that is empty, else into the draft of its room
     /// (its own conversation, where it is seen when the room opens) when
     /// that room is not shown and has none, else at least on the screen.
-    fn not_sent(&mut self, key: RoomKey, text: String) {
+    /// Another thread of its room is not its place either: that one's
+    /// box stays as it is, and the room has the text under it.
+    fn not_sent(&mut self, into: &Conversation, text: String) {
         const WHY: &str = "Not sent: that conversation is no longer open.";
-        let shown = self.state.open_room.as_ref() == Some(&key);
+        let key = &into.room;
+        // The room's own conversation (where a thread that did not open
+        // left the user) or the very thread it was written in.
+        let shown = self.state.open_room.as_ref() == Some(key)
+            && (self.state.open_thread.is_none() || self.state.open_thread == into.thread);
         if self.composer.is_empty()
             && self.compose == Compose::Message
             && (shown || self.state.open_room.is_none())
@@ -2296,8 +2298,8 @@ impl App {
             self.composer.set(&text);
             self.focus = Focus::Composer;
             self.notice = Some(format!("{WHY} Your text is back in the message box."));
-        } else if !shown && self.state.drafts.get(&key, None).is_none() {
-            self.state.drafts.keep(&key, None, &text);
+        } else if !shown && self.state.drafts.get(key, None).is_none() {
+            self.state.drafts.keep(key, None, &text);
             self.state_dirty = true;
             self.notice = Some(format!("{WHY} Your text is kept as that room's draft."));
         } else {
@@ -5196,6 +5198,53 @@ mod tests {
             app.state.drafts.get(&RoomKey::from("!a"), None),
             Some("hello")
         );
+    }
+
+    /// Issue 5 on GitHub: the refusal named the thread, and the terminal
+    /// looked at the room alone.
+    #[test]
+    fn a_refused_message_is_not_put_into_another_threads_box() {
+        let mut app = app();
+        app.open("!a".into(), &mut Vec::new());
+        // Another thread of the room is open by now, nothing written.
+        app.enter_thread("$2".into(), &mut Vec::new());
+        app.focus = Focus::Composer;
+        let refused = || Update::NotSent {
+            into: Conversation::new("!a".into(), Some("$1".into())),
+            text: "for thread one".into(),
+        };
+        app.tell(refused());
+        assert_eq!(app.composer.text(), "");
+        assert_eq!(
+            app.state.drafts.get(&RoomKey::from("!a"), None),
+            Some("for thread one")
+        );
+        assert_eq!(app.state.drafts.get(&RoomKey::from("!a"), Some("$2")), None);
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("that room's draft"))
+        );
+        // The room has a draft already: said at least, nothing replaced.
+        app.tell(Update::NotSent {
+            into: Conversation::new("!a".into(), Some("$1".into())),
+            text: "a second one".into(),
+        });
+        assert_eq!(app.composer.text(), "");
+        assert_eq!(
+            app.state.drafts.get(&RoomKey::from("!a"), None),
+            Some("for thread one")
+        );
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("a second one"))
+        );
+        // Its own thread shown: back into the box, as before.
+        app.enter_thread("$1".into(), &mut Vec::new());
+        assert_eq!(app.composer.text(), "");
+        app.tell(refused());
+        assert_eq!(app.composer.text(), "for thread one");
     }
 
     #[test]

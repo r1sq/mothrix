@@ -434,6 +434,9 @@ pub struct Accounts {
     /// The running search: what it looks for, and the room it looks in
     /// (its key), none for everywhere.
     search: (String, Option<RoomKey>),
+    /// Which search that is: each one sent gets the next number, and
+    /// only answers that bring it back are the running one's.
+    search_nth: u64,
     /// The account whose room is open.
     open: Option<usize>,
     /// The account a verification is going on with.
@@ -456,6 +459,7 @@ pub fn spawn(clients: Vec<(String, Client)>) -> (Accounts, Vec<Account>) {
         merged,
         updates,
         search: (String::new(), None),
+        search_nth: 0,
         open: None,
         verify: 0,
         verifying: false,
@@ -748,16 +752,14 @@ impl Accounts {
             Update::Pushers { pushers, .. } => {
                 app.on_update(ForFrontEnd::Pushers { account, pushers })
             }
-            Update::SearchResults {
-                query,
-                room,
-                mut hits,
-            } => {
-                // Only the running search's: an older one's, or the same
-                // words' in another place (one room, all chats), is gone.
-                if (&query, &room) != (&self.search.0, &self.search.1) {
+            Update::SearchResults { nth, mut hits, .. } => {
+                // Only the running search's: an older one's is gone, also
+                // one for the same words (in another place, or when other
+                // accounts were shown: its account may not be asked now).
+                if nth != self.search_nth {
                     return;
                 }
+                let (query, room) = self.search.clone();
                 // The same room can turn up in two accounts.
                 if app.state().accounts.len() > 1 {
                     let label = &app.state().accounts[account].label;
@@ -937,7 +939,7 @@ impl Accounts {
     /// to the room's account, one [`Command::To`] an account to that one,
     /// the rest to [`FrontEnd::active_account`].
     pub fn send(&mut self, app: &impl FrontEnd, command: Command) {
-        let (named, command) = match command {
+        let (named, mut command) = match command {
             Command::To { account, command } => (Some(account), *command),
             command => (None, command),
         };
@@ -957,9 +959,12 @@ impl Accounts {
             }
             return;
         }
-        if let Command::Search { query, room: None } = &command {
+        if let Command::Search {
+            query, room: None, ..
+        } = &command
+        {
             // Everywhere: all accounts, or the one being shown.
-            self.start_search(query, None);
+            let nth = self.start_search(query, None);
             for (account, slot) in self.slots.iter().enumerate() {
                 if app
                     .state()
@@ -967,6 +972,7 @@ impl Accounts {
                     .is_none_or(|shown| shown == account)
                 {
                     let _ = slot.commands.send(Command::Search {
+                        nth,
                         query: query.clone(),
                         room: None,
                     });
@@ -993,7 +999,7 @@ impl Accounts {
             }
             None => None,
         };
-        let account = match (&command, owner) {
+        let account = match (&mut command, owner) {
             // Only one room is open at a time; the account that showed
             // the last one can let go of it.
             (Command::Open(_), Some(account)) => {
@@ -1006,8 +1012,8 @@ impl Accounts {
             }
             // A search in one room is known by the room's key, as its
             // answer will name it.
-            (Command::Search { query, room }, Some(account)) => {
-                self.start_search(query, room.clone());
+            (Command::Search { nth, query, room }, Some(account)) => {
+                *nth = self.start_search(query, room.clone());
                 account
             }
             (_, Some(account)) => account,
@@ -1025,12 +1031,15 @@ impl Accounts {
         }
     }
 
-    /// A new search: what was found for the last one goes.
-    fn start_search(&mut self, query: &str, room: Option<RoomKey>) {
+    /// A new search: what was found for the last one goes. Gives its
+    /// number, which its commands carry and its answers bring back.
+    fn start_search(&mut self, query: &str, room: Option<RoomKey>) -> u64 {
         self.search = (query.to_owned(), room);
+        self.search_nth += 1;
         for slot in &mut self.slots {
             slot.found.clear();
         }
+        self.search_nth
     }
 }
 
