@@ -15,6 +15,8 @@ export type Page =
   | { name: "settings" }
   // Find a room by its name (the desktop's Ctrl+K).
   | { name: "find" }
+  // Where something is written and not sent (from the search page).
+  | { name: "drafts" }
   // What each release brought (the settings' About).
   | { name: "changes" }
   | Subpage;

@@ -317,6 +317,22 @@ export interface SectionRow {
   rooms: number;
 }
 
+/** A draft in the list of them (Rust's `DraftRow`): where it was
+ * written, and what. `account` is the room's account's label where there
+ * are several, else empty; `place` says where in the room in words
+ * ("in a thread"), empty for the room's own conversation; `shown`: it is
+ * the draft of the conversation open now. */
+export interface Draft {
+  room: string;
+  thread: string | null;
+  place: string;
+  account: string;
+  room_name: string;
+  is_dm: boolean;
+  text: string;
+  shown: boolean;
+}
+
 export interface SearchHit {
   room_id: string;
   room_name: string;
@@ -611,6 +627,8 @@ export type Event =
   | { type: "found_rooms"; asked: number; query: string; rooms: string[] }
   // What each release brought, newest first.
   | { type: "changelog"; asked: number; releases: ChangelogRelease[] }
+  // Where something is written and not sent, in Rust's order.
+  | { type: "drafts"; asked: number; drafts: Draft[] }
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
   | { type: "raise" }
@@ -634,6 +652,7 @@ export type Asking =
   | "find_emoji"
   | "find_room"
   | "changelog"
+  | "list_drafts"
   | "format"
   | "check"
   | "mention"
@@ -651,6 +670,7 @@ const ANSWERS: Record<Asking, (keyof State)[]> = {
   find_emoji: ["foundEmoji"],
   find_room: ["foundRooms"],
   changelog: ["changelog"],
+  list_drafts: ["draftList"],
   format: ["formatted"],
   check: ["checked"],
   mention: ["mentions"],
@@ -791,6 +811,9 @@ export interface State {
   foundRooms: { query: string; rooms: string[] } | null;
   /** What each release brought, as answered last. */
   changelog: ChangelogRelease[] | null;
+  /** Where something is written and not sent, as answered last (`draft`
+   * is the one of the conversation shown, for its message box). */
+  draftList: Draft[] | null;
   /** Link previews by address: (title, description). */
   linkPreviews: Record<string, [string, string]>;
   emojiGroups: EmojiGroup[];
@@ -847,6 +870,7 @@ export function initialState(): State {
     foundEmoji: null,
     foundRooms: null,
     changelog: null,
+    draftList: null,
     linkPreviews: {},
     emojiGroups: [],
     formats: [],
@@ -1106,6 +1130,9 @@ export function reduce(state: State, event: Input): Step {
     case "changelog":
       if (!answers(state, "changelog", event.asked)) return next({});
       return next({ changelog: event.releases });
+    case "drafts":
+      if (!answers(state, "list_drafts", event.asked)) return next({});
+      return next({ draftList: event.drafts });
     case "link_preview":
       return next({ linkPreviews: { ...state.linkPreviews, [event.url]: [event.title, event.description] } });
     case "verify":

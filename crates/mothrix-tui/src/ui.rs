@@ -275,6 +275,7 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::Keys(dialog) => draw_keys(frame, app, area, &dialog),
             Overlay::RoomSettings(dialog) => draw_room_settings(frame, app, area, &dialog),
             Overlay::EditHistory(dialog) => draw_edit_history(frame, app, area, &dialog),
+            Overlay::Drafts(dialog) => draw_drafts(frame, app, area, &dialog),
         }
     }
 }
@@ -2893,6 +2894,102 @@ fn draw_forward(frame: &mut Frame, app: &mut App, area: Rect, forward: Forward) 
             ..inner
         },
     );
+}
+
+/// The drafts dialog: where something was written and not sent, and,
+/// once asked for (`t`), what.
+fn draw_drafts(frame: &mut Frame, app: &mut App, area: Rect, drafts: &crate::app::DraftsDialog) {
+    let theme = app.theme;
+    let rows = app.state.draft_rows();
+    let height = rows_for(rows.len(), 5)
+        .min(area.height.saturating_sub(2))
+        .max(8);
+    let Some(inner) = dialog(frame, app, area, "Drafts", 64, height) else {
+        return;
+    };
+    let shown = inner.height.saturating_sub(3) as usize;
+    // Enter opens the draft under the cursor: not one of a list without
+    // a line.
+    if shown == 0 && !rows.is_empty() {
+        unseen(frame, app, area);
+    }
+    let cursor = app.drafts_cursor();
+    let first = cursor.unwrap_or(0).saturating_sub(shown.saturating_sub(1));
+    let width = (inner.width as usize).saturating_sub(4);
+    for (offset, (index, draft)) in rows.iter().enumerate().skip(first).take(shown).enumerate() {
+        let row = line_at(inner, 1 + offset as u16);
+        let on = Some(index) == cursor;
+        let style = match on {
+            true => Style::new().bg(theme.selection_bg).fg(theme.selection_fg),
+            false => Style::new().fg(theme.fg),
+        };
+        // Beside the name, in a dimmer colour: whose room, and where in it.
+        let beside = match on {
+            true => style,
+            false => Style::new().fg(theme.dim),
+        };
+        let mut place = String::new();
+        for part in [&draft.account, &draft.place] {
+            if !part.is_empty() {
+                place.push_str(" · ");
+                place.push_str(part);
+            }
+        }
+        let icon = if draft.is_dm { "@" } else { "#" };
+        let name = fit(&draft.room_name, width.saturating_sub(place.width()).max(8));
+        let mut spans = vec![
+            Span::styled(format!(" {icon} {name}"), style),
+            Span::styled(place.clone(), beside),
+        ];
+        if drafts.texts {
+            let used = name.width() + place.width() + 2;
+            let text = fit(draft.text.trim(), width.saturating_sub(used));
+            if !text.is_empty() {
+                spans.push(Span::styled(format!("  {text}"), beside));
+            }
+        }
+        put(frame, Paragraph::new(Line::from(spans)).style(style), row);
+        app.hits.push(Hit {
+            rect: row,
+            action: HitAction::OpenDraft(crate::model::Conversation::new(
+                draft.room.clone(),
+                draft.thread.clone(),
+            )),
+        });
+    }
+    if rows.is_empty() {
+        put(
+            frame,
+            Paragraph::new(Span::styled(
+                " No unfinished drafts",
+                Style::new().fg(theme.dim),
+            )),
+            line_at(inner, 1),
+        );
+    }
+    let texts = match drafts.texts {
+        true => "t hide what is written",
+        false => "t show what is written",
+    };
+    let hint = format!(" ↑↓ choose · Enter open · {texts} · Esc close");
+    let foot = line_at(inner, inner.height.saturating_sub(1));
+    put(
+        frame,
+        Paragraph::new(Span::styled(hint.clone(), Style::new().fg(theme.dim))),
+        foot,
+    );
+    // The words about the texts can be clicked.
+    if let Some(at) = hint.find(texts) {
+        app.hits.push(Hit {
+            rect: Rect {
+                x: foot.x.saturating_add(hint[..at].width() as u16),
+                width: (texts.width() as u16).min(foot.width),
+                ..foot
+            }
+            .intersection(foot),
+            action: HitAction::DraftTexts,
+        });
+    }
 }
 
 /// The room info dialog: what the room is and who is in it.
@@ -5842,6 +5939,108 @@ mod tests {
             matches!(&commands[..], [Command::Forward { to, .. }] if *to == "!dev"),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn the_drafts_dialog_lists_where_and_shows_what_only_when_asked_and_a_click_opens_one() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        // A second account with a room of the same name as one of the
+        // first's.
+        let mut work = app.state.accounts[0].clone();
+        work.profile = "work".into();
+        work.label = "work".into();
+        app.state.accounts.push(work);
+        let mut rooms = app.state.rooms.clone();
+        rooms.push(RoomEntry {
+            id: "work/!lunch".into(),
+            name: "Lunch Club".into(),
+            account: 1,
+            ..RoomEntry::default()
+        });
+        app.tell(Update::Rooms(rooms));
+        let lunch = RoomKey::from("!lunch");
+        let other = RoomKey::from("work/!lunch");
+        app.state
+            .drafts
+            .keep(&lunch, Some("$one"), "pizza or pasta");
+        app.state.drafts.keep(&lunch, Some("$two"), "at eight then");
+        app.state.drafts.keep(&other, None, "the minutes");
+        app.state.drafts.keep(&"!amy".into(), None, "secret\nplans");
+
+        app.focus = Focus::Composer;
+        app.composer.set("/drafts");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains(" Drafts "), "{screen}");
+        assert!(screen.contains("@ Amy Winter · default"), "{screen}");
+        assert!(
+            screen.contains("# Lunch Club · default · in a thread"),
+            "{screen}"
+        );
+        assert!(screen.contains("# Lunch Club · work"), "{screen}");
+        // What was written is not shown until asked for.
+        for text in ["pizza", "eight", "minutes", "secret"] {
+            assert!(!screen.contains(text), "{screen}");
+        }
+        click(&mut app, "t show what is written", &screen);
+        let screen = render_to_text(&mut app, 100, 24);
+        assert!(screen.contains("t hide what is written"), "{screen}");
+        assert!(screen.contains("in a thread  pizza or pasta"), "{screen}");
+        assert!(screen.contains("in a thread  at eight then"), "{screen}");
+        assert!(screen.contains("work  the minutes"), "{screen}");
+        // Its lines in one.
+        assert!(screen.contains("default  secret plans"), "{screen}");
+
+        // A click on the second thread's row opens that thread, with
+        // its text and no other's.
+        let commands = click(&mut app, "at eight then", &screen);
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::Open(room), Command::OpenThread { event_id }]
+                    if *room == lunch && event_id == "$two"
+            ),
+            "{commands:?}"
+        );
+        assert!(app.overlays.is_empty());
+        assert_eq!(app.composer.text(), "at eight then");
+
+        // The room of the same name on the other account: its own.
+        app.composer.clear();
+        app.composer.set("/drafts");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let screen = render_to_text(&mut app, 100, 24);
+        // Opened anew, the dialog keeps the texts back again; the thread
+        // whose box was just emptied is no draft any more.
+        assert!(screen.contains("t show what is written"), "{screen}");
+        assert_eq!(screen.matches("in a thread").count(), 1, "{screen}");
+        let commands = click(&mut app, "# Lunch Club · work", &screen);
+        assert!(
+            matches!(&commands[..], [Command::Open(room)] if *room == other),
+            "{commands:?}"
+        );
+        assert_eq!(app.composer.text(), "the minutes");
+        assert_eq!(
+            app.state.drafts.get(&lunch, Some("$one")),
+            Some("pizza or pasta")
+        );
+        assert_eq!(app.state.drafts.get(&lunch, Some("$two")), None);
+
+        // Too low for a row: it answers nothing but Esc.
+        app.composer.clear();
+        app.composer.set("/drafts");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        for (width, height) in (1..=12u16).flat_map(|height| [(100, height), (36, height)]) {
+            render_to_text(&mut app, width, height);
+        }
+        render_to_text(&mut app, 100, 6);
+        assert!(app.overlay_unseen);
+        assert!(
+            app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)))
+                .is_empty()
+        );
+        assert!(app.overlays.is_open::<crate::app::DraftsDialog>());
     }
 
     #[test]

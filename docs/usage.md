@@ -136,11 +136,20 @@ Typing `/` in the message box lists the commands; `Tab` completes one,
 | `/poll Question \| Answer 1 \| Answer 2 [--multi] [--hidden]` | a poll |
 | `/file <path> [\| caption]` (or `/upload`), `/paste` | send a file, the clipboard's picture |
 | `/search [words]` | search messages |
+| `/drafts` | where something is written and not sent |
 | `/info`, `/pins` | the room's info, its pinned messages |
 | `/invite <who>`, `/dm <who>`, `/room <name>`, `/join <#room:server>`, `/leave` | rooms and people |
 | `/verify [who]`, `/recover <key>`, `/backup [new]`, `/reset-identity` | encryption |
 | `/update` | install a new release of mothrix ([updates.md](updates.md)) |
 | `/settings`, `/accounts`, `/theme <name>`, `/stop`, `/quit` (or `/q`) | the rest |
+
+`/drafts` lists the rooms and threads that have a draft: the room, its
+account where there are several, and "in a thread" for a thread's. What
+was written shows only after `t` (or a click on those words below the
+list), until the list is closed. `↑` `↓` choose, `Enter` or a click opens
+that room or thread with its draft in the message box, `Esc` closes. The
+conversation you are in is not listed: the command is typed into its
+empty box.
 
 `<who>` is a Matrix ID, or a name completed with `@`. A message that is to
 begin with a slash starts with two (`//usr/bin` sends `/usr/bin`, `//me` the

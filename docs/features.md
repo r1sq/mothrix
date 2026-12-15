@@ -191,6 +191,17 @@ Everything the terminal client can do, by topic. Keys and commands are in
   this time keeps them. The core keeps the drafts by the same rules for
   all; the terminal and the screens each have their own file, since both
   can run at once
+- Where drafts are: `/drafts` in the terminal, "Drafts" on the search
+  page of the iPhone's and the desktop's screens (until words are typed
+  there). Each draft is listed with its room, the account where there
+  are several, and "in a thread" for a thread's, by the rooms' names;
+  what was written shows only when asked for (`t` in the terminal, "Show
+  what is written" on the screens), until the list is closed. Opening
+  one shows its room or thread with the draft in the message box, and
+  what was being written where you were stays that conversation's
+  draft. The list is the drafts as they are kept: a `/recover` line is
+  never in it, and a draft sent or deleted, or gone with its room or
+  account, is not either
 - The message box is read by one rule in the terminal and on the screens
   of the iPhone and the desktop: `/me` sends an emote, `//` a message that
   begins with a slash (`//usr/bin` sends `/usr/bin`), anything else that

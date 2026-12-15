@@ -9,6 +9,7 @@
 import { effect, Text, untracked, View } from "nsh";
 import { act, apply, lasting, notice, openRoom, openThread, recoveryKey } from "./bridge";
 import { Conversation } from "./Conversation";
+import { DraftsPage } from "./Drafts";
 import { EditsPage, EmojiPage, ForwardPage, PollPage, TextPage } from "./Pages";
 import { RoomInfo } from "./RoomInfo";
 import { type Page, pagesFor, wentBack } from "./routes";
@@ -55,6 +56,13 @@ export function showRecoveryKey<R extends { name: string }>(nav: Stack<R>, show:
 export function page<R extends { name: string }>(route: Page, nav: Stack<R>, home: () => void) {
   const push = (made: Page) => nav.push(made as unknown as R);
   const back = () => nav.remove(route as unknown as R);
+  // Back to the conversation shown, from every page above it.
+  const toConversation = () => {
+    const routes = untracked(nav.routes);
+    const names = routes.map((open) => open.name);
+    const at = Math.max(names.lastIndexOf("chat"), names.lastIndexOf("thread"));
+    if (at >= 0) nav.setRoutes(routes.slice(0, at + 1));
+  };
   switch (route.name) {
     case "chat":
       return <Conversation room={route.room} onInfo={() => push({ name: "info", room: route.room })} onPage={push} />;
@@ -70,7 +78,9 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
         />
       );
     case "search":
-      return <SearchPage everywhere={route.everywhere} />;
+      return <SearchPage everywhere={route.everywhere} onDrafts={() => push({ name: "drafts" })} />;
+    case "drafts":
+      return <DraftsPage onDone={back} onShown={toConversation} />;
     case "settings":
       return <SettingsPage onChanges={() => push({ name: "changes" })} />;
     case "changes":

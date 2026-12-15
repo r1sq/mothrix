@@ -186,7 +186,8 @@ Inside mothrix (Alt+H or ? shows every key and command):
   typing       @name suggests members, :name emoji; Alt+Enter starts a new line;
                Ctrl+Left/Right by words, Ctrl+Backspace/Delete delete one
   /            lists the commands of the message box, like /poll, /file,
-               /room, /dm, /invite, /info, /pins, /verify, /backup, /settings
+               /room, /dm, /invite, /info, /pins, /verify, /backup, /settings;
+               /drafts lists where something is written and not sent
 
 Files:
   config   ~/.config/mothrix/config.toml

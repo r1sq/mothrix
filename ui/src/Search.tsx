@@ -3,7 +3,8 @@
 // Searching messages: in the open room or in all chats. A hit opens its
 // room, scrolled to it (Rust's `show_hit`, then `reveal`). Above them the
 // chats whose name has what is typed, as "Find a room" finds them (also
-// those the unread view leaves out), found as it is typed.
+// those the unread view leaves out), found as it is typed. Until
+// something is typed, the way to the drafts is there (`Drafts.tsx`).
 
 import { computed, effect, List, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
@@ -76,7 +77,7 @@ export function FindRoom(props: { onDone: () => void }) {
 /** How many chats found by name the search page lists above the messages. */
 const CHATS_FOUND = 6;
 
-export function SearchPage(props: { everywhere: boolean }) {
+export function SearchPage(props: { everywhere: boolean; onDrafts?: () => void }) {
   const everywhere = signal(props.everywhere || !openRoom());
   const query = signal("");
   effect(() => {
@@ -160,6 +161,20 @@ export function SearchPage(props: { everywhere: boolean }) {
         {!below && searchHits()?.hits.length ? heading("Messages", "pt-4") : null}
       </View>
     ) : null;
+  // Where something is written and not sent is looked for here too:
+  // offered until words are typed, beside the field.
+  const drafts = () =>
+    props.onDrafts && !query().trim() ? (
+      <View
+        testID="to-drafts"
+        role="button"
+        onPress={props.onDrafts}
+        class="flex-row items-center gap-2 px-4 py-3 border-b border-border/60 active:bg-accent hover:bg-accent"
+      >
+        <Text class="flex-1 text-[16px] text-foreground">Drafts</Text>
+        <Text class="text-[13px] text-muted-foreground">written and not sent</Text>
+      </View>
+    ) : null;
   const hits = (
     <List
       // From the bottom up on the iPhone: the first hit is the lowest.
@@ -203,11 +218,13 @@ export function SearchPage(props: { everywhere: boolean }) {
           {() => (chats().length && searchHits()?.hits.length ? heading("Messages", "pt-2") : null)}
           {hits}
           {found}
+          {drafts}
           <View class="pb-[env(safe-area-inset-bottom)]">{field}</View>
         </View>
       ) : (
         <View class="flex-1 bg-background">
           {field}
+          {drafts}
           {found}
           {hits}
         </View>

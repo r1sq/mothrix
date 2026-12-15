@@ -1661,6 +1661,32 @@
     "type": "found_rooms"
   },
   {
+    "asked": 14,
+    "drafts": [
+      {
+        "account": "Work",
+        "is_dm": false,
+        "place": "",
+        "room": "work/!b",
+        "room_name": "Standup",
+        "shown": true,
+        "text": "half a thought",
+        "thread": null
+      },
+      {
+        "account": "Work",
+        "is_dm": false,
+        "place": "in a thread",
+        "room": "work/!b",
+        "room_name": "Standup",
+        "shown": false,
+        "text": "and\nanother",
+        "thread": "$root"
+      }
+    ],
+    "type": "drafts"
+  },
+  {
     "asked": 13,
     "releases": [
       {

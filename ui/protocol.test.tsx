@@ -66,6 +66,7 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   found_emoji: ["asked", "query", "emoji"],
   found_rooms: ["asked", "query", "rooms"],
   changelog: ["asked", "releases"],
+  drafts: ["asked", "drafts"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
   raise: [],
   about: ["version", "source"],
@@ -117,6 +118,7 @@ const QUESTION_OF: Partial<Record<Event["type"], Asking>> = {
   found_emoji: "find_emoji",
   found_rooms: "find_room",
   changelog: "changelog",
+  drafts: "list_drafts",
   formatted: "format",
   checked: "check",
   mentions: "mention",
@@ -423,6 +425,23 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     check: (after) => {
       expect(after.changelog?.[0]?.version).toBe("0.2.0");
       expect(after.changelog?.[0]?.lines.map((line) => line.type)).toEqual(["heading", "item"]);
+    },
+  },
+  drafts: {
+    from: asking("list_drafts", 14),
+    changed: ["draftList"],
+    check: (after) => {
+      expect(after.draftList?.[0]).toEqual({
+        room: "work/!b",
+        thread: null,
+        place: "",
+        account: "Work",
+        room_name: "Standup",
+        is_dm: false,
+        text: "half a thought",
+        shown: true,
+      });
+      expect(after.draftList?.map((draft) => draft.thread)).toEqual([null, "$root"]);
     },
   },
   notify: { changed: [], effects: [{ type: "notify", room: "work/!b", title: "Standup", body: "Amy: Lunch?" }] },

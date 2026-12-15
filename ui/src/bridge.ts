@@ -94,6 +94,7 @@ export const {
   foundEmoji,
   foundRooms,
   changelog,
+  draftList,
   linkPreviews,
   emojiGroups,
   formats,

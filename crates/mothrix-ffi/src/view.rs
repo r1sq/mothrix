@@ -22,7 +22,7 @@ use mothrix_core::{
     codeblock,
     composed::{self, Composed},
     config::{Config, Shown},
-    drafts::Drafts,
+    drafts::{DraftRow, Drafts},
     emoji,
     features::{self, Features},
     format::{self, Format},
@@ -268,7 +268,21 @@ pub enum Event {
         asked: u64,
         releases: Vec<ChangelogRelease>,
     },
+    /// Where something is written and not sent (answering `list_drafts`,
+    /// with its `asked`), in core's order ([`ClientState::draft_rows`],
+    /// as the terminal's `/drafts`): each draft's room, account, whether
+    /// it is a thread's, and its text, which a screen keeps back until
+    /// it is asked for.
+    Drafts {
+        asked: u64,
+        drafts: Cleaned<Vec<DraftRow>>,
+    },
 }
+
+// The account's label and the room's name are words from outside; the
+// text is the user's own, but may be pasted from anywhere and is drawn.
+// The place is core's wording.
+words!(DraftRow { account, room_name, text; room, thread, place, is_dm, shown });
 
 /// A release of the changelog.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -767,6 +781,19 @@ pub enum Action {
         #[serde(default)]
         asked: u64,
     },
+    /// Where something is written and not sent: answered with `drafts`.
+    ListDrafts {
+        #[serde(default)]
+        asked: u64,
+    },
+    /// Show the conversation a draft was written in: its room, and the
+    /// `thread` in it if it is one's. The message box gets the draft
+    /// with `opened`, as with every room or thread shown.
+    OpenDraft {
+        room: RoomKey,
+        #[serde(default)]
+        thread: Option<String>,
+    },
     PreviewLink {
         url: String,
     },
@@ -1126,6 +1153,8 @@ impl Action {
             | Self::FindEmoji { .. }
             | Self::FindRoom { .. }
             | Self::Changelog { .. }
+            | Self::ListDrafts { .. }
+            | Self::OpenDraft { .. }
             | Self::Mention { .. }
             | Self::AcceptInvitation { .. }
             | Self::Delete { .. }
@@ -2125,6 +2154,33 @@ impl View {
                     asked,
                     releases: changelog(),
                 });
+            }
+            // A view of the drafts kept: of the conversation shown what
+            // its message box told last (`Action::Draft`: when typing
+            // pauses, at once when emptied, and when the box goes), so
+            // the keys of the last half second may be missing from it.
+            Action::ListDrafts { asked } => {
+                self.events.push(Event::Drafts {
+                    asked,
+                    drafts: shown(self.state.draft_rows()),
+                });
+            }
+            Action::OpenDraft { room, thread } => {
+                // The room, unless it is open and a thread of it is
+                // asked for: opening the open room leads out of its
+                // thread, which is the way to the room's own draft.
+                let mut commands = Vec::new();
+                if self.state.open_room.as_ref() != Some(&room) || thread.is_none() {
+                    commands.extend(self.open(room.clone()));
+                }
+                // The thread, where the room did open (an invitation
+                // only asks).
+                if let Some(thread) = thread
+                    && self.state.open_room.as_ref() == Some(&room)
+                {
+                    commands.extend(self.open_thread(thread));
+                }
+                return commands;
             }
             Action::AcceptInvitation { room } => {
                 let opening = self.state.accept(&room);
@@ -3471,6 +3527,166 @@ mod tests {
     }
 
     #[test]
+    fn the_drafts_are_listed_and_each_opens_its_own_conversation_with_its_own_text() {
+        // Two accounts, each with a room called "Lunch".
+        let mut view = view();
+        view.tell(Update::Rooms(vec![
+            RoomEntry {
+                name: "Lunch".into(),
+                ..room("!a", 0)
+            },
+            RoomEntry {
+                name: "Lunch".into(),
+                ..room("work/!b", 1)
+            },
+        ]));
+        // Written as the screens tell it: each box says its text, with
+        // the conversation it is in.
+        let wrote = |view: &mut View, room: &str, thread: Option<&str>, text: &str| {
+            view.act_in(Action::Draft { text: text.into() }, &place(room, thread));
+        };
+        wrote(&mut view, "!a", Some("$one"), "to the first thread");
+        wrote(&mut view, "!a", Some("$two"), "to the second thread");
+        wrote(&mut view, "work/!b", None, "to the other Lunch");
+        wrote(&mut view, "!a", None, "/recover EsTc 1234");
+        view.take_events();
+
+        let listed = |view: &mut View| -> Vec<DraftRow> {
+            act(view, serde_json::json!({"type": "list_drafts", "asked": 3}));
+            let events = view.take_events();
+            let answer = events.iter().find_map(|event| match event {
+                Event::Drafts { asked: 3, drafts } => Some(drafts.to_vec()),
+                _ => None,
+            });
+            answer.unwrap_or_else(|| panic!("{events:?}"))
+        };
+        let rows = listed(&mut view);
+        let places: Vec<(&str, Option<&str>, &str, &str)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.room.as_str(),
+                    row.thread.as_deref(),
+                    row.account.as_str(),
+                    row.place.as_str(),
+                )
+            })
+            .collect();
+        // The recovery key is none of them.
+        assert_eq!(
+            places,
+            [
+                ("!a", Some("$one"), "default", "in a thread"),
+                ("!a", Some("$two"), "default", "in a thread"),
+                ("work/!b", None, "work", ""),
+            ]
+        );
+        assert!(
+            rows.iter()
+                .all(|row| row.room_name == "Lunch" && !row.shown)
+        );
+
+        // What the box is told with the conversation opened.
+        let draft_opened = |view: &mut View| -> (Option<RoomKey>, Option<String>, String) {
+            let events = view.take_events();
+            match opened_then(&events) {
+                Some((
+                    Event::Opened {
+                        room,
+                        thread,
+                        draft,
+                        ..
+                    },
+                    _,
+                )) => (room.clone(), thread.clone(), draft.clone()),
+                _ => panic!("{events:?}"),
+            }
+        };
+        // The second thread: its room, then the thread in it.
+        let commands = act(
+            &mut view,
+            serde_json::json!({"type": "open_draft", "room": "!a", "thread": "$two"}),
+        );
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::Open(room), Command::OpenThread { event_id }]
+                    if *room == "!a" && event_id == "$two"
+            ),
+            "{commands:?}"
+        );
+        assert_eq!(
+            draft_opened(&mut view),
+            (
+                Some("!a".into()),
+                Some("$two".into()),
+                "to the second thread".into()
+            )
+        );
+        // It is the one shown now.
+        let shown: Vec<bool> = listed(&mut view).iter().map(|row| row.shown).collect();
+        assert_eq!(shown, [false, true, false]);
+
+        // The other thread of the room that is open: only the thread.
+        let commands = act(
+            &mut view,
+            serde_json::json!({"type": "open_draft", "room": "!a", "thread": "$one"}),
+        );
+        assert!(
+            matches!(&commands[..], [Command::OpenThread { event_id }] if event_id == "$one"),
+            "{commands:?}"
+        );
+        assert_eq!(draft_opened(&mut view).2, "to the first thread");
+
+        // The room of the same name on the other account: its own text.
+        let commands = act(
+            &mut view,
+            serde_json::json!({"type": "open_draft", "room": "work/!b"}),
+        );
+        assert!(
+            matches!(&commands[..], [Command::Open(room)] if *room == "work/!b"),
+            "{commands:?}"
+        );
+        assert_eq!(
+            draft_opened(&mut view),
+            (Some("work/!b".into()), None, "to the other Lunch".into())
+        );
+        // Nothing was lost by going from one to the other.
+        assert_eq!(listed(&mut view).len(), 3);
+
+        // A room's own draft from inside its thread: out of the thread.
+        wrote(&mut view, "!a", None, "to the room");
+        act(
+            &mut view,
+            serde_json::json!({"type": "open_draft", "room": "!a", "thread": "$one"}),
+        );
+        view.take_events();
+        let commands = act(
+            &mut view,
+            serde_json::json!({"type": "open_draft", "room": "!a"}),
+        );
+        assert!(
+            matches!(&commands[..], [Command::CloseThread]),
+            "{commands:?}"
+        );
+        assert_eq!(
+            draft_opened(&mut view),
+            (Some("!a".into()), None, "to the room".into())
+        );
+
+        // Sent, left, signed out: gone from the list.
+        view.act(send("to the room"));
+        assert_eq!(listed(&mut view).len(), 3);
+        act(
+            &mut view,
+            serde_json::json!({"type": "leave", "room": "!a"}),
+        );
+        let left = listed(&mut view);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].text, "to the other Lunch");
+    }
+
+    #[test]
     fn a_room_left_takes_its_drafts_and_its_threads_from_the_file() {
         let mut view = view_with_drafts(drafts_of(&[
             ("!a", "to the room"),
@@ -3952,6 +4168,9 @@ mod tests {
             ..RoomDetails::default()
         }));
         view.tell(Update::Notice(words()));
+        // A draft pasted from somewhere, in a thread that is not shown.
+        view.state.drafts.keep(&"!a".into(), Some("$t"), HOSTILE);
+        view.act(Action::ListDrafts { asked: 1 });
         view.tell(Update::SearchResults {
             nth: 0,
             query: "lunch".into(),
@@ -3997,6 +4216,7 @@ mod tests {
             "room_details",
             "notice",
             "search_results",
+            "drafts",
             "media_kept",
             "sign_in",
             "problems",
@@ -5598,6 +5818,31 @@ mod tests {
                 query: "st".into(),
                 rooms: vec!["work/!b".into()],
             },
+            Event::Drafts {
+                asked: 14,
+                drafts: shown(vec![
+                    DraftRow {
+                        room: "work/!b".into(),
+                        thread: None,
+                        place: String::new(),
+                        account: "Work".into(),
+                        room_name: "Standup".into(),
+                        is_dm: false,
+                        text: "half a thought".into(),
+                        shown: true,
+                    },
+                    DraftRow {
+                        room: "work/!b".into(),
+                        thread: Some("$root".into()),
+                        place: "in a thread".into(),
+                        account: "Work".into(),
+                        room_name: "Standup".into(),
+                        is_dm: false,
+                        text: "and\nanother".into(),
+                        shown: false,
+                    },
+                ]),
+            },
             Event::Changelog {
                 asked: 13,
                 releases: vec![ChangelogRelease {
@@ -5619,7 +5864,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 34;
+        const KINDS: usize = 35;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -5655,6 +5900,7 @@ mod tests {
             Event::FoundRooms { .. } => 31,
             Event::Changelog { .. } => 32,
             Event::NextUnread { .. } => 33,
+            Event::Drafts { .. } => 34,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -7473,6 +7719,11 @@ mod tests {
             serde_json::json!({"type": "find_room", "asked": 22, "query": "a"}),
         );
         assert_eq!(answered(&mut view, "found_rooms"), [22]);
+        act(
+            &mut view,
+            serde_json::json!({"type": "list_drafts", "asked": 24}),
+        );
+        assert_eq!(answered(&mut view, "drafts"), [24]);
 
         // The same words here, then in all chats: the room's late answer
         // answers no question asked now.

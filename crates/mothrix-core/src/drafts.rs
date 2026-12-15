@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{composed::Composed, room_key::RoomKey};
+use crate::{client_state::ClientState, composed::Composed, room_key::RoomKey};
 
 /// Whether `text` may be kept as a draft: something is written, and it
 /// is no command with a secret in it (`/recover` and the recovery key),
@@ -36,6 +36,14 @@ fn key(room: &RoomKey, thread: Option<&str>) -> String {
 /// The room a draft's key is of.
 fn room_of(key: &str) -> RoomKey {
     RoomKey::from(key.split_once('|').map_or(key, |(room, _)| room))
+}
+
+/// The room and the thread a draft's key is of.
+fn conversation_of(key: &str) -> (RoomKey, Option<&str>) {
+    match key.split_once('|') {
+        Some((room, thread)) => (RoomKey::from(room), Some(thread)),
+        None => (RoomKey::from(key), None),
+    }
 }
 
 /// What was written and not sent, by conversation.
@@ -116,12 +124,109 @@ impl Drafts {
         self.0.extend(other.0);
     }
 
+    /// Every draft: its room, its thread if it is one's, and its text.
+    pub fn iter(&self) -> impl Iterator<Item = (RoomKey, Option<&str>, &str)> {
+        self.0.iter().map(|(key, text)| {
+            let (room, thread) = conversation_of(key);
+            (room, thread, text.as_str())
+        })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+}
+
+/// One unfinished draft as a list of them shows it (the terminal's
+/// `/drafts`, the screens' "Drafts" page): where it was written, and
+/// what. A front end shows the place and keeps the text back until it is
+/// asked for: the list is also looked at with someone beside one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DraftRow {
+    /// The room it was written in (its key).
+    pub room: RoomKey,
+    /// The thread of that room it was written in (its first message's
+    /// id), if in one.
+    pub thread: Option<String>,
+    /// Where in the room, in words; empty for the room's own
+    /// conversation. Of a thread only that it is one: what it is about
+    /// is its first message, which is known only while it is shown.
+    pub place: String,
+    /// The label of the room's account where there are several, else
+    /// empty: a room's name alone says whose it is then.
+    pub account: String,
+    /// The room's name, as the room list has it.
+    pub room_name: String,
+    pub is_dm: bool,
+    /// What was written.
+    pub text: String,
+    /// It is the draft of the conversation shown now.
+    pub shown: bool,
+}
+
+impl ClientState {
+    /// The unfinished drafts, for a list to choose one from: a view of
+    /// [`ClientState::drafts`], so what may not be kept ([`keepable`]: a
+    /// `/recover` line) is never among them, and a draft sent, emptied,
+    /// or gone with its room or account ([`ClientState::leave`],
+    /// [`ClientState::forget_profile`]) is not either. Only those of the
+    /// rooms listed now: a draft of an account that does not run here
+    /// stays kept and cannot be opened.
+    ///
+    /// By the rooms' names, a room's own draft before its threads'; rooms
+    /// of one name by account, as the accounts are ordered. (Not in the
+    /// room list's order: that leaves out what is folded or not in the
+    /// view shown, and a draft is looked for by where it was written.)
+    ///
+    /// Of the conversation shown this lists what `drafts` holds, so a
+    /// front end tells it the message box's text first (the terminal
+    /// when the list is opened; the screens tell it as it is typed).
+    pub fn draft_rows(&self) -> Vec<DraftRow> {
+        let several = self.accounts.len() > 1;
+        let mut rows: Vec<(String, usize, DraftRow)> = self
+            .drafts
+            .iter()
+            .filter_map(|(room, thread, text)| {
+                let entry = self.rooms.iter().find(|entry| entry.id == room)?;
+                let account = self
+                    .accounts
+                    .get(entry.account)
+                    .filter(|_| several)
+                    .map(|account| account.label.clone())
+                    .unwrap_or_default();
+                let shown =
+                    self.open_room.as_ref() == Some(&room) && self.open_thread.as_deref() == thread;
+                let place = match thread {
+                    None => "",
+                    Some(crate::matrix::PINNED_VIEW) => "among the pinned messages",
+                    Some(_) => "in a thread",
+                };
+                let row = DraftRow {
+                    room,
+                    thread: thread.map(str::to_owned),
+                    place: place.to_owned(),
+                    account,
+                    room_name: entry.name.clone(),
+                    is_dm: entry.is_dm,
+                    text: text.to_owned(),
+                    shown,
+                };
+                Some((crate::fold::fold(&entry.name), entry.account, row))
+            })
+            .collect();
+        rows.sort_by(|(name, account, row), (other_name, other_account, other)| {
+            (name, account, &row.room, &row.thread).cmp(&(
+                other_name,
+                other_account,
+                &other.room,
+                &other.thread,
+            ))
+        });
+        rows.into_iter().map(|(_, _, row)| row).collect()
     }
 }
 
@@ -255,5 +360,136 @@ mod tests {
             Some("newer")
         );
         assert_eq!(drafts.get(&RoomKey::from("!c"), None), Some("another"));
+    }
+
+    use crate::{accounts::Account, matrix::SyncStatus, model::RoomEntry};
+
+    fn account(profile: &str, label: &str) -> Account {
+        Account {
+            profile: profile.into(),
+            label: label.into(),
+            user_id: format!("@me:{profile}"),
+            own_name: None,
+            sync: SyncStatus::Online,
+            verified: None,
+            iserv: false,
+        }
+    }
+
+    fn room(id: &str, name: &str, account: usize) -> RoomEntry {
+        RoomEntry {
+            id: id.into(),
+            name: name.into(),
+            account,
+            ..RoomEntry::default()
+        }
+    }
+
+    /// Two accounts, each with a room "Lunch"; the first also has "Ärger".
+    fn state() -> ClientState {
+        let mut state = ClientState::new(vec![account("default", "home"), account("work", "Work")]);
+        state.rooms = vec![
+            room("!z", "Lunch", 0),
+            room("!a", "Ärger", 0),
+            room("work/!z", "Lunch", 1),
+        ];
+        state
+    }
+
+    /// The rows as (room, thread, account, text).
+    fn listed(state: &ClientState) -> Vec<(String, Option<String>, String, String)> {
+        state
+            .draft_rows()
+            .into_iter()
+            .map(|row| (row.room.to_string(), row.thread, row.account, row.text))
+            .collect()
+    }
+
+    #[test]
+    fn the_drafts_are_listed_by_room_name_each_with_its_place_and_its_own_text() {
+        let mut state = state();
+        let lunch = RoomKey::from("!z");
+        state.drafts.keep(&lunch, Some("$two"), "second thread");
+        state.drafts.keep(&lunch, Some("$one"), "first thread");
+        state.drafts.keep(&lunch, None, "the room");
+        state
+            .drafts
+            .keep(&RoomKey::from("work/!z"), None, "the other Lunch");
+        state.drafts.keep(&RoomKey::from("!a"), None, "anger");
+        // A room that is not listed (its account does not run here).
+        state.drafts.keep(&RoomKey::from("old/!q"), None, "kept");
+        let row = |room: &str, thread: Option<&str>, account: &str, text: &str| {
+            (
+                room.to_owned(),
+                thread.map(str::to_owned),
+                account.to_owned(),
+                text.to_owned(),
+            )
+        };
+        assert_eq!(
+            listed(&state),
+            [
+                row("!a", None, "home", "anger"),
+                row("!z", None, "home", "the room"),
+                row("!z", Some("$one"), "home", "first thread"),
+                row("!z", Some("$two"), "home", "second thread"),
+                row("work/!z", None, "Work", "the other Lunch"),
+            ]
+        );
+        assert!(state.draft_rows().iter().all(|row| !row.shown));
+        assert_eq!(state.draft_rows()[1].room_name, "Lunch");
+        let places: Vec<String> = state
+            .draft_rows()
+            .into_iter()
+            .map(|row| row.place)
+            .collect();
+        assert_eq!(places, ["", "", "in a thread", "in a thread", ""]);
+
+        // The conversation shown is said: the thread, not its room.
+        state.open(&lunch);
+        state.enter_thread("$two");
+        let shown: Vec<bool> = state.draft_rows().iter().map(|row| row.shown).collect();
+        assert_eq!(shown, [false, false, false, true, false]);
+
+        // One account: its label says nothing.
+        let mut alone = ClientState::new(vec![account("default", "home")]);
+        alone.rooms = vec![room("!z", "Lunch", 0)];
+        alone.drafts.keep(&lunch, None, "the room");
+        assert_eq!(listed(&alone), [row("!z", None, "", "the room")]);
+    }
+
+    #[test]
+    fn a_secret_is_never_listed_and_a_draft_goes_from_the_list_with_what_it_was_of() {
+        let mut state = state();
+        let lunch = RoomKey::from("!z");
+        // A recovery key typed over a draft: neither is listed.
+        state.drafts.keep(&lunch, None, "/rec");
+        state.drafts.keep(&lunch, None, "/recover EsTc 1234");
+        state
+            .drafts
+            .keep(&lunch, Some("$one"), "  /Recover EsTc 1234");
+        assert_eq!(state.draft_rows(), []);
+        // Nor one a file of an older build held.
+        state.drafts = serde_json::from_str(r#"{"!z": "/recover EsTc", "!a": "anger"}"#).unwrap();
+        assert_eq!(listed(&state).len(), 1);
+
+        state.drafts.keep(&lunch, None, "the room");
+        state.drafts.keep(&lunch, Some("$one"), "a thread");
+        state
+            .drafts
+            .keep(&RoomKey::from("work/!z"), None, "the other Lunch");
+        assert_eq!(listed(&state).len(), 4);
+        // Sent (cleared): gone.
+        state.drafts.clear(&lunch, Some("$one"));
+        assert_eq!(listed(&state).len(), 3);
+        // The room left: its drafts go, the other account's of the same
+        // name stays.
+        state.leave(&lunch);
+        let left: Vec<String> = listed(&state).into_iter().map(|row| row.3).collect();
+        assert_eq!(left, ["anger", "the other Lunch"]);
+        // The account removed.
+        state.forget_profile("work");
+        let left: Vec<String> = listed(&state).into_iter().map(|row| row.3).collect();
+        assert_eq!(left, ["anger"]);
     }
 }

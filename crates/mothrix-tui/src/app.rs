@@ -26,6 +26,7 @@ use mothrix_core::{theme::Palette, theme_choice::ThemeChoice};
 mod accounts;
 mod actions;
 mod dialogs;
+mod drafts_dialog;
 mod edit_history;
 mod effects;
 mod emoji_picker;
@@ -67,6 +68,7 @@ pub use dialogs::{
     RoomMenu, RoomMenuItem, Search, SectionEdit, SectionManager, SectionPicker, SectionRow,
 };
 
+pub use drafts_dialog::DraftsDialog;
 pub use format_menu::FormatMenu;
 pub use help::{Help, HelpLine};
 pub use keys_dialog::{KeysDialog, Listening};
@@ -94,7 +96,7 @@ pub enum Focus {
 /// Two clicks on a message within this are a double-click.
 const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
 
-pub const COMMANDS: [(&str, &str, bool); 23] = [
+pub const COMMANDS: [(&str, &str, bool); 24] = [
     ("me", "<action>  say what you are doing", true),
     (
         "poll",
@@ -108,6 +110,7 @@ pub const COMMANDS: [(&str, &str, bool); 23] = [
     ),
     ("paste", "send the picture on the clipboard", false),
     ("search", "[words]  search messages", true),
+    ("drafts", "where something is written and not sent", false),
     ("settings", "open the settings", false),
     ("help", "every key and command", false),
     ("accounts", "add, rename or sign out accounts", false),
@@ -310,6 +313,10 @@ pub enum HitAction {
     Border(Border),
     /// Forward the chosen message to this room.
     ForwardTo(RoomKey),
+    /// Open the conversation this draft was written in.
+    OpenDraft(Conversation),
+    /// Show what was written in the drafts listed, or only where again.
+    DraftTexts,
     /// Change this setting.
     Setting(Setting),
     OpenSearch,
@@ -2207,6 +2214,7 @@ impl App {
             "help" => self.toggle_help(),
             "update" => self.update_command(),
             "accounts" => self.open_accounts(),
+            "drafts" => self.open_drafts(),
             "search" => {
                 self.open_search(argument.trim());
                 if !argument.trim().is_empty() {
@@ -2584,6 +2592,8 @@ impl App {
                 commands,
             ),
             HitAction::ForwardTo(room) => self.forward_to(room, commands),
+            HitAction::OpenDraft(of) => self.open_draft(of, commands),
+            HitAction::DraftTexts => self.drafts_show_texts(),
             HitAction::Setting(setting) => {
                 if let Some(settings) = self.overlays.get_mut::<SettingsDialog>() {
                     settings.cursor = setting.index();
