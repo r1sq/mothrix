@@ -3,6 +3,14 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.26.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Added
+
+- A reminder can be set for a date and time of your own, and put to another one the same way. In the terminal the list of times has "Another time…": type it there, as `15:30`, `24.12. 15:30`, `2026-12-24 15:30`, `tomorrow 8:00` or `friday` (a day alone means 9:00, a time alone today, or tomorrow when it has passed). What mothrix read is shown under it before you take it, and a time that has passed or does not exist is not taken. In the desktop GUI and the iPhone app the page "Remind me" has the same field, and "Pick a date and time…" opens a calendar with a time.
+
 ## 0.25.1
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
