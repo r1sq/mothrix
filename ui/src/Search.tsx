@@ -4,12 +4,26 @@
 // room, scrolled to it (Rust's `show_hit`, then `reveal`). Above them the
 // chats whose name has what is typed, as "Find a room" finds them (also
 // those the unread view leaves out), found as it is typed. Until
-// something is typed, the ways to the drafts (`Drafts.tsx`) and to the
-// open polls that wait for a vote (`OpenPolls.tsx`) are there.
+// something is typed, the ways to the drafts (`Drafts.tsx`), to the
+// open polls that wait for a vote (`OpenPolls.tsx`) and to the reminders
+// (`Reminders.tsx`) are there.
 
 import { computed, effect, List, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
-import { accounts, act, apply, ask, foundRooms, onDesktop, openRoom, room as roomOf, rooms, searchHits, type Room } from "./bridge";
+import {
+  accounts,
+  act,
+  apply,
+  ask,
+  foundRooms,
+  onDesktop,
+  openRoom,
+  remindersDue,
+  room as roomOf,
+  rooms,
+  searchHits,
+  type Room,
+} from "./bridge";
 import { Page } from "./Page";
 import { when } from "./format";
 import { header } from "./theme";
@@ -78,7 +92,12 @@ export function FindRoom(props: { onDone: () => void }) {
 /** How many chats found by name the search page lists above the messages. */
 const CHATS_FOUND = 6;
 
-export function SearchPage(props: { everywhere: boolean; onDrafts?: () => void; onPolls?: () => void }) {
+export function SearchPage(props: {
+  everywhere: boolean;
+  onDrafts?: () => void;
+  onPolls?: () => void;
+  onReminders?: () => void;
+}) {
   const everywhere = signal(props.everywhere || !openRoom());
   const query = signal("");
   effect(() => {
@@ -179,6 +198,9 @@ export function SearchPage(props: { everywhere: boolean; onDrafts?: () => void; 
   const drafts = () => way("to-drafts", props.onDrafts, "Drafts", "written and not sent");
   // So are the polls one has not voted in.
   const polls = () => way("to-polls", props.onPolls, "Open polls", "waiting for your vote");
+  // And the messages one asked to be reminded of: how many are due.
+  const reminders = () =>
+    way("to-reminders", props.onReminders, "Reminders", remindersDue() ? `${remindersDue()} due` : "messages to come back to");
   const hits = (
     <List
       // From the bottom up on the iPhone: the first hit is the lowest.
@@ -222,6 +244,7 @@ export function SearchPage(props: { everywhere: boolean; onDrafts?: () => void; 
           {() => (chats().length && searchHits()?.hits.length ? heading("Messages", "pt-2") : null)}
           {hits}
           {found}
+          {reminders}
           {polls}
           {drafts}
           <View class="pb-[env(safe-area-inset-bottom)]">{field}</View>
@@ -231,6 +254,7 @@ export function SearchPage(props: { everywhere: boolean; onDrafts?: () => void; 
           {field}
           {drafts}
           {polls}
+          {reminders}
           {found}
           {hits}
         </View>

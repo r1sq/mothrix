@@ -277,6 +277,7 @@ fn draw_overlays(frame: &mut Frame, app: &mut App, area: Rect) {
             Overlay::EditHistory(dialog) => draw_edit_history(frame, app, area, &dialog),
             Overlay::Drafts(dialog) => draw_drafts(frame, app, area, &dialog),
             Overlay::Polls(dialog) => draw_polls(frame, app, area, &dialog),
+            Overlay::Reminders(dialog) => draw_reminders(frame, app, area, &dialog),
         }
     }
 }
@@ -2992,6 +2993,167 @@ fn draw_drafts(frame: &mut Frame, app: &mut App, area: Rect, drafts: &crate::app
             .intersection(foot),
             action: HitAction::DraftTexts,
         });
+    }
+}
+
+/// The reminders dialog: the messages to come back to, each with its
+/// room (and account), whether it was in a thread and when it is due,
+/// the due ones first; or, while one is asked for, the times offered.
+fn draw_reminders(
+    frame: &mut Frame,
+    app: &mut App,
+    area: Rect,
+    reminders: &crate::app::RemindersDialog,
+) {
+    let theme = app.theme;
+    if let Some(choosing) = &reminders.choosing {
+        let height = rows_for(choosing.choices.len(), 5).min(area.height.saturating_sub(2));
+        let title = match choosing.alone {
+            true => "Remind me",
+            false => "Remind me at another time",
+        };
+        let Some(inner) = dialog(frame, app, area, title, 52, height) else {
+            return;
+        };
+        // Enter takes the time under the cursor: all of them are to be
+        // seen first.
+        if (inner.height as usize) < choosing.choices.len() + 3 {
+            unseen(frame, app, area);
+        }
+        for (index, choice) in choosing.choices.iter().enumerate() {
+            let row = line_at(inner, 1 + index as u16);
+            let on = index == choosing.cursor;
+            let style = match on {
+                true => Style::new().bg(theme.selection_bg).fg(theme.selection_fg),
+                false => Style::new().fg(theme.fg),
+            };
+            let beside = match on {
+                true => style,
+                false => Style::new().fg(theme.dim),
+            };
+            let spans = vec![
+                Span::styled(format!(" {} {}", index + 1, choice.label), style),
+                Span::styled(format!("  {}", choice.when), beside),
+            ];
+            put(frame, Paragraph::new(Line::from(spans)).style(style), row);
+            app.hits.push(Hit {
+                rect: row,
+                action: HitAction::ReminderTime(index),
+            });
+        }
+        put(
+            frame,
+            Paragraph::new(Span::styled(
+                " ↑↓ choose · Enter take · Esc back",
+                Style::new().fg(theme.dim),
+            )),
+            line_at(inner, inner.height.saturating_sub(1)),
+        );
+        return;
+    }
+    let rows = app.reminder_rows();
+    let height = rows_for(rows.len(), 5)
+        .min(area.height.saturating_sub(2))
+        .max(8);
+    let Some(inner) = dialog(frame, app, area, "Reminders", 72, height) else {
+        return;
+    };
+    let shown = inner.height.saturating_sub(3) as usize;
+    // The keys are for the reminder under the cursor: not one of a list
+    // without a line.
+    if shown == 0 && !rows.is_empty() {
+        unseen(frame, app, area);
+    }
+    let cursor = app.reminders_cursor();
+    let first = cursor.unwrap_or(0).saturating_sub(shown.saturating_sub(1));
+    let width = (inner.width as usize).saturating_sub(4);
+    for (offset, (index, reminder)) in rows.iter().enumerate().skip(first).take(shown).enumerate() {
+        let row = line_at(inner, 1 + offset as u16);
+        let on = Some(index) == cursor;
+        let style = match on {
+            true => Style::new().bg(theme.selection_bg).fg(theme.selection_fg),
+            false => Style::new().fg(theme.fg),
+        };
+        let beside = match on {
+            true => style,
+            false => Style::new().fg(theme.dim),
+        };
+        // When it is due stands out once its time has come.
+        let when = match (on, reminder.due) {
+            (true, _) => style,
+            (false, true) => Style::new().fg(theme.unread),
+            (false, false) => Style::new().fg(theme.dim),
+        };
+        // Whose room, where in it, and why it cannot be gone to.
+        let mut place = String::new();
+        for part in [&reminder.account, &reminder.place, &reminder.gone] {
+            if !part.is_empty() {
+                place.push_str(" · ");
+                place.push_str(part);
+            }
+        }
+        let icon = if reminder.is_dm { "@" } else { "#" };
+        // A room that is not listed has no name to show.
+        let named = match reminder.room_name.is_empty() {
+            true => "a chat",
+            false => reminder.room_name.as_str(),
+        };
+        let due = format!("  {}", reminder.when);
+        let name = fit(
+            named,
+            width.saturating_sub(place.width() + due.width()).max(8),
+        );
+        let mut spans = vec![
+            Span::styled(format!(" {icon} {name}"), style),
+            Span::styled(place.clone(), beside),
+            Span::styled(due.clone(), when),
+        ];
+        // The message's words, where it happens to be loaded.
+        let used = name.width() + place.width() + due.width() + 2;
+        let text = fit(&reminder.text, width.saturating_sub(used));
+        if !text.is_empty() {
+            spans.push(Span::styled(format!("  {text}"), beside));
+        }
+        put(frame, Paragraph::new(Line::from(spans)).style(style), row);
+        app.hits.push(Hit {
+            rect: row,
+            action: HitAction::Reminder {
+                room: reminder.room.clone(),
+                event_id: reminder.event_id.clone(),
+            },
+        });
+    }
+    if rows.is_empty() {
+        put(
+            frame,
+            Paragraph::new(Span::styled(" No reminders", Style::new().fg(theme.dim))),
+            line_at(inner, 1),
+        );
+    }
+    let (dismiss, again) = ("d dismiss", "r another time");
+    let hint = format!(" ↑↓ choose · Enter open · {dismiss} · {again} · Esc close");
+    let foot = line_at(inner, inner.height.saturating_sub(1));
+    put(
+        frame,
+        Paragraph::new(Span::styled(hint.clone(), Style::new().fg(theme.dim))),
+        foot,
+    );
+    // The words for the reminder under the cursor can be clicked.
+    for (words, action) in [
+        (dismiss, HitAction::DismissReminder),
+        (again, HitAction::RescheduleReminder),
+    ] {
+        if let Some(at) = hint.find(words) {
+            app.hits.push(Hit {
+                rect: Rect {
+                    x: foot.x.saturating_add(hint[..at].width() as u16),
+                    width: (words.width() as u16).min(foot.width),
+                    ..foot
+                }
+                .intersection(foot),
+                action,
+            });
+        }
     }
 }
 
@@ -6185,6 +6347,140 @@ mod tests {
                 .is_empty()
         );
         assert!(app.overlays.is_open::<crate::app::DraftsDialog>());
+    }
+
+    #[test]
+    fn a_reminder_is_made_from_a_message_listed_with_its_place_and_time_and_clicked_open() {
+        use crate::reminders::Clock;
+        use chrono::TimeZone as _;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        // A Tuesday afternoon, 14:20.
+        let now = chrono::FixedOffset::east_opt(3600)
+            .unwrap()
+            .with_ymd_and_hms(2026, 12, 15, 14, 20, 0)
+            .unwrap();
+        app.clock = Clock::At(now);
+        open_lunch(&mut app);
+        let lunch = RoomKey::from("!lunch");
+
+        // The selected message offers it; the times are core's.
+        let screen = render_to_text(&mut app, 130, 34);
+        click(&mut app, "Pizza it is", &screen);
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(click(&mut app, "Remind me", &screen).is_empty());
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains(" Remind me "), "{screen}");
+        assert!(screen.contains("1 In an hour  today 15:20"), "{screen}");
+        assert!(screen.contains("2 Later today  today 17:00"), "{screen}");
+        assert!(
+            screen.contains("3 Tomorrow morning  tomorrow 9:00"),
+            "{screen}"
+        );
+        assert!(screen.contains("4 Next week  Mon 9:00"), "{screen}");
+        assert!(click(&mut app, "Tomorrow morning", &screen).is_empty());
+        assert!(app.overlays.is_empty());
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains("Reminder: tomorrow 9:00."), "{screen}");
+        assert_eq!(
+            app.state
+                .reminders
+                .get(&lunch, "$3")
+                .map(|kept| kept.thread.clone()),
+            Some(None)
+        );
+
+        // Others: one due in another room, one made in a thread, and
+        // one of an account that does not run here.
+        let secs = now.timestamp();
+        app.state
+            .reminders
+            .set(&"!dev".into(), None, "$d", secs - 20 * 60, 1);
+        app.state
+            .reminders
+            .set(&"!amy".into(), Some("$root"), "$t", secs + 3600, 1);
+        app.state
+            .reminders
+            .set(&"old/!q".into(), None, "$o", secs - 3600, 1);
+        app.focus = Focus::Composer;
+        app.composer.set("/reminders");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains(" Reminders "), "{screen}");
+        // The due ones first; no room's name where it is not listed.
+        let at = |words: &str| {
+            screen
+                .find(words)
+                .unwrap_or_else(|| panic!("{words}: {screen}"))
+        };
+        let rows = [
+            at("# a chat · its account is not signed in here  due since 13:20"),
+            at("# Dev Chat  due since 14:00"),
+            at("@ Amy Winter · in a thread  today 15:20"),
+            // The message of the conversation shown is loaded: its words.
+            at("# Lunch Club  tomorrow 9:00  Pizza it is"),
+        ];
+        assert!(rows.is_sorted(), "{screen}");
+
+        // A click puts the cursor on a row, a second one goes there.
+        assert!(click(&mut app, "Dev Chat  due since", &screen).is_empty());
+        assert_eq!(app.reminders_cursor(), Some(1));
+        assert!(app.overlays.is_open::<crate::app::RemindersDialog>());
+        let commands = click(&mut app, "Dev Chat  due since", &screen);
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::Open(room), Command::Reveal { event_id, .. }]
+                    if *room == "!dev" && event_id == "$d"
+            ),
+            "{commands:?}"
+        );
+        assert!(app.overlays.is_empty());
+
+        // The one that cannot be gone to: clicked twice, it opens
+        // nothing and says why; its words under the list dismiss it.
+        app.composer.set("/reminders");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(click(&mut app, "# a chat", &screen).is_empty());
+        assert!(app.overlays.is_open::<crate::app::RemindersDialog>());
+        assert_eq!(
+            app.state.open_room.as_ref().map(RoomKey::as_str),
+            Some("!dev")
+        );
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(
+            screen.contains("Not opened: its account is not signed in here."),
+            "{screen}"
+        );
+        click(&mut app, "d dismiss", &screen);
+        assert_eq!(app.state.reminders.get(&"old/!q".into(), "$o"), None);
+        let screen = render_to_text(&mut app, 130, 34);
+        // With it goes the line that said why it did not open.
+        assert!(!screen.contains("not signed in"), "{screen}");
+
+        // Another time for the one now under the cursor (Dev Chat's).
+        click(&mut app, "r another time", &screen);
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains(" Remind me at another time "), "{screen}");
+        click(&mut app, "Next week", &screen);
+        let screen = render_to_text(&mut app, 130, 34);
+        assert!(screen.contains("# Dev Chat  Mon 9:00"), "{screen}");
+        assert!(app.overlays.is_open::<crate::app::RemindersDialog>());
+    }
+
+    #[test]
+    fn a_terminal_too_low_for_the_times_takes_none_of_them() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample();
+        open_lunch(&mut app);
+        app.remind_of("$3".into());
+        let screen = render_to_text(&mut app, 100, 6);
+        assert!(app.overlay_unseen, "{screen}");
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter)));
+        assert!(app.state.reminders.is_empty());
+        app.on_event(Event::Key(KeyEvent::from(KeyCode::Esc)));
+        assert!(app.overlays.is_empty());
     }
 
     #[test]

@@ -298,6 +298,16 @@ function menuOf(m: Message, favourites: readonly string[]): Entry[] {
       does: { type: "page", page: { name: "forward", event_id: m.event_id } },
     },
   ]);
+  // When is asked on a page of its own: the times offered are Rust's.
+  offer("remind", () => [
+    {
+      id: "remind",
+      label: "Remind me…",
+      icon: "bell",
+      for: "remind",
+      does: { type: "page", page: { name: "remind", event_id: m.event_id } },
+    },
+  ]);
   offer("thread", () => [
     {
       id: "thread",

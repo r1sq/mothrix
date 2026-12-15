@@ -32,3 +32,4 @@ uniffi = { version = "0.33", features = ["cli"] }
 
 [dev-dependencies]
 toml.workspace = true
+chrono.workspace = true

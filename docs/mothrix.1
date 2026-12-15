@@ -238,6 +238,10 @@ lists the rooms and threads where something is written and not sent;
 .B /polls
 lists the open polls you have not voted in, among what this device has
 loaded;
+.B /reminders
+lists the messages you asked to be reminded of
+.RB ( m
+on a selected message), the due ones first;
 .B /catchup
 .RI [ name ]
 goes once through the chats that are unread right now in one account or
@@ -269,7 +273,8 @@ Readable only by you.
 One folder per account: session, encryption keys, log.
 .TP
 .I ~/.local/share/mothrix/state.json
-The room open last time and unsent drafts.
+The room open last time, unsent drafts and the reminders (which
+message and when, none of its words).
 .TP
 .I ~/.cache/mothrix/
 Attachments you opened and pictures you pasted, for a day.

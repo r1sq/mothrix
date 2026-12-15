@@ -67,6 +67,7 @@ impl App {
         offer(can.thread, A::Thread, Act::Thread, "Thread");
         offer(can.history, A::History, Act::Edits, "Edits");
         offer(can.quoted, A::Quoted, Act::Quoted, "Quoted");
+        offer(can.remind, A::Remind, Act::Remind, "Remind me");
         offer(can.vote, A::Vote, Act::Vote, "Vote");
         offer(can.end_poll, A::EndPoll, Act::EndPoll, "End poll");
         actions
@@ -128,12 +129,23 @@ mod tests {
     #[test]
     fn each_kind_of_message_offers_what_works_on_it() {
         let mut app = App::new(theme::THEMES[0], "@me:x".into());
-        assert_eq!(keys(&app, &item(ItemKind::Text, "hi")), "racvpft");
+        assert_eq!(keys(&app, &item(ItemKind::Text, "hi")), "racvpftm");
         let mut own = item(ItemKind::Text, "see https://x.example\n```\ncode\n```");
         own.can_edit = true;
         own.can_delete = true;
-        assert_eq!(keys(&app, &own), "raedocvypft");
-        assert_eq!(keys(&app, &item(ItemKind::Media, "a.png")), "raocpft");
+        assert_eq!(keys(&app, &own), "raedocvypftm");
+        assert_eq!(keys(&app, &item(ItemKind::Media, "a.png")), "raocpftm");
+        // A reminder needs a message the server knows: not one on its
+        // way, nor one that was not sent.
+        let mut pending = item(ItemKind::Text, "hi");
+        pending.pending = true;
+        assert_eq!(keys(&app, &pending), "racvpft");
+        let mut failed = item(ItemKind::Text, "hi");
+        failed.failed = true;
+        assert!(!keys(&app, &failed).contains('m'));
+        let mut local = item(ItemKind::Text, "hi");
+        local.event_id = String::new();
+        assert!(!keys(&app, &local).contains('m'));
         assert_eq!(keys(&app, &item(ItemKind::Redacted, "")), "");
         // Polls cannot be forwarded, so it is not offered.
         let poll = item(ItemKind::Poll(Poll::default()), "Lunch?");

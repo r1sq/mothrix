@@ -19,6 +19,8 @@ export type Page =
   | { name: "drafts" }
   // The open polls that wait for a vote (from the search page).
   | { name: "polls" }
+  // The messages one asked to be reminded of (from the search page).
+  | { name: "reminders" }
   // What each release brought (the settings' About).
   | { name: "changes" }
   | Subpage;

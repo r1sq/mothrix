@@ -82,6 +82,10 @@ export type Subpage =
   | { name: "emoji"; event_id?: string; asked?: number }
   | { name: "poll" }
   | { name: "edits"; event_id: string }
+  // When to be reminded of `event_id`: a message of the conversation
+  // shown, or, with `room`, the reminder that message of it has already
+  // (from the list of them).
+  | { name: "remind"; event_id: string; room?: string }
   | { name: "text"; body: string };
 
 /** How each conversation there is goes to its newest message, by its

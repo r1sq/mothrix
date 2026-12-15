@@ -69,6 +69,9 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   changelog: ["asked", "releases"],
   drafts: ["asked", "drafts"],
   open_polls: ["asked", "polls", "waiting", "scope", "empty"],
+  remind_choices: ["asked", "choices"],
+  reminders: ["asked", "reminders"],
+  reminders_due: ["due"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
   raise: [],
   about: ["version", "source"],
@@ -82,7 +85,7 @@ const ENGINE_ONLY = ["release", "raise", "about"];
  * each must be there (Rust may send more). */
 const SNAPSHOT: (keyof Snapshot)[] = [
   "accounts", "rooms", "lines", "open_room", "thread", "pinned", "next_unread", "catch_up", "items", "pictures", "avatars",
-  "link_previews", "settings", "verify", "sign_in", "problems", "favourites", "emoji", "formats", "draft",
+  "link_previews", "settings", "verify", "sign_in", "problems", "favourites", "emoji", "formats", "draft", "reminders_due",
 ];
 const MESSAGE: (keyof Message)[] = [
   "key", "event_id", "sender_id", "sender_name", "sender_color", "ts_ms", "kind", "body", "copy", "as_typed", "code",
@@ -122,6 +125,8 @@ const QUESTION_OF: Partial<Record<Event["type"], Asking>> = {
   changelog: "changelog",
   drafts: "list_drafts",
   open_polls: "open_polls",
+  remind_choices: "remind_choices",
+  reminders: "list_reminders",
   formatted: "format",
   checked: "check",
   mentions: "mention",
@@ -476,6 +481,39 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
       expect(after.openPolls?.empty).toContain("No open poll waits");
     },
   },
+  remind_choices: {
+    from: asking("remind_choices", 16),
+    changed: ["remindChoices"],
+    check: (after) => {
+      expect(after.remindChoices?.map((choice) => [choice.key, choice.label, choice.when])).toEqual([
+        ["hour", "In an hour", "today 15:20"],
+        ["tomorrow", "Tomorrow morning", "tomorrow 9:00"],
+      ]);
+    },
+  },
+  reminders: {
+    from: asking("list_reminders", 17),
+    changed: ["reminderList"],
+    check: (after) => {
+      expect(after.reminderList?.[1]).toEqual({
+        room: "work/!b",
+        thread: "$root",
+        event_id: "$later",
+        account: "Work",
+        room_name: "Standup",
+        is_dm: false,
+        place: "in a thread",
+        when: "tomorrow 9:00",
+        due: false,
+        gone: "",
+        text: "bring the slides",
+      });
+      // One that cannot be gone to says why, and has no room's name.
+      expect(after.reminderList?.[0]?.gone).toBe("its account is not signed in here");
+      expect(after.reminderList?.[0]?.room_name).toBe("");
+    },
+  },
+  reminders_due: { changed: ["remindersDue"], check: (after) => expect(after.remindersDue).toBe(1) },
   notify: { changed: [], effects: [{ type: "notify", room: "work/!b", title: "Standup", body: "Amy: Lunch?" }] },
   // The engine's: below.
   release: null,

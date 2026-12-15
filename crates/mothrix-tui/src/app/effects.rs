@@ -49,7 +49,7 @@ pub enum Effect {
     /// `/update`, asked of the watcher of releases (`update::watch`): it
     /// installs the newer release, looks for one first, or says why not.
     Update,
-    /// The drafts or the open room changed.
+    /// The drafts, the reminders or the open room changed.
     SaveState,
     /// A setting changed.
     SaveConfig,
@@ -66,7 +66,10 @@ impl App {
         if self.checking.take_wait() {
             effects.push(Effect::SpellingPause);
         }
-        if std::mem::take(&mut self.state_dirty) | std::mem::take(&mut self.state.drafts_dirty) {
+        if std::mem::take(&mut self.state_dirty)
+            | std::mem::take(&mut self.state.drafts_dirty)
+            | std::mem::take(&mut self.state.reminders_dirty)
+        {
             effects.push(Effect::SaveState);
         }
         if std::mem::take(&mut self.state.config_dirty) {

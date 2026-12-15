@@ -243,6 +243,28 @@ Everything the terminal client can do, by topic. Keys and commands are in
   draft. The list is the drafts as they are kept: a `/recover` line is
   never in it, and a draft sent or deleted, or gone with its room or
   account, is not either
+- Reminders, for yourself alone: `m` on a message in the terminal,
+  "Remind me…" in a message's menu on the iPhone's and the desktop's
+  screens, then when: in an hour, later today (three hours on, at the
+  full hour; not offered from nine in the evening), tomorrow morning
+  (9:00) or next week (Monday, 9:00). Nobody else sees it (a pin is for
+  everyone in the room), and it stays on this device: no server hears of
+  it, and it does not travel to your other devices. A reminder names its
+  message and holds none of its words. A message has one reminder;
+  asking again puts it to the other time. When its time has come,
+  mothrix says so once (the status line in the terminal and a desktop
+  notification while you look elsewhere, a notice on the screens), and
+  again at the next start. `/reminders` in the terminal and "Reminders"
+  on the search page of the screens list them, the due ones first, each
+  with its room, the account where there are several, "in a thread"
+  where it was in one, and when it is due; opening one goes to the
+  message, in its thread where it was made there, and each can be
+  dismissed or put to another time. One whose room is no longer in the
+  list, or whose account is not signed in here, opens nothing and says
+  why; it is there to be dismissed. Leaving a room and signing an
+  account out take their reminders along. The terminal and the screens
+  each keep their own. mothrix has to run for a reminder to be said:
+  the iPhone app says nothing while it is closed
 - The message box is read by one rule in the terminal and on the screens
   of the iPhone and the desktop: `/me` sends an emote, `//` a message that
   begins with a slash (`//usr/bin` sends `/usr/bin`), anything else that

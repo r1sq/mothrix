@@ -71,6 +71,9 @@ test("every flag of `can` is an entry of the menu, and nothing else is", () => {
   }
   const nothing = rowOf({ ...text(), can: none }, seen);
   expect(nothing.menu).toEqual([]);
+  // A reminder is asked for on a page of its own, which lists Rust's times.
+  const reminded = rowOf({ ...text(), can: { ...none, remind: true } }, seen);
+  expect(chosen(reminded.menu, "remind")).toEqual({ type: "page", page: { name: "remind", event_id: "$1" } });
 });
 
 test("a poll and an unreadable message have menus as Rust offers", () => {
@@ -91,7 +94,7 @@ test("a poll and an unreadable message have menus as Rust offers", () => {
 
   const line = rowOf(unreadable(), seen);
   expect(line.shape.kind).toBe("line");
-  expect(line.menu.map((entry) => entry.id)).toEqual(["quick", "emoji", "reply", "pin", "thread", "reactions"]);
+  expect(line.menu.map((entry) => entry.id)).toEqual(["quick", "emoji", "reply", "pin", "remind", "thread", "reactions"]);
   // A deleted message: nothing to do.
   const gone = rowOf({ ...text(), kind: "Redacted", can: Object.fromEntries(flags.map((f) => [f, false])) as unknown as Offered }, seen);
   expect(gone.menu).toEqual([]);

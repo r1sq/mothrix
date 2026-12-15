@@ -182,6 +182,8 @@ export interface Offered {
   reactions: boolean;
   /** It replies to a message (`reply_to`), which can be gone to. */
   quoted: boolean;
+  /** One can be reminded of it (the server knows it by an id). */
+  remind: boolean;
 }
 
 export interface Message {
@@ -350,6 +352,39 @@ export interface Draft {
   is_dm: boolean;
   text: string;
   shown: boolean;
+}
+
+/** A time a reminder is offered for (Rust's `reminders::Choice`): what
+ * to send to take it (`key`), what it is called ("Tomorrow morning") and
+ * the time it means now, in Rust's words ("tomorrow 9:00"). */
+export interface ReminderChoice {
+  key: string;
+  label: string;
+  when: string;
+  due: number;
+}
+
+/** A reminder in the list of them (Rust's `ReminderRow`, the terminal's
+ * `/reminders`): which message (`room`, `event_id`, the `thread` it was
+ * shown in) and, looked up by Rust now, where and when. `account` is the
+ * room's account's label where there are several; `room_name` is empty
+ * where the room is not listed; `place` says "in a thread" or nothing;
+ * `when` says when it is due ("due since 14:00", "tomorrow 9:00"), and
+ * `due` that its time has come. `gone` says why its message cannot be
+ * gone to (empty where it can): such a one is only dismissed. `text` is
+ * the message's words where Rust has them loaded, else empty. */
+export interface Reminder {
+  room: string;
+  thread: string | null;
+  event_id: string;
+  account: string;
+  room_name: string;
+  is_dm: boolean;
+  place: string;
+  when: string;
+  due: boolean;
+  gone: string;
+  text: string;
 }
 
 /** An open poll this account has not voted in (Rust's `OpenPoll`, the
@@ -629,6 +664,8 @@ export interface Snapshot {
   emoji: EmojiGroup[];
   formats: FormatEntry[];
   draft: string;
+  /** How many reminders are due (as `reminders_due` tells it). */
+  reminders_due: number;
 }
 
 /** Every event, by its `type` (Rust's `view::Event`, and the desktop
@@ -680,6 +717,13 @@ export type Event =
   // The open polls that wait for a vote, among what this device has
   // loaded: told again with each account that answers.
   | ({ type: "open_polls"; asked: number } & OpenPolls)
+  // The times a reminder is offered for now, soonest first.
+  | { type: "remind_choices"; asked: number; choices: ReminderChoice[] }
+  // The messages to come back to, the due ones first: told again when
+  // one of them changed.
+  | { type: "reminders"; asked: number; reminders: Reminder[] }
+  // How many reminders are due.
+  | { type: "reminders_due"; due: number }
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
   | { type: "raise" }
@@ -705,6 +749,8 @@ export type Asking =
   | "changelog"
   | "list_drafts"
   | "open_polls"
+  | "remind_choices"
+  | "list_reminders"
   | "format"
   | "check"
   | "mention"
@@ -724,6 +770,8 @@ const ANSWERS: Record<Asking, (keyof State)[]> = {
   changelog: ["changelog"],
   list_drafts: ["draftList"],
   open_polls: ["openPolls"],
+  remind_choices: ["remindChoices"],
+  list_reminders: ["reminderList"],
   format: ["formatted"],
   check: ["checked"],
   mention: ["mentions"],
@@ -873,6 +921,12 @@ export interface State {
   /** The open polls that wait for a vote, as answered last (by every
    * account that has answered so far). */
   openPolls: OpenPolls | null;
+  /** The times a reminder is offered for, as answered last. */
+  remindChoices: ReminderChoice[] | null;
+  /** The reminders, as answered last and told again since. */
+  reminderList: Reminder[] | null;
+  /** How many reminders are due. */
+  remindersDue: number;
   /** Link previews by address: (title, description). */
   linkPreviews: Record<string, [string, string]>;
   emojiGroups: EmojiGroup[];
@@ -932,6 +986,9 @@ export function initialState(): State {
     changelog: null,
     draftList: null,
     openPolls: null,
+    remindChoices: null,
+    reminderList: null,
+    remindersDue: 0,
     linkPreviews: {},
     emojiGroups: [],
     formats: [],
@@ -1060,6 +1117,7 @@ export function reduce(state: State, event: Input): Step {
         formats: s.formats ?? [],
         verify: s.verify ?? null,
         draft: { room: s.open_room, thread: s.thread ?? null, text: s.draft ?? "" },
+        remindersDue: s.reminders_due ?? 0,
       });
     }
     case "accounts":
@@ -1204,6 +1262,16 @@ export function reduce(state: State, event: Input): Step {
       return next({
         openPolls: { polls: event.polls, waiting: event.waiting, scope: event.scope, empty: event.empty },
       });
+    case "remind_choices":
+      if (!answers(state, "remind_choices", event.asked)) return next({});
+      return next({ remindChoices: event.choices });
+    case "reminders":
+      // The answer to the last question, and the list again after a
+      // reminder changed, which Rust tells with that question's number.
+      if (!answers(state, "list_reminders", event.asked)) return next({});
+      return next({ reminderList: event.reminders });
+    case "reminders_due":
+      return next({ remindersDue: event.due });
     case "link_preview":
       return next({ linkPreviews: { ...state.linkPreviews, [event.url]: [event.title, event.description] } });
     case "verify":

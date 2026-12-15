@@ -267,6 +267,10 @@ Known gaps:
   nothing. For a message that came and was read on another device while
   the app did not run it never sees that: the notification stays until
   the room is opened or the notification is swiped away.
+- A reminder ("Remind me…" in a message's menu, "Reminders" on the
+  search page) is said when the app is open, or the next time it is
+  opened: no notification is scheduled for it with iOS, so the app says
+  nothing while it is closed. Its screens were only run in nsh's tests.
 - Not there: signing in through the browser (SSO), the iPad.
 
 The conversation is drawn upside down with each message turned back, so

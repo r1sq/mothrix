@@ -44,6 +44,9 @@ pub struct Offered {
     /// It replies to a message, which can be gone to (loaded first where
     /// it is older than what is).
     pub quoted: bool,
+    /// The user can be reminded of it ([`crate::reminders`]): the server
+    /// knows it by an id, so it can be found again.
+    pub remind: bool,
 }
 
 /// What can be done to `item`; `in_thread`: a thread (or the pinned
@@ -81,6 +84,7 @@ pub fn offered(item: &Item, in_thread: bool, features: Features) -> Offered {
         history: item.edited && alive && !item.event_id.is_empty(),
         reactions: alive && !item.reactions.is_empty(),
         quoted: alive && !item.reply_to.is_empty(),
+        remind: alive && !item.event_id.is_empty() && !item.pending && !item.failed,
     }
 }
 
@@ -779,6 +783,21 @@ mod tests {
         );
         let lost = offered(&item(ItemKind::Undecryptable, ""), false, Features::ALL);
         assert!(lost.reply && !lost.copy && !lost.forward);
+
+        // A reminder is of a message the server knows: every kind that
+        // is one, also in a thread; not one on its way or not sent, which
+        // has no id to find it by again.
+        assert!(text.remind && lost.remind && media.remind);
+        assert!(offered(&item(ItemKind::Text, "hi"), true, Features::ALL).remind);
+        let mut unsent = item(ItemKind::Text, "hi");
+        unsent.pending = true;
+        assert!(!offered(&unsent, false, Features::ALL).remind);
+        unsent.pending = false;
+        unsent.failed = true;
+        assert!(!offered(&unsent, false, Features::ALL).remind);
+        unsent.failed = false;
+        unsent.event_id = String::new();
+        assert!(!offered(&unsent, false, Features::ALL).remind);
 
         // Polls cannot be forwarded; one's own can be ended while it runs.
         let mut question = item(ItemKind::Poll(poll(1, &[])), "Lunch?");

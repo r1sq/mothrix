@@ -17,8 +17,8 @@ kept. Keep notes about your settings somewhere else.
 
 Each account's folder holds its session, encryption keys and log, and
 only you can enter it; the same goes for the folder of opened attachments
-(they lie there decrypted) and for the files with your settings and
-drafts. Attachments you opened are deleted again after a day.
+(they lie there decrypted) and for the files with your settings,
+drafts and reminders. Attachments you opened are deleted again after a day.
 
 An account's store (its encryption keys and what it has read of its rooms)
 is encrypted with a passphrase that mothrix makes at sign-in and keeps in
@@ -222,7 +222,7 @@ do):
 - in the conversation: `newest`, `first_unread`, `to_message_box`
 - on the selected message: `reply`, `react`, `edit`, `delete`, `open`,
   `copy`, `select_text`, `copy_code`, `expand`, `pin_message`, `forward`,
-  `thread`, `edits`, `quoted`, `vote`, `end_poll`
+  `thread`, `edits`, `quoted`, `remind`, `vote`, `end_poll`
 
 Keys are written like `ctrl+k`, `alt+up`, `alt+shift+left`, `f5`,
 `pageup`, `tab`, `g`, `G` (or `shift+g`), `<`, `space`. One that works

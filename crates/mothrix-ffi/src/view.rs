@@ -36,6 +36,7 @@ use mothrix_core::{
     },
     pref_rows::{self, FrontEnd, PrefRow},
     prefs::Prefs,
+    reminders::{Choice, Clock, ReminderRow, Reminders, When},
     room_key::RoomKey,
     room_list::Moved,
     room_settings::{RoleChoice, RoomSettings, Row as SettingsRow},
@@ -302,7 +303,34 @@ pub enum Event {
         scope: String,
         empty: String,
     },
+    /// The times a reminder is offered for now (answering
+    /// `remind_choices`, with its `asked`), soonest first, in core's
+    /// words ([`mothrix_core::reminders::choices`]): a screen lists
+    /// them, and sends the `key` of the one taken (`remind`,
+    /// `reschedule_reminder`).
+    RemindChoices {
+        asked: u64,
+        choices: Vec<Choice>,
+    },
+    /// The messages to come back to (answering `list_reminders`, with
+    /// its `asked`, and again with that number when one of them
+    /// changed), the due ones first, as the terminal's `/reminders`:
+    /// each one's room, account, whether it was in a thread and when it
+    /// is due, in core's words; `gone` says why one cannot be gone to.
+    Reminders {
+        asked: u64,
+        reminders: Cleaned<Vec<ReminderRow>>,
+    },
+    /// How many reminders are due now: told when it changes (the
+    /// snapshot's `reminders_due`).
+    RemindersDue {
+        due: usize,
+    },
 }
+
+// The account's label, the room's name and the message's words (where
+// it is loaded) are words from outside; when and why are core's wording.
+words!(ReminderRow { account, room_name, text; room, thread, event_id, is_dm, place, when, due, gone });
 
 // The room's name, the account's label, the question and the answers
 // are words from outside.
@@ -678,6 +706,8 @@ pub struct Snapshot {
     /// What was written in the conversation shown and not sent, as
     /// `opened` tells it.
     pub draft: String,
+    /// As [`Event::RemindersDue`] tells it.
+    pub reminders_due: usize,
 }
 
 /// A format of the message box's menu: what to send (`format`), its
@@ -851,6 +881,43 @@ pub enum Action {
     OpenPolls {
         #[serde(default)]
         asked: u64,
+    },
+    /// The times a reminder is offered for now: answered with
+    /// `remind_choices`.
+    RemindChoices {
+        #[serde(default)]
+        asked: u64,
+    },
+    /// Remind of a message of the conversation the action names
+    /// (`in_room`, `in_thread`) at the time `when` names (a `key` of
+    /// `remind_choices`). A message has one reminder: one it has is put
+    /// to that time.
+    Remind {
+        event_id: String,
+        when: String,
+    },
+    /// The messages to come back to: answered with `reminders`.
+    ListReminders {
+        #[serde(default)]
+        asked: u64,
+    },
+    /// Go to the message of a reminder: its room, the thread it was
+    /// shown in, and the message there. One whose room is not listed or
+    /// whose account does not run opens nothing, and why is said.
+    OpenReminder {
+        room: RoomKey,
+        event_id: String,
+    },
+    /// No reminder of this message any more.
+    DismissReminder {
+        room: RoomKey,
+        event_id: String,
+    },
+    /// Put the reminder of this message to the time `when` names.
+    RescheduleReminder {
+        room: RoomKey,
+        event_id: String,
+        when: String,
     },
     /// Show the conversation a draft was written in: its room, and the
     /// `thread` in it if it is one's. The message box gets the draft
@@ -1235,6 +1302,12 @@ impl Action {
             | Self::ListDrafts { .. }
             | Self::OpenPolls { .. }
             | Self::OpenDraft { .. }
+            | Self::RemindChoices { .. }
+            | Self::Remind { .. }
+            | Self::ListReminders { .. }
+            | Self::OpenReminder { .. }
+            | Self::DismissReminder { .. }
+            | Self::RescheduleReminder { .. }
             | Self::Mention { .. }
             | Self::AcceptInvitation { .. }
             | Self::Delete { .. }
@@ -1345,6 +1418,8 @@ pub enum Effect {
     UsedEmoji(String),
     /// Keep these drafts on disk, in place of those kept before.
     Drafts(Drafts),
+    /// Keep these reminders on disk, in place of those kept before.
+    Reminders(Reminders),
     /// Load the dictionaries of these languages
     /// (`checking::load`), for [`View::dictionaries_loaded`].
     LoadSpelling(Vec<String>),
@@ -1409,6 +1484,7 @@ struct Told {
     opened: (Option<RoomKey>, Option<String>),
     next_unread: Option<RoomKey>,
     catch_up: Option<Progress>,
+    reminders_due: usize,
     settings: Option<Settings>,
     /// What the settings were made of: the same again, they are not
     /// made again.
@@ -1460,6 +1536,9 @@ struct Asked {
     /// The last asking for the open polls; none before the first, and
     /// what comes then answers nothing.
     polls: u64,
+    /// The last asking for the reminders: the list is told again with
+    /// it when a reminder changed. None before the first.
+    reminders: u64,
 }
 
 impl Asked {
@@ -1506,6 +1585,9 @@ pub struct View {
     checked_for: u64,
     /// The screens' last questions whose answers come later.
     asked: Asked,
+    /// Where the time comes from, for the reminders: this device's
+    /// clock, or the moment a test names.
+    clock: Clock,
     /// The dictionaries were said to be missing.
     told_missing: bool,
     /// The push token this app registered (its pusher's key).
@@ -1596,6 +1678,7 @@ impl View {
             checking: checking::Checking::default(),
             checked_for: 0,
             asked: Asked::default(),
+            clock: Clock::Wall,
             told_missing: false,
             typing: false,
             left: HashSet::new(),
@@ -1680,6 +1763,7 @@ impl View {
             emoji: emoji::groups(),
             formats: formats(),
             draft: self.draft_shown(),
+            reminders_due: self.state.reminders_due(self.clock.secs()),
         }
     }
 
@@ -1891,6 +1975,13 @@ impl View {
                 pass: shown(catch_up),
             });
         }
+        let due = self.state.reminders_due(self.clock.secs());
+        if due != self.told.reminders_due {
+            self.told.reminders_due = due;
+            events.push(Event::RemindersDue { due });
+            // What a list of them says of each ("due since") changed too.
+            self.reminders_changed();
+        }
         if !self
             .told
             .settings_of
@@ -1922,6 +2013,9 @@ impl View {
         let mut effects = std::mem::take(&mut self.effects);
         if std::mem::take(&mut self.state.drafts_dirty) {
             effects.push(Effect::Drafts(self.state.drafts.clone()));
+        }
+        if std::mem::take(&mut self.state.reminders_dirty) {
+            effects.push(Effect::Reminders(self.state.reminders.clone()));
         }
         if std::mem::take(&mut self.state.config_dirty) {
             effects.push(Effect::SaveConfig);
@@ -2030,6 +2124,75 @@ impl View {
     /// The drafts kept on disk.
     pub fn set_drafts(&mut self, drafts: Drafts) {
         self.state.drafts = drafts;
+    }
+
+    /// The reminders kept on disk.
+    pub fn set_reminders(&mut self, reminders: Reminders) {
+        self.state.reminders = reminders;
+    }
+
+    /// Say once which reminders came due, and tell the desktop where
+    /// core says so ([`ClientState::reminders_told`]). The loop that
+    /// runs the view calls this in every round, and wakes for the next
+    /// one due ([`View::reminder_wait`]). It reads the list of reminders
+    /// and the clock, never an account's store, so it need not wait
+    /// while the accounts are paused (the iPhone app in the background).
+    pub fn tell_reminders(&mut self) {
+        let Some(told) = self.state.reminders_told(self.clock.secs()) else {
+            return;
+        };
+        self.notice(told.line.clone());
+        if let (true, Some(room)) = (told.notify, told.room) {
+            self.effects.push(Effect::Notify {
+                room,
+                title: "Reminder".to_owned(),
+                body: told.line,
+            });
+        }
+    }
+
+    /// How long until the next reminder is due, a minute at most (the
+    /// device may have slept meanwhile, which a timer does not count);
+    /// none without one to wait for.
+    pub fn reminder_wait(&self) -> Option<std::time::Duration> {
+        let now = self.clock.secs();
+        let due = self.state.reminders.next_due(now)?;
+        Some(std::time::Duration::from_secs(
+            (due - now).clamp(1, 60).unsigned_abs(),
+        ))
+    }
+
+    /// The reminders as a screen lists them, to the last `list_reminders`.
+    fn tell_reminder_list(&mut self) {
+        self.events.push(Event::Reminders {
+            asked: self.asked.reminders,
+            reminders: shown(self.clock.rows(&self.state)),
+        });
+    }
+
+    /// A reminder was made, put to another time or dismissed: a screen
+    /// that asked for the list gets it again.
+    fn reminders_changed(&mut self) {
+        if self.asked.reminders != 0 {
+            self.tell_reminder_list();
+        }
+    }
+
+    /// The time `when` names among those offered now, with what it is
+    /// called; none (and a line that says so) where it is not offered
+    /// any more (later today, asked before nine in the evening and
+    /// taken after).
+    fn reminder_time(&mut self, when: &str) -> Option<Choice> {
+        let choice = When::from_key(when).and_then(|when| {
+            self.clock
+                .choices()
+                .into_iter()
+                .find(|choice| choice.key == when.key())
+        });
+        if choice.is_none() {
+            self.notice("No reminder: that time is not offered any more.");
+        }
+        choice
     }
 
     /// Keep `text` as the draft of `room` (and `thread`); none where it
@@ -2295,6 +2458,80 @@ impl View {
             Action::OpenPolls { asked } => {
                 self.asked.polls = asked;
                 return vec![Command::OpenPolls { nth: 0 }];
+            }
+            Action::RemindChoices { asked } => {
+                self.events.push(Event::RemindChoices {
+                    asked,
+                    choices: self.clock.choices(),
+                });
+            }
+            // For the conversation the message was seen in, which the
+            // action names: a reminder needs nothing of what is loaded,
+            // so another conversation shown meanwhile changes nothing.
+            Action::Remind { event_id, when } => {
+                if let (Some(room), Some(choice)) = (place.room.clone(), self.reminder_time(&when))
+                {
+                    let of = Conversation::new(room, place.thread.clone());
+                    if self
+                        .state
+                        .remind(&of, &event_id, choice.due, self.clock.secs())
+                    {
+                        self.notice(format!("Reminder: {}.", choice.when));
+                        self.reminders_changed();
+                    }
+                }
+            }
+            Action::ListReminders { asked } => {
+                self.asked.reminders = asked;
+                self.tell_reminder_list();
+            }
+            Action::DismissReminder { room, event_id } => {
+                if self.state.dismiss_reminder(&room, &event_id) {
+                    self.reminders_changed();
+                }
+            }
+            Action::RescheduleReminder {
+                room,
+                event_id,
+                when,
+            } => {
+                if let Some(choice) = self.reminder_time(&when)
+                    && self.state.reschedule_reminder(&room, &event_id, choice.due)
+                {
+                    self.notice(format!("Reminder: {}.", choice.when));
+                    self.reminders_changed();
+                }
+            }
+            Action::OpenReminder { room, event_id } => {
+                let Some(reminder) = self.state.reminders.get(&room, &event_id).cloned() else {
+                    return Vec::new();
+                };
+                // Nothing else opens in its place.
+                if let Some(why) = self.state.reminder_gone(&room) {
+                    self.notice(format!("Not opened: {why}."));
+                    return Vec::new();
+                }
+                let Some(thread) = reminder.thread else {
+                    // As a search hit: the room, and the message there.
+                    let (opening, reveal) = self.state.open_hit(&room, &event_id);
+                    let mut commands = self.opened(opening);
+                    commands.extend(reveal);
+                    return commands;
+                };
+                let mut commands = Vec::new();
+                if self.state.open_room.as_ref() != Some(&room) {
+                    commands.extend(self.open(room.clone()));
+                }
+                // The thread, where the room did open (an invitation
+                // only asks), and the message in it, which the account
+                // looks for in the thread it follows by then.
+                if self.state.open_room.as_ref() == Some(&room) {
+                    commands.extend(self.open_thread(thread.clone()));
+                    if self.state.open_thread.as_deref() == Some(thread.as_str()) {
+                        commands.push(self.state.jump_to(&event_id));
+                    }
+                }
+                return commands;
             }
             Action::OpenDraft { room, thread } => {
                 // The room, unless it is open and a thread of it is
@@ -3687,6 +3924,376 @@ mod tests {
         assert_eq!(view.snapshot().draft, "");
     }
 
+    /// A Tuesday afternoon, 14:20.
+    fn afternoon() -> chrono::DateTime<chrono::FixedOffset> {
+        use chrono::TimeZone as _;
+        chrono::FixedOffset::east_opt(3600)
+            .unwrap()
+            .with_ymd_and_hms(2026, 12, 15, 14, 20, 0)
+            .unwrap()
+    }
+
+    /// A view whose clock stands at that afternoon.
+    fn view_at_afternoon() -> View {
+        let mut view = view();
+        view.clock = Clock::At(afternoon());
+        view
+    }
+
+    fn notices(events: &[Event]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Notice { text } => Some(text.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The last list of reminders among `events`, with its `asked`.
+    fn reminder_list(events: &[Event]) -> Option<(u64, Vec<ReminderRow>)> {
+        events.iter().rev().find_map(|event| match event {
+            Event::Reminders { asked, reminders } => Some((*asked, reminders.to_vec())),
+            _ => None,
+        })
+    }
+
+    fn reminders_kept(view: &mut View) -> Option<Reminders> {
+        view.take_effects()
+            .into_iter()
+            .rev()
+            .find_map(|effect| match effect {
+                Effect::Reminders(reminders) => Some(reminders),
+                _ => None,
+            })
+    }
+
+    #[test]
+    fn a_reminder_is_made_where_its_message_was_seen_listed_changed_and_kept_on_disk() {
+        let mut view = view_at_afternoon();
+        // The times offered are core's, in its words.
+        act(
+            &mut view,
+            serde_json::json!({"type": "remind_choices", "asked": 3}),
+        );
+        let events = view.take_events();
+        let Some(Event::RemindChoices { asked: 3, choices }) = events.first() else {
+            panic!("{events:?}");
+        };
+        let offered: Vec<(&str, &str, &str)> = choices
+            .iter()
+            .map(|choice| {
+                (
+                    choice.key.as_str(),
+                    choice.label.as_str(),
+                    choice.when.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("hour", "In an hour", "today 15:20"),
+                ("today", "Later today", "today 17:00"),
+                ("tomorrow", "Tomorrow morning", "tomorrow 9:00"),
+                ("week", "Next week", "Mon 9:00"),
+            ]
+        );
+
+        // Made for the conversation the action names, whatever is open
+        // by now: a thread of the other account's room.
+        view.act(Action::Open { room: "!a".into() });
+        let remind: Action = serde_json::from_value(
+            serde_json::json!({"type": "remind", "event_id": "$1", "when": "tomorrow"}),
+        )
+        .unwrap();
+        assert!(!remind.writes_into_conversation());
+        assert!(
+            view.act_in(remind, &place("work/!b", Some("$root")))
+                .is_empty()
+        );
+        assert_eq!(notices(&view.take_events()), ["Reminder: tomorrow 9:00."]);
+        let kept = reminders_kept(&mut view).expect("kept on disk");
+        let reminder = kept.get(&"work/!b".into(), "$1").expect("the reminder");
+        assert_eq!(reminder.thread.as_deref(), Some("$root"));
+        assert_eq!(reminder.made, afternoon().timestamp());
+        // The file names the message and holds no words.
+        assert_eq!(
+            serde_json::to_value(&kept).unwrap(),
+            serde_json::json!({"version": 1, "reminders": [{
+                "room": "work/!b", "thread": "$root", "event_id": "$1",
+                "due": reminder.due, "made": reminder.made,
+            }]})
+        );
+
+        // Listed: account, room, place and time. No list was asked for
+        // before, so none was told with the reminder made.
+        act(
+            &mut view,
+            serde_json::json!({"type": "list_reminders", "asked": 5}),
+        );
+        let (asked, rows) = reminder_list(&view.take_events()).expect("the list");
+        assert_eq!(asked, 5);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (
+                rows[0].account.as_str(),
+                rows[0].room_name.as_str(),
+                rows[0].place.as_str(),
+                rows[0].when.as_str(),
+                rows[0].due,
+                rows[0].gone.as_str(),
+            ),
+            ("work", "work/!b", "in a thread", "tomorrow 9:00", false, "")
+        );
+
+        // Another time: said, kept, and the list told again to the
+        // question it answers.
+        act(
+            &mut view,
+            serde_json::json!({
+                "type": "reschedule_reminder", "room": "work/!b", "event_id": "$1", "when": "hour",
+            }),
+        );
+        let events = view.take_events();
+        assert_eq!(notices(&events), ["Reminder: today 15:20."]);
+        let (asked, rows) = reminder_list(&events).expect("the list again");
+        assert_eq!((asked, rows[0].when.as_str()), (5, "today 15:20"));
+        assert_eq!(
+            reminders_kept(&mut view)
+                .and_then(|kept| kept.get(&"work/!b".into(), "$1").map(|kept| kept.due)),
+            Some(afternoon().timestamp() + 3600)
+        );
+        // A time that is none, or of a message without a reminder:
+        // nothing changes.
+        act(
+            &mut view,
+            serde_json::json!({
+                "type": "reschedule_reminder", "room": "work/!b", "event_id": "$1", "when": "never",
+            }),
+        );
+        act(
+            &mut view,
+            serde_json::json!({
+                "type": "reschedule_reminder", "room": "!a", "event_id": "$none", "when": "hour",
+            }),
+        );
+        let events = view.take_events();
+        assert_eq!(
+            notices(&events),
+            ["No reminder: that time is not offered any more."]
+        );
+        assert_eq!(reminder_list(&events), None);
+        assert_eq!(reminders_kept(&mut view), None);
+
+        // Dismissed: the list is empty, and so is the file.
+        act(
+            &mut view,
+            serde_json::json!({"type": "dismiss_reminder", "room": "work/!b", "event_id": "$1"}),
+        );
+        assert_eq!(reminder_list(&view.take_events()), Some((5, Vec::new())));
+        assert_eq!(reminders_kept(&mut view), Some(Reminders::default()));
+    }
+
+    #[test]
+    fn later_today_taken_too_late_makes_no_reminder() {
+        let mut view = view();
+        view.clock = Clock::At(afternoon() + chrono::Duration::hours(7));
+        let remind = |when: &str| Action::Remind {
+            event_id: "$1".into(),
+            when: when.into(),
+        };
+        view.act_in(remind("today"), &place("!a", None));
+        assert_eq!(
+            notices(&view.take_events()),
+            ["No reminder: that time is not offered any more."]
+        );
+        assert!(view.state.reminders.is_empty());
+        // Without a conversation there is nothing to remind of.
+        view.act_in(remind("hour"), &Place::default());
+        assert!(view.state.reminders.is_empty());
+    }
+
+    #[test]
+    fn a_reminder_opens_its_room_thread_and_message_and_nothing_where_that_is_gone() {
+        let mut view = view_at_afternoon();
+        let now = afternoon().timestamp();
+        view.state.reminders.set(&"!a".into(), None, "$m", now, 1);
+        view.state
+            .reminders
+            .set(&"work/!b".into(), Some("$root"), "$t", now, 1);
+        view.state
+            .reminders
+            .set(&"old/!q".into(), None, "$o", now, 1);
+        view.state
+            .reminders
+            .set(&"!left".into(), Some("$root"), "$l", now, 1);
+        let open = |room: &str, event_id: &str| Action::OpenReminder {
+            room: room.into(),
+            event_id: event_id.into(),
+        };
+        let opened = |view: &View| {
+            let snapshot = view.snapshot();
+            (
+                snapshot.open_room.map(|room| room.to_string()),
+                snapshot.thread,
+            )
+        };
+
+        // The room's own: the room, and the message looked for there.
+        let commands = view.act(open("!a", "$m"));
+        assert!(
+            matches!(
+                &commands[..],
+                [Command::Open(room), Command::Reveal { event_id, .. }]
+                    if *room == "!a" && event_id == "$m"
+            ),
+            "{commands:?}"
+        );
+        // One made in a thread: the room, its thread, and the message
+        // looked for in it.
+        let commands = view.act(open("work/!b", "$t"));
+        assert!(
+            matches!(
+                &commands[..],
+                [
+                    Command::Open(room),
+                    Command::OpenThread { event_id: thread },
+                    Command::Reveal { event_id, .. }
+                ] if *room == "work/!b" && thread == "$root" && event_id == "$t"
+            ),
+            "{commands:?}"
+        );
+        assert_eq!(
+            opened(&view),
+            (Some("work/!b".to_owned()), Some("$root".to_owned()))
+        );
+        assert_eq!(view.state.jump(), Some("$t"));
+        // From inside that thread: only the message is looked for.
+        let commands = view.act(open("work/!b", "$t"));
+        assert!(
+            matches!(&commands[..], [Command::Reveal { event_id, .. }] if event_id == "$t"),
+            "{commands:?}"
+        );
+        view.take_events();
+
+        // An account that does not run here, a room no longer listed,
+        // and a message that has no reminder: nothing opens, the
+        // conversation shown stays, and the first two say why.
+        for (room, event_id, said) in [
+            (
+                "old/!q",
+                "$o",
+                Some("Not opened: its account is not signed in here."),
+            ),
+            (
+                "!left",
+                "$l",
+                Some("Not opened: its chat is not in the room list."),
+            ),
+            ("!a", "$none", None),
+        ] {
+            let commands = view.act(open(room, event_id));
+            assert!(commands.is_empty(), "{commands:?}");
+            let events = view.take_events();
+            assert_eq!(notices(&events), said.into_iter().collect::<Vec<_>>());
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, Event::Opened { .. })),
+                "{events:?}"
+            );
+            assert_eq!(
+                opened(&view),
+                (Some("work/!b".to_owned()), Some("$root".to_owned()))
+            );
+            assert_eq!(view.state.jump(), Some("$t"));
+        }
+        // Opening dismisses nothing; the gone ones are dismissed by hand.
+        assert_eq!(view.state.reminders.len(), 4);
+        view.act(Action::DismissReminder {
+            room: "old/!q".into(),
+            event_id: "$o".into(),
+        });
+        assert_eq!(view.state.reminders.len(), 3);
+
+        // A room left takes its reminders, on disk too.
+        view.act(Action::Leave { room: "!a".into() });
+        let kept = reminders_kept(&mut view).expect("kept again");
+        assert_eq!(kept.get(&"!a".into(), "$m"), None);
+        assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn what_comes_due_is_said_once_counted_for_the_screens_and_in_the_snapshot() {
+        let mut view = view_at_afternoon();
+        let now = afternoon().timestamp();
+        view.state
+            .reminders
+            .set(&"!a".into(), None, "$1", now + 30, 1);
+        view.state
+            .reminders
+            .set(&"work/!b".into(), None, "$2", now + 3600, 1);
+        // A screen lists them.
+        view.act(Action::ListReminders { asked: 2 });
+        view.take_events();
+        view.tell_reminders();
+        assert_eq!(view.take_events(), []);
+        assert_eq!(view.snapshot().reminders_due, 0);
+        // The loop wakes when the next one is due, and after a minute
+        // at most.
+        assert_eq!(
+            view.reminder_wait(),
+            Some(std::time::Duration::from_secs(30))
+        );
+
+        view.clock = Clock::At(afternoon() + chrono::Duration::seconds(30));
+        assert_eq!(
+            view.reminder_wait(),
+            Some(std::time::Duration::from_secs(60))
+        );
+        view.tell_reminders();
+        let events = view.take_events();
+        assert_eq!(notices(&events), ["Reminder: a message in !a."]);
+        assert!(events.contains(&Event::RemindersDue { due: 1 }));
+        // The list a screen shows says it too.
+        let (asked, rows) = reminder_list(&events).expect("the list again");
+        assert_eq!(
+            (asked, rows[0].when.as_str(), rows[0].due),
+            (2, "due since 14:20", true)
+        );
+        assert_eq!(view.snapshot().reminders_due, 1);
+        // Looking at the app: no notification.
+        assert!(
+            !view
+                .take_effects()
+                .iter()
+                .any(|effect| matches!(effect, Effect::Notify { .. }))
+        );
+        // Once.
+        view.tell_reminders();
+        assert_eq!(view.take_events(), []);
+
+        // The next one while the window is not in front: the desktop is
+        // told, with the room to go to.
+        view.focus(false);
+        view.clock = Clock::At(afternoon() + chrono::Duration::hours(1));
+        assert_eq!(view.reminder_wait(), None);
+        view.tell_reminders();
+        assert!(view.take_effects().contains(&Effect::Notify {
+            room: "work/!b".into(),
+            title: "Reminder".into(),
+            body: "Reminder: a message in work/!b.".into(),
+        }));
+        assert!(view.take_events().contains(&Event::RemindersDue { due: 2 }));
+        // Dismissed, it no longer counts.
+        view.act(Action::DismissReminder {
+            room: "!a".into(),
+            event_id: "$1".into(),
+        });
+        assert!(view.take_events().contains(&Event::RemindersDue { due: 1 }));
+    }
+
     #[test]
     fn the_open_polls_are_asked_for_told_with_their_scope_and_one_opens_as_a_hit() {
         use mothrix_core::open_polls::{LOOKING, NONE, SCOPE};
@@ -4427,6 +5034,11 @@ mod tests {
         // A draft pasted from somewhere, in a thread that is not shown.
         view.state.drafts.keep(&"!a".into(), Some("$t"), HOSTILE);
         view.act(Action::ListDrafts { asked: 1 });
+        // A reminder of a loaded message, in the room with that name,
+        // already due: listed with the message's words, and said.
+        view.state.reminders.set(&"!a".into(), None, "$1", 1, 1);
+        view.act(Action::ListReminders { asked: 1 });
+        view.tell_reminders();
         view.tell(Update::OpenPolls {
             nth: 0,
             polls: vec![OpenPoll {
@@ -4485,6 +5097,8 @@ mod tests {
             "notice",
             "search_results",
             "drafts",
+            "reminders",
+            "reminders_due",
             "media_kept",
             "sign_in",
             "problems",
@@ -6138,6 +6752,55 @@ mod tests {
                 scope: mothrix_core::open_polls::SCOPE.into(),
                 empty: mothrix_core::open_polls::NONE.into(),
             },
+            Event::RemindChoices {
+                asked: 16,
+                choices: vec![
+                    Choice {
+                        key: "hour".into(),
+                        label: "In an hour".into(),
+                        when: "today 15:20".into(),
+                        due: 1_797_344_400,
+                    },
+                    Choice {
+                        key: "tomorrow".into(),
+                        label: "Tomorrow morning".into(),
+                        when: "tomorrow 9:00".into(),
+                        due: 1_797_408_000,
+                    },
+                ],
+            },
+            Event::Reminders {
+                asked: 17,
+                reminders: shown(vec![
+                    ReminderRow {
+                        room: "old/!q".into(),
+                        thread: None,
+                        event_id: "$gone".into(),
+                        account: String::new(),
+                        room_name: String::new(),
+                        is_dm: false,
+                        place: String::new(),
+                        when: "due since yesterday 14:00".into(),
+                        due: true,
+                        gone: mothrix_core::reminders::NOT_SIGNED_IN.into(),
+                        text: String::new(),
+                    },
+                    ReminderRow {
+                        room: "work/!b".into(),
+                        thread: Some("$root".into()),
+                        event_id: "$later".into(),
+                        account: "Work".into(),
+                        room_name: "Standup".into(),
+                        is_dm: false,
+                        place: "in a thread".into(),
+                        when: "tomorrow 9:00".into(),
+                        due: false,
+                        gone: String::new(),
+                        text: "bring the slides".into(),
+                    },
+                ]),
+            },
+            Event::RemindersDue { due: 1 },
             Event::Changelog {
                 asked: 13,
                 releases: vec![ChangelogRelease {
@@ -6159,7 +6822,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 37;
+        const KINDS: usize = 40;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -6198,6 +6861,9 @@ mod tests {
             Event::Drafts { .. } => 34,
             Event::CatchUp { .. } => 35,
             Event::OpenPolls { .. } => 36,
+            Event::RemindChoices { .. } => 37,
+            Event::Reminders { .. } => 38,
+            Event::RemindersDue { .. } => 39,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(

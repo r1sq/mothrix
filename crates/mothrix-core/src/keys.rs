@@ -131,6 +131,7 @@ pub const BINDINGS: &[Binding] = &[
     b("thread", M, &["t"], "open its thread, or start one"),
     b("edits", M, &["h"], "its earlier versions, where it was edited"),
     b("quoted", M, &["g"], "go to the message it replies to"),
+    b("remind", M, &["m"], "remind me of it: in an hour, later today, tomorrow morning, next week (/reminders lists them)"),
     b("vote", M, &["b"], "vote in a poll: then 1-9 its answers"),
     b("end_poll", M, &["E"], "end your poll for everyone (asks first)"),
 ];

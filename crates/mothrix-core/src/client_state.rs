@@ -18,6 +18,7 @@ use crate::{
     matrix::{Command, Update},
     model::{Conversation, Item, Member, Notify, RoomEntry},
     prefs::Prefs,
+    reminders::Reminders,
     room_key::RoomKey,
     sections::OwnSections,
     sidebar::Folds,
@@ -271,6 +272,13 @@ pub struct ClientState {
     /// The drafts changed: by a step here (a room left, a profile
     /// forgotten), or by the front end, which sets it then.
     pub drafts_dirty: bool,
+    /// The messages to come back to, and when ([`crate::reminders`]).
+    /// Each front end keeps them in its own file, as the drafts, and
+    /// writes it again when `reminders_dirty` says so.
+    pub reminders: Reminders,
+    /// The reminders changed: one made, put to another time or
+    /// dismissed, a room left, a profile forgotten.
+    pub reminders_dirty: bool,
     /// Unread counts as last seen, by room key.
     last_unread: HashMap<RoomKey, u64>,
     /// Rooms with news whose message the list does not have yet
@@ -320,6 +328,8 @@ impl Default for ClientState {
             config_dirty: false,
             drafts: Drafts::default(),
             drafts_dirty: false,
+            reminders: Reminders::default(),
+            reminders_dirty: false,
             last_unread: HashMap::new(),
             news_waiting: HashMap::new(),
             invite_asked: None,
@@ -446,7 +456,7 @@ impl ClientState {
     }
 
     /// The prefix of each account's room keys, in the accounts' order.
-    fn prefixes(&self) -> Vec<String> {
+    pub(crate) fn prefixes(&self) -> Vec<String> {
         self.accounts
             .iter()
             .map(|account| crate::accounts::prefix_for(&account.profile))
@@ -585,7 +595,7 @@ impl ClientState {
 
     /// Take out what this device keeps of the account of `profile`
     /// beside its own files: its rooms in the own sections, its fold
-    /// state, its drafts. For an account signed out, removed without
+    /// state, its drafts, its reminders. For an account signed out, removed without
     /// having started, or whose profile's name another account signs in
     /// under (which would else take them for its own, and store the
     /// sections as its share). Accounts that are only not running (left
@@ -599,17 +609,20 @@ impl ClientState {
             self.sections.forget_account(&prefixes, 0) | self.folded.forget_profile(profile);
         self.sections_gone(&before);
         let drafts = self.drafts.forget_profile(profile);
+        let reminders = self.reminders.forget_profile(profile);
         self.config_dirty |= config;
         self.drafts_dirty |= drafts;
-        config || drafts
+        self.reminders_dirty |= reminders;
+        config || drafts || reminders
     }
 
     /// The user leaves a room (its key): it is closed if it is open, and
-    /// its drafts go, its threads' too. Returns what the account is to
+    /// its drafts go, its threads' too, and its reminders. Returns what the account is to
     /// do, and whether the open room was closed.
     pub fn leave(&mut self, room: &RoomKey) -> Left {
         let closed = self.open_room.as_ref() == Some(room) && self.close();
         self.drafts_dirty |= self.drafts.forget_room(room);
+        self.reminders_dirty |= self.reminders.forget_room(room);
         Left {
             room: room.to_owned(),
             closed,

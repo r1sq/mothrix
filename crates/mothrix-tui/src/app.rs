@@ -36,6 +36,7 @@ mod info_panel;
 mod keys_dialog;
 mod overlay;
 mod polls_dialog;
+mod reminders_dialog;
 mod room_settings;
 mod roominfo;
 mod select_text;
@@ -74,6 +75,7 @@ pub use format_menu::FormatMenu;
 pub use help::{Help, HelpLine};
 pub use keys_dialog::{KeysDialog, Listening};
 pub use polls_dialog::PollsDialog;
+pub use reminders_dialog::RemindersDialog;
 pub use select_text::{Drag, ScreenText, TextSelect, rows as select_text_rows};
 pub use settings::Setting;
 pub use spell_languages::SpellLanguages;
@@ -98,7 +100,7 @@ pub enum Focus {
 /// Two clicks on a message within this are a double-click.
 const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
 
-pub const COMMANDS: [(&str, &str, bool); 26] = [
+pub const COMMANDS: [(&str, &str, bool); 27] = [
     ("me", "<action>  say what you are doing", true),
     (
         "poll",
@@ -113,6 +115,11 @@ pub const COMMANDS: [(&str, &str, bool); 26] = [
     ("paste", "send the picture on the clipboard", false),
     ("search", "[words]  search messages", true),
     ("drafts", "where something is written and not sent", false),
+    (
+        "reminders",
+        "the messages you asked to be reminded of, the due ones first",
+        false,
+    ),
     (
         "polls",
         "the open polls you have not voted in, among what is loaded",
@@ -225,6 +232,8 @@ pub enum BarAction {
     History,
     /// Go to the message it replies to.
     Quoted,
+    /// Ask when to be reminded of the message.
+    Remind,
     Emoji(String),
     /// Open the emoji picker to react with any emoji.
     MoreEmoji,
@@ -329,6 +338,18 @@ pub enum HitAction {
     OpenDraft(Conversation),
     /// Show what was written in the drafts listed, or only where again.
     DraftTexts,
+    /// A row of the reminders dialog: the cursor goes there, and from
+    /// there to its message.
+    Reminder {
+        room: RoomKey,
+        event_id: String,
+    },
+    /// Take this row of the times a reminder is offered for.
+    ReminderTime(usize),
+    /// Dismiss the reminder under the reminders dialog's cursor.
+    DismissReminder,
+    /// Ask for another time for the reminder under the cursor.
+    RescheduleReminder,
     /// Open this poll of the polls dialog: its room, at its message.
     OpenPoll {
         room: RoomKey,
@@ -381,6 +402,14 @@ pub struct App {
     pub state: crate::client_state::ClientState,
     /// New releases of mothrix itself, as core's watcher knows them.
     pub updates: crate::update::watch::Known,
+    /// Where the time comes from, for the reminders: this computer's
+    /// clock, or the moment a test names.
+    pub clock: crate::reminders::Clock,
+    /// The messages whose reminder was dismissed or put to another time
+    /// from the list since the state file was written: the file is told
+    /// of these also where their account does not run here
+    /// ([`App::take_reminders_changed`]).
+    reminders_changed: Vec<(RoomKey, String)>,
     /// The message clicked last, and when: for double-clicks.
     last_click: Option<(String, std::time::Instant)>,
     /// Until when a dialog that came up by itself (someone asks to
@@ -522,6 +551,8 @@ impl App {
                 iserv: false,
             }]),
             updates: crate::update::watch::Known::new(crate::update::Build::Development, false),
+            clock: crate::reminders::Clock::Wall,
+            reminders_changed: Vec::new(),
             last_click: None,
             settles: None,
             set_aside: None,
@@ -848,6 +879,20 @@ impl App {
             self.keep_draft(&shown);
         }
         (self.state.open_room.clone(), self.state.drafts.clone())
+    }
+
+    /// The reminders the last run kept (the state file's).
+    pub fn restore_reminders(&mut self, reminders: crate::reminders::Reminders) {
+        self.state.reminders = reminders;
+    }
+
+    /// The messages whose reminder the list changed since the last
+    /// call. The state file takes the reminders of the accounts that run
+    /// here as they are; of the others it keeps what it has (another
+    /// mothrix may run with them), but for these, which were dismissed
+    /// or put to another time here.
+    pub fn take_reminders_changed(&mut self) -> Vec<(RoomKey, String)> {
+        std::mem::take(&mut self.reminders_changed)
     }
 
     /// Pick up where the last run stopped: its drafts, and its open room
@@ -1424,6 +1469,7 @@ impl App {
                 self.done_with_message();
             }
             BarAction::Quoted => self.go_to_quoted(item.reply_to.clone(), commands),
+            BarAction::Remind => self.remind_of(item.event_id.clone()),
             BarAction::Pin => {
                 commands.push(Command::TogglePin {
                     event_id: item.event_id.clone(),
@@ -2322,6 +2368,7 @@ impl App {
             "accounts" => self.open_accounts(),
             "drafts" => self.open_drafts(),
             "polls" => self.open_polls(commands),
+            "reminders" => self.open_reminders(),
             "catchup" => self.catch_up_command(text, argument, commands),
             "search" => {
                 self.open_search(argument.trim());
@@ -2702,6 +2749,12 @@ impl App {
             HitAction::ForwardTo(room) => self.forward_to(room, commands),
             HitAction::OpenDraft(of) => self.open_draft(of, commands),
             HitAction::DraftTexts => self.drafts_show_texts(),
+            HitAction::Reminder { room, event_id } => {
+                self.reminder_clicked(room, event_id, commands);
+            }
+            HitAction::ReminderTime(choice) => self.reminder_at(choice),
+            HitAction::DismissReminder => self.dismiss_reminder(),
+            HitAction::RescheduleReminder => self.reschedule_reminder(),
             HitAction::OpenPoll { room, event_id } => self.open_poll(room, event_id, commands),
             HitAction::Setting(setting) => {
                 if let Some(settings) = self.overlays.get_mut::<SettingsDialog>() {

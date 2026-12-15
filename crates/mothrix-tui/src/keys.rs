@@ -76,6 +76,7 @@ pub enum Act {
     Thread,
     Edits,
     Quoted,
+    Remind,
     Vote,
     EndPoll,
 }
@@ -151,6 +152,7 @@ fn act_named(name: &str) -> Act {
         "thread" => A::Thread,
         "edits" => A::Edits,
         "quoted" => A::Quoted,
+        "remind" => A::Remind,
         "vote" => A::Vote,
         "end_poll" => A::EndPoll,
         other => panic!("no act for the key binding {other}"),

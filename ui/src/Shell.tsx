@@ -11,6 +11,7 @@ import { act, apply, lasting, notice, openRoom, openThread, recoveryKey } from "
 import { Conversation } from "./Conversation";
 import { DraftsPage } from "./Drafts";
 import { OpenPollsPage } from "./OpenPolls";
+import { RemindPage, RemindersPage } from "./Reminders";
 import { EditsPage, EmojiPage, ForwardPage, PollPage, TextPage } from "./Pages";
 import { RoomInfo } from "./RoomInfo";
 import { type Page, pagesFor, wentBack } from "./routes";
@@ -84,12 +85,22 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
           everywhere={route.everywhere}
           onDrafts={() => push({ name: "drafts" })}
           onPolls={() => push({ name: "polls" })}
+          onReminders={() => push({ name: "reminders" })}
         />
       );
     case "drafts":
       return <DraftsPage onDone={back} onShown={toConversation} />;
     case "polls":
       return <OpenPollsPage onOpened={toConversation} />;
+    case "reminders":
+      return (
+        <RemindersPage
+          onOpened={toConversation}
+          onAgain={(reminder) => push({ name: "remind", event_id: reminder.event_id, room: reminder.room })}
+        />
+      );
+    case "remind":
+      return <RemindPage event_id={route.event_id} room={route.room} onDone={back} />;
     case "settings":
       return <SettingsPage onChanges={() => push({ name: "changes" })} />;
     case "changes":

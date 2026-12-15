@@ -58,7 +58,8 @@ pin, `f` forward, `u` first new message, `t` open its thread (or start
 one), `y` copy code, `x` unfold or fold a long message and the names of
 who reacted or read it, `d` delete, `o` open attachment, `h` the earlier
 versions of an edited message, `g` the message a reply answers (a click
-on its quote too), `b` vote in a poll (then `1`-`9` its
+on its quote too), `m` remind me of it (then the time: `↑` `↓` and
+`Enter`, or its number), `b` vote in a poll (then `1`-`9` its
 answers; in a poll of several answers each one is ticked or unticked,
 `Esc` when done), `E` end your own poll, `Esc` back. `G` or `End` goes
 back to the newest, with nothing selected, and `i` back to the message
@@ -139,6 +140,7 @@ Typing `/` in the message box lists the commands; `Tab` completes one,
 | `/search [words]` | search messages |
 | `/drafts` | where something is written and not sent |
 | `/polls` | the open polls you have not voted in, among what this device has loaded |
+| `/reminders` | the messages you asked to be reminded of, the due ones first |
 | `/catchup [account or section]`, `/catchup skip`, `/catchup stop` | go once through the unread chats of one account or one of your sections |
 | `/info`, `/pins` | the room's info, its pinned messages |
 | `/invite <who>`, `/dm <who>`, `/room <name>`, `/join <#room:server>`, `/leave` | rooms and people |
@@ -180,6 +182,26 @@ choose, `Enter` or a click opens the room at the poll, where you vote
 command is given, from what this device has loaded: a poll in a chat
 never opened here, or further back than was read, is not in it, and the
 line under the list says so.
+
+`m` on a selected message asks when to remind you of it: in an hour
+(sixty minutes from now), later today (three hours on, at the full hour:
+at 14:20 it is 17:00; not offered from 21:00 on), tomorrow morning (the
+next day at 9:00) or next week (the next Monday at 9:00). The reminder
+is yours alone and stays on this computer; a message has one, and `m`
+on it again puts it to the other time. When it is due, the status line
+says so once, and a desktop notification does while the terminal does
+not have the focus (where notifications are on); at the next start the
+due ones are said again. `/reminders` lists them, the due ones first:
+the room, its account where there are several, "in a thread", when it
+is due, and the message's words where it happens to be loaded (a
+reminder keeps none). `↑` `↓` choose, `Enter` goes to the message (in
+its thread, where it was made in one), `d` dismisses the reminder, `r`
+puts it to another time, `Esc` closes; a click puts the cursor on a
+row, a second one opens it, and the words below the list can be
+clicked. Going to a message does not dismiss its reminder. A reminder
+whose room is no longer in the list, or whose account is not signed in
+here, opens nothing and says why: dismiss it with `d`. Leaving a room
+or signing an account out takes its reminders along.
 
 `<who>` is a Matrix ID, or a name completed with `@`. A message that is to
 begin with a slash starts with two (`//usr/bin` sends `/usr/bin`, `//me` the

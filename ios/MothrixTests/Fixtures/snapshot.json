@@ -7903,6 +7903,7 @@
           "quoted": false,
           "react": true,
           "reactions": true,
+          "remind": true,
           "reply": true,
           "select": true,
           "thread": true,
@@ -7976,6 +7977,7 @@
           "quoted": false,
           "react": true,
           "reactions": false,
+          "remind": true,
           "reply": true,
           "select": true,
           "thread": true,
@@ -8045,6 +8047,7 @@
           "quoted": false,
           "react": true,
           "reactions": false,
+          "remind": true,
           "reply": true,
           "select": false,
           "thread": true,
@@ -8100,6 +8103,7 @@
           "quoted": false,
           "react": true,
           "reactions": false,
+          "remind": true,
           "reply": true,
           "select": true,
           "thread": true,
@@ -8180,6 +8184,7 @@
           "quoted": false,
           "react": false,
           "reactions": false,
+          "remind": false,
           "reply": false,
           "select": false,
           "thread": false,
@@ -8235,6 +8240,7 @@
           "quoted": false,
           "react": false,
           "reactions": false,
+          "remind": false,
           "reply": false,
           "select": false,
           "thread": false,
@@ -8395,6 +8401,7 @@
         "text": "old: its store could not be opened"
       }
     ],
+    "reminders_due": 0,
     "rooms": [
       {
         "account": 0,

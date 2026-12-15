@@ -732,6 +732,7 @@ async fn run(
     }
     view.set_emoji_usage(mothrix_core::emoji::Usage::load());
     view.set_drafts(load_drafts());
+    view.set_reminders(load_reminders());
     if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
         view.on_desktop();
         view.follow_themes(followed_themes(mothrix_core::theme_files::all()));
@@ -784,13 +785,20 @@ async fn run(
         accounts.sync_sections(&mut view);
         let later = view.take_commands();
         send_all(&mut accounts, &view, later);
+        // Reminders that came due are said, once each. This and the
+        // timer below read the reminders and the clock, no store: they
+        // need not wait while the accounts are paused.
+        view.tell_reminders();
         for event in view.take_events() {
             emit(&*listener, &event);
         }
         // A chat read a moment ago leaves the unread ones when its time
         // is up: the list is told again then.
         let lingering = view.lingering_until();
+        let reminder_wait = view.reminder_wait();
         tokio::select! {
+            () = tokio::time::sleep(reminder_wait.unwrap_or_default()),
+                if reminder_wait.is_some() => {}
             Some((id, update)) = accounts.updates.recv() => accounts.deliver(&mut view, id, update),
             () = tokio::time::sleep_until(
                 lingering.map_or_else(tokio::time::Instant::now, Into::into)
@@ -984,6 +992,7 @@ fn carry_out(
         },
         Effect::UsedEmoji(emoji) => mothrix_core::emoji::Usage::store(&emoji),
         Effect::Drafts(drafts) => store_drafts(&drafts),
+        Effect::Reminders(reminders) => store_reminders(&reminders),
         // The iPhone has its own spelling, and no dictionaries.
         Effect::LoadSpelling(languages) => {
             if DESKTOP.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1118,6 +1127,36 @@ fn load_drafts() -> mothrix_core::drafts::Drafts {
         .and_then(|file| std::fs::read(file).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+/// Where the screens' reminders are kept (the terminal keeps its own
+/// with its state): which messages and when, none of their words;
+/// private all the same, as it says with whom one talks.
+fn reminders_file() -> Option<std::path::PathBuf> {
+    Some(folders::data()?.join("screens-reminders.json"))
+}
+
+/// What the file has of reminders: none where there is no file, or
+/// where it is damaged.
+fn load_reminders() -> mothrix_core::reminders::Reminders {
+    reminders_file()
+        .and_then(|file| std::fs::read(file).ok())
+        .map(|bytes| mothrix_core::reminders::Reminders::read(&bytes))
+        .unwrap_or_default()
+}
+
+fn store_reminders(reminders: &mothrix_core::reminders::Reminders) {
+    let Some(file) = reminders_file() else { return };
+    let saved = (|| {
+        if let Some(dir) = file.parent() {
+            folders::private_dir(dir)?;
+        }
+        let json = serde_json::to_vec(reminders).map_err(std::io::Error::other)?;
+        folders::write_private(&file, &json)
+    })();
+    if let Err(error) = saved {
+        tracing::warn!(%error, "could not keep the reminders");
+    }
 }
 
 fn store_drafts(drafts: &mothrix_core::drafts::Drafts) {

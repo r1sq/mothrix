@@ -24,7 +24,7 @@ mod ui;
 // modules.
 use mothrix_core::{
     accounts, checking, client_state, codeblock, composed, drafts, emoji, features, format, inline,
-    matrix, member, message, model, open_polls,
+    matrix, member, message, model, open_polls, reminders,
     room_key::{self, RoomKey},
     room_settings, search, sections, sidebar, spell, update, verify,
 };
@@ -182,6 +182,7 @@ Inside mothrix (Alt+H or ? shows every key and command):
                p pin, f forward, u first new message, x more (long text,
                all who reacted), b vote in a poll (then 1-9), E end yours,
                g the message a reply answers (or click its quote);
+               m remind me of it (in an hour, later today, tomorrow, next week);
                drag or double-click to copy a part;
                after a: 1-9 your favourites, 0 all emoji
   typing       @name suggests members, :name emoji; Alt+Enter starts a new line;
@@ -191,6 +192,7 @@ Inside mothrix (Alt+H or ? shows every key and command):
                /drafts lists where something is written and not sent;
                /polls the open polls you have not voted in (among what
                this device has loaded);
+               /reminders the messages you asked to be reminded of;
                /catchup [account or section] goes once through its unread
                chats as they are now (Alt+N next, /catchup skip, stop)
 
@@ -827,7 +829,8 @@ fn new_app(paths: &Paths, accounts: Vec<app::Account>) -> App {
     app
 }
 
-/// What a run leaves for the next one: the open room and unsent text.
+/// What a run leaves for the next one: the open room, unsent text and
+/// the reminders.
 #[derive(Default, Serialize, Deserialize)]
 struct SessionState {
     #[serde(default)]
@@ -836,6 +839,11 @@ struct SessionState {
     /// reads as the rooms' own.
     #[serde(default)]
     drafts: drafts::Drafts,
+    /// The messages to come back to, and when: which message, never its
+    /// words. A part that is no reminders reads as none, and the rest of
+    /// the file as it is.
+    #[serde(default)]
+    reminders: reminders::Reminders,
 }
 
 fn state_file() -> Option<std::path::PathBuf> {
@@ -861,16 +869,17 @@ fn load_state(app: &mut App) {
         .map(|file| read_state(&file))
         .unwrap_or_default();
     app.restore_session(Some(state.last_room), state.drafts);
+    app.restore_reminders(state.reminders);
 }
 
-/// The drafts the file keeps of the account of `profile` go: it was
-/// signed out (here, or with `mothrix logout`), or another account signs
-/// in under its name. [`save_state`] keeps what the file has of accounts
+/// The drafts and reminders the file keeps of the account of `profile`
+/// go: it was signed out (here, or with `mothrix logout`), or another
+/// account signs in under its name. [`save_state`] keeps what the file has of accounts
 /// that do not run here, which these would be from now on.
 fn forget_drafts_on_disk(profile: &str) {
     let Some(file) = state_file() else { return };
     let mut state = read_state(&file);
-    if state.drafts.forget_profile(profile) {
+    if state.drafts.forget_profile(profile) | state.reminders.forget_profile(profile) {
         write_state(&file, &state);
     }
 }
@@ -898,18 +907,55 @@ fn save_state(app: &mut App) {
         .iter()
         .map(|account| mothrix_core::accounts::prefix_for(&account.profile))
         .collect();
-    let mut kept = read_state(&file).drafts;
+    let on_disk = read_state(&file);
+    let mut kept = on_disk.drafts;
     kept.retain_rooms(|room| !of_these_accounts(&prefixes, room));
     // And only our accounts' from here: what was read of the others' at
     // the start is old by now.
     let mut ours = drafts;
     ours.retain_rooms(|room| of_these_accounts(&prefixes, room));
     kept.extend(ours);
+    let changed = app.take_reminders_changed();
+    let reminders = reminders_to_keep(on_disk.reminders, &app.state.reminders, &changed, &prefixes);
     let state = SessionState {
         last_room: last_room.unwrap_or_default(),
         drafts: kept,
+        reminders,
     };
     write_state(&file, &state);
+}
+
+/// The reminders the state file keeps from now on: those of the accounts
+/// with these prefixes as they are here (`ours`), the others' as the
+/// file has them (`on_disk`: another mothrix may run with them), but for
+/// the messages in `changed`, whose reminder was dismissed or put to
+/// another time in this one's list: an account that does not run here
+/// has its reminders listed too, to be dismissed.
+fn reminders_to_keep(
+    on_disk: reminders::Reminders,
+    ours: &reminders::Reminders,
+    changed: &[(RoomKey, String)],
+    prefixes: &[String],
+) -> reminders::Reminders {
+    let mut kept = on_disk;
+    kept.retain_rooms(|room| !of_these_accounts(prefixes, room));
+    for (room, event_id) in changed {
+        if of_these_accounts(prefixes, room) {
+            continue;
+        }
+        match ours.get(room, event_id) {
+            Some(reminder) => {
+                kept.reschedule(room, event_id, reminder.due);
+            }
+            None => {
+                kept.dismiss(room, event_id);
+            }
+        }
+    }
+    let mut from_here = ours.clone();
+    from_here.retain_rooms(|room| of_these_accounts(prefixes, room));
+    kept.extend(from_here);
+    kept
 }
 
 /// The dictionaries named in the config, or the defaults.
@@ -1349,6 +1395,8 @@ async fn run_tui(
             }
             // Sections changed here go to the accounts that keep them.
             backend.sync_sections(&mut app);
+            // Reminders that came due are said, once each.
+            app.tell_reminders();
             let shown = paint_frame(&mut terminal, &mut app)?;
             // Sixel pictures sit on top of the text. When what is to be
             // seen of them changed, wipe the screen, draw it again and
@@ -1360,6 +1408,15 @@ async fn run_tui(
             }
 
             let lingering = app.state.lingering_until();
+            // Until the next reminder is due, and a minute at most: the
+            // computer may have slept meanwhile, which this timer does
+            // not count. It reads the list of reminders, never a store.
+            let reminder_wait = {
+                let now = app.clock.secs();
+                (app.state.reminders.next_due(now)).map(|due| {
+                    std::time::Duration::from_secs((due - now).clamp(1, 60).unsigned_abs())
+                })
+            };
             let commands = tokio::select! {
                 () = asked_to_end.next() => {
                     ended = true;
@@ -1409,6 +1466,8 @@ async fn run_tui(
                     app.set_grammar(text, result);
                     Vec::new()
                 }
+                () = tokio::time::sleep(reminder_wait.unwrap_or_default()),
+                    if reminder_wait.is_some() => Vec::new(),
                 // A chat read a moment ago leaves the unread ones when
                 // its time is up: the list is drawn again then.
                 () = tokio::time::sleep_until(
@@ -1832,6 +1891,58 @@ mod tests {
             size.contains("--size") && size.contains("100xabc"),
             "{size}"
         );
+    }
+
+    #[test]
+    fn the_state_file_keeps_other_accounts_reminders_but_for_what_was_changed_here() {
+        let key = |room: &str| RoomKey::from(room);
+        // On disk: ours (as they were at the start), and two accounts
+        // that do not run here, one of them another mothrix's, which
+        // made a reminder since.
+        let mut on_disk = reminders::Reminders::default();
+        on_disk.set(&key("!a"), None, "$old", 100, 1);
+        on_disk.set(&key("work/!b"), None, "$dismissed", 200, 1);
+        on_disk.set(&key("work/!b"), None, "$moved", 300, 1);
+        on_disk.set(&key("work/!b"), None, "$untouched", 400, 1);
+        on_disk.set(&key("work/!b"), None, "$new", 500, 1);
+        // Here: ours changed, and of the other account's what was read
+        // at the start, one dismissed and one put to another time.
+        let mut ours = reminders::Reminders::default();
+        ours.set(&key("!a"), None, "$mine", 150, 1);
+        ours.set(&key("work/!b"), None, "$moved", 900, 1);
+        ours.set(&key("work/!b"), None, "$untouched", 400, 1);
+        let changed = [
+            (key("work/!b"), "$dismissed".to_owned()),
+            (key("work/!b"), "$moved".to_owned()),
+        ];
+        let kept = reminders_to_keep(on_disk, &ours, &changed, &[String::new()]);
+        let mut listed: Vec<(String, String, i64)> = kept
+            .iter()
+            .map(|kept| (kept.room.to_string(), kept.event_id.clone(), kept.due))
+            .collect();
+        listed.sort();
+        let row = |room: &str, event_id: &str, due| (room.to_owned(), event_id.to_owned(), due);
+        assert_eq!(
+            listed,
+            [
+                row("!a", "$mine", 150),
+                row("work/!b", "$moved", 900),
+                row("work/!b", "$new", 500),
+                row("work/!b", "$untouched", 400),
+            ]
+        );
+        // A state file from before reminders, and one whose reminders
+        // are damaged, still give their drafts and room.
+        let state: SessionState =
+            serde_json::from_str(r#"{"last_room": "!a", "drafts": {"!a": "x"}}"#).unwrap();
+        assert!(state.reminders.is_empty());
+        let state: SessionState = serde_json::from_str(
+            r#"{"last_room": "!a", "drafts": {"!a": "x"}, "reminders": [1, 2]}"#,
+        )
+        .unwrap();
+        assert!(state.reminders.is_empty());
+        assert_eq!(state.last_room, "!a");
+        assert_eq!(state.drafts.len(), 1);
     }
 
     #[test]
