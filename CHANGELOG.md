@@ -3,6 +3,25 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.25.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Added
+
+- Drafts: `/drafts` in the terminal, and "Drafts" on the search page of the desktop GUI and the iPhone app, list the messages begun and not sent, by account, room and thread. One opens its conversation with its draft. What is written is shown only when asked for (`t` in the terminal).
+- Catching up: `/catchup NAME` goes through the unread chats of one account or one own section in the order they had when it began, so that a busy chat does not pull back. The status line says how far it is ("School: 3 of 12"); `Alt+N` opens the next one, `/catchup skip` passes it without opening it, so that it stays unread, and `/catchup stop` ends the pass. At the end it says how many chats got something new meanwhile, and `/catchup` goes through those. In the desktop GUI and the iPhone app, an account's line and an own section's header offer "Catch up" in their menu (held on the iPhone, a right click on the desktop), and the button for the next unread chat shows the progress, with Skip and Stop.
+- `Alt+N` opens the next unread chat in the terminal and the desktop GUI, also without a pass. The key can be changed (`next_unread`).
+- Open polls: `/polls` in the terminal, and "Open polls" on the search page of the desktop GUI and the iPhone app, list the polls that are not ended and that you have not voted in, with account, room and question; one opens its room at the poll. Only polls this device has loaded are listed, and no results are shown there.
+- Reminders: "Remind me" on a message (`m` in the terminal, the message's menu in the desktop GUI and the iPhone app) sets a private reminder for in an hour, later today, tomorrow morning or next week. When it is due mothrix says so, with a notification where the terminal is not in front, and again at the next start. `/reminders` in the terminal and "Reminders" on the search page list them: open the message where it was written, dismiss the reminder or take another time. Reminders are kept on this device only, without the message's text; nobody else sees them. The iPhone app says nothing about a reminder while it is closed.
+
+### Fixed
+
+- A search in all chats repeated after one account was shown alone could list hits from the other account, whose answer to the first search came late.
+- Going to a message that had to be loaded first (a search hit, the message a reply quotes) could move the selection away again when an earlier such request was answered late, also in a chat opened meanwhile, or say there that the message could not be loaded.
+- In the terminal, the text of a message that was not sent because its thread did not open could be put into the message box of another thread of the same room. It is kept as the room's draft now.
+- In the desktop GUI and the iPhone app, two messages could count as one row when the conversation was built anew. This was not seen to happen; it is ruled out now.
+
 ## 0.24.2
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
