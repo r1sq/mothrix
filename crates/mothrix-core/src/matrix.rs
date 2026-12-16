@@ -2537,8 +2537,14 @@ impl Session {
                 if let Some(current) = open.as_ref() {
                     let timeline = Arc::clone(&current.timeline);
                     // The page goes into the store: not while paused.
+                    let tx = tx.clone();
                     spawn_resumed(paused.subscribe(), async move {
-                        let _ = timeline.paginate_backwards(40).await;
+                        if let Err(error) = timeline.paginate_backwards(40).await {
+                            tracing::warn!("earlier messages: {error}");
+                            let _ = tx.send(Update::Notice(format!(
+                                "Could not load earlier messages: {error}"
+                            )));
+                        }
                     });
                 }
             }
@@ -4104,6 +4110,8 @@ async fn timeline_loop(
     });
     let (poll_loaded_tx, mut poll_loaded) = mpsc::unbounded_channel::<PollLoaded>();
     let (receipt_failed_tx, mut receipt_failed) = mpsc::unbounded_channel::<bool>();
+    // How many receipts in a row did not go out.
+    let receipt_tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (mut items, stream) = timeline.subscribe().await;
     let mut stream = Box::pin(stream);
     let mut names = Names::new();
@@ -4124,6 +4132,7 @@ async fn timeline_loop(
         let room = room.clone();
         let room_id = room_id.clone();
         let tx = tx.clone();
+        let (paused, following) = (paused.clone(), following.clone());
         // The members go into the store: not while paused.
         spawn_resumed(paused.clone(), async move {
             timeline.fetch_members().await;
@@ -4142,7 +4151,7 @@ async fn timeline_loop(
             }
             let _ = members_loaded_tx.send(());
             if short {
-                let _ = timeline.paginate_backwards(40).await;
+                fill(&timeline, paused, following).await;
             }
         });
     }
@@ -4160,11 +4169,7 @@ async fn timeline_loop(
         }
         if std::mem::replace(&mut changed, true) {
             while let Ok(with_threads) = receipt_failed.try_recv() {
-                if with_threads {
-                    watch.read_with_threads_failed();
-                } else {
-                    watch.read_failed();
-                }
+                receipt_did_not_go(&mut watch, with_threads);
             }
             let (seen, pictures) = seen_in(&items, &watch);
             let todo = watch.see(seen);
@@ -4226,36 +4231,47 @@ async fn timeline_loop(
             }
             // Receipts go out beside the loop: a slow or rate-limiting server
             // must not hold up showing what arrives. One that did not go out
-            // is sent again with the next snapshot (the loop comes round with
-            // every change in the room).
+            // is said to the loop after a wait that grows with each failure
+            // in a row, and the loop then comes round and sends it again: a
+            // room in which nothing else happens would stay unread.
             let newest = todo
                 .read_with_threads
                 .and_then(|id| OwnedEventId::try_from(id).ok());
             if todo.mark_read || newest.is_some() || todo.clear_unread_flag {
-                let (timeline, room, failed) = (
+                let (timeline, room, failed, tries) = (
                     Arc::clone(&timeline),
                     room.clone(),
                     receipt_failed_tx.clone(),
+                    Arc::clone(&receipt_tries),
                 );
                 let (mark_read, clear_flag) = (todo.mark_read, todo.clear_unread_flag);
                 tokio::spawn(async move {
-                    if mark_read && timeline.mark_as_read(ReceiptType::Read).await.is_err() {
-                        let _ = failed.send(false);
-                    }
-                    if let Some(newest) = newest
-                        && room
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let read = !mark_read || timeline.mark_as_read(ReceiptType::Read).await.is_ok();
+                    let with_threads = match newest {
+                        Some(newest) => room
                             .send_single_receipt(
                                 ReceiptType::Read,
                                 ReceiptThread::Unthreaded,
                                 newest,
                             )
                             .await
-                            .is_err()
-                    {
-                        let _ = failed.send(true);
-                    }
+                            .is_ok(),
+                        None => true,
+                    };
                     if clear_flag && room.is_marked_unread() {
                         let _ = room.set_unread_flag(false).await;
+                    }
+                    if read && with_threads {
+                        tries.store(0, Relaxed);
+                        return;
+                    }
+                    tokio::time::sleep(retry_after(tries.fetch_add(1, Relaxed))).await;
+                    if !read {
+                        let _ = failed.send(false);
+                    }
+                    if !with_threads {
+                        let _ = failed.send(true);
                     }
                 });
             }
@@ -4298,6 +4314,10 @@ async fn timeline_loop(
             }
             // The member list is in: names not found before may be now.
             Some(()) = members_loaded.recv() => missed.clear(),
+            // A receipt did not go out, and its wait is over: once more.
+            Some(with_threads) = receipt_failed.recv() => {
+                receipt_did_not_go(&mut watch, with_threads);
+            }
             Some(nudge) = nudges.recv() => match nudge {
                 Nudge::PollChanged(poll_id) if watch.poll_changed(&poll_id) => {
                     tokio::spawn(load_poll_events(
@@ -4500,7 +4520,7 @@ async fn load_poll_events(
             return;
         }
         tokio::select! {
-            () = tokio::time::sleep(poll_retry_after(tries)) => {}
+            () = tokio::time::sleep(retry_after(tries)) => {}
             () = done.closed() => return,
         }
         tries += 1;
@@ -4550,9 +4570,43 @@ fn spawn_resumed(
     });
 }
 
-/// How long to wait before a poll's answers are read once more, after
-/// `tries` readings that failed.
-fn poll_retry_after(tries: usize) -> Duration {
+/// A receipt did not go out: the next snapshot asks for it again.
+fn receipt_did_not_go(watch: &mut RoomWatch, with_threads: bool) {
+    if with_threads {
+        watch.read_with_threads_failed();
+    } else {
+        watch.read_failed();
+    }
+}
+
+/// Fill the screen of a room that opened with few messages: a page of
+/// earlier ones, asked for again after a wait while the server does not
+/// answer (a room opened without a connection would stay empty), until
+/// the room is no longer followed.
+async fn fill(
+    timeline: &Timeline,
+    mut paused: tokio::sync::watch::Receiver<bool>,
+    following: mpsc::Sender<()>,
+) {
+    let mut tries = 0;
+    while let Err(error) = timeline.paginate_backwards(40).await {
+        tracing::warn!("earlier messages of a room just opened: {error}");
+        tokio::select! {
+            () = following.closed() => return,
+            () = tokio::time::sleep(retry_after(tries)) => {}
+        }
+        tries += 1;
+        // The page goes into the store: not while paused.
+        if !resumed(&mut paused).await {
+            return;
+        }
+    }
+}
+
+/// How long to wait before something the server did not answer (a
+/// poll's answers, a receipt, a room's first page) is asked once more,
+/// after `tries` that failed.
+fn retry_after(tries: usize) -> Duration {
     const WAITS: [u64; 4] = [5, 15, 60, 300];
     Duration::from_secs(WAITS[tries.min(WAITS.len() - 1)])
 }
@@ -4936,7 +4990,7 @@ const PICTURE_TRIES: usize = 4;
 fn picture_retry_after(tries: usize) -> Option<Duration> {
     (1..PICTURE_TRIES)
         .contains(&tries)
-        .then(|| poll_retry_after(tries - 1))
+        .then(|| retry_after(tries - 1))
 }
 
 /// Ask for a picture once: its small version first, the picture itself
