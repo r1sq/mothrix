@@ -3,6 +3,19 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.26.3
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Changed
+
+- On the iPhone, "Remind me…" on a message and "Another time" on a reminder open the wheels for the date and time at once, and "Done" sets the reminder. The list of offered times is no longer shown there; the desktop GUI and the terminal keep it.
+
+### Fixed
+
+- A reply sent from IServ's messenger to a message of several paragraphs showed the quoted message again in front of the answer, as lines of HTML (`><p>…</p>`). Only the answer is shown now, with the line that says what it replies to.
+- `mothrix events` says where a message's plain text holds HTML tags, by the tags' names.
+
 ## 0.26.2
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
