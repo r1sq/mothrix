@@ -3,6 +3,15 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.26.4
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Fixed
+
+- A chat opened while its server did not answer stayed unread and without its earlier messages, also after the server was back. The read receipt and the first page of earlier messages are now asked again by themselves, after a wait that grows from 5 seconds to 5 minutes, until they go through.
+- "Load older" that fails says so ("Could not load earlier messages: …") instead of doing nothing.
+
 ## 0.26.3
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
