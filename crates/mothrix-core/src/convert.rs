@@ -124,7 +124,8 @@ fn embedded_summary(event: &EmbeddedEvent, names: &Names) -> (String, String) {
         TimelineItemContent::MsgLike(content) => match &content.kind {
             MsgLikeKind::Message(message) => first_line(own_words(
                 message.body(),
-                content.in_reply_to.is_some() && message.is_edited(),
+                content.in_reply_to.is_some(),
+                message.is_edited(),
             )),
             MsgLikeKind::Poll(poll) => first_line(&poll.results().question),
             _ => String::new(),
@@ -135,14 +136,31 @@ fn embedded_summary(event: &EmbeddedEvent, names: &Names) -> (String, String) {
 }
 
 /// A message's text without the quote in front of it, where the SDK
-/// left one that is not its sender's words: it takes the quote off a
-/// reply, but not off a reply's edit, which by the spec has none. IServ's
-/// messenger sends one there (with the quoted message's HTML in it).
-pub(crate) fn own_words(body: &str, edited_reply: bool) -> &str {
-    if !edited_reply {
+/// left one that is not its sender's words. It takes the quote off a
+/// reply, but not off a reply's edit, which by the spec has none: IServ's
+/// messenger sends one there (with the quoted message's HTML in it). And
+/// it takes off only the lines that begin with "> ": IServ quotes an
+/// empty line as a bare ">", where the SDK stops, so that the rest of
+/// the quote (the quoted message's HTML, line by line) stayed in front
+/// of the answer. A text that still begins with a bare ">" after the
+/// SDK's work is that rest: what somebody quotes themselves in a reply
+/// comes after the empty line that ends the quote of the message.
+pub(crate) fn own_words(body: &str, reply: bool, edited: bool) -> &str {
+    if !reply {
         return body;
     }
-    reply_fallback(body).map_or(body, |fallback| fallback.rest)
+    if edited {
+        return reply_fallback(body).map_or(body, |fallback| fallback.rest);
+    }
+    if body.lines().next().map(str::trim_end) != Some(">") {
+        return body;
+    }
+    let mut rest = body;
+    while rest.starts_with('>') {
+        rest = rest.split_once('\n').map_or("", |(_, after)| after);
+    }
+    let rest = rest.strip_prefix('\n').unwrap_or(rest);
+    if rest.trim().is_empty() { body } else { rest }
 }
 
 fn first_line(text: &str) -> String {
@@ -397,7 +415,8 @@ pub fn convert(
                     out.edited = message.is_edited();
                     out.body = own_words(
                         message.body(),
-                        content.in_reply_to.is_some() && message.is_edited(),
+                        content.in_reply_to.is_some(),
+                        message.is_edited(),
                     )
                     .to_owned();
                     // A quote in front that the SDK left there is only what
@@ -897,10 +916,32 @@ mod tests {
     #[test]
     fn an_edited_reply_loses_the_quote_its_edit_came_with() {
         let body = "> <@amy:x> <mx-reply><blockquote><a href=\"https://matrix.to/#/!r:x/$e\">In reply to</a><br>Morning\n\nI put it back";
-        assert_eq!(own_words(body, true), "I put it back");
+        assert_eq!(own_words(body, true, true), "I put it back");
         // Not an edited reply: the quote is its sender's own words.
-        assert_eq!(own_words(body, false), body);
-        assert_eq!(own_words("no quote", true), "no quote");
+        assert_eq!(own_words(body, false, true), body);
+        assert_eq!(own_words(body, true, false), body);
+        assert_eq!(own_words("no quote", true, true), "no quote");
+    }
+
+    #[test]
+    fn a_reply_loses_the_rest_of_a_quote_the_sdk_stopped_in() {
+        // IServ quotes a message of several paragraphs as its HTML, line
+        // by line, an empty line as a bare ">": ruma takes off the
+        // lines that begin with "> " and stops there. What it leaves:
+        let left = ">\n> <p>second</p>\n> <p>third</p>\n\nmy answer\nin two lines";
+        assert_eq!(own_words(left, true, false), "my answer\nin two lines");
+        // Only of a reply, and only where it begins with a bare ">".
+        assert_eq!(own_words(left, false, false), left);
+        let own_quote = "> what I quote myself\n\nmy answer";
+        assert_eq!(own_words(own_quote, true, false), own_quote);
+        // Nothing but the rest of a quote: left as it is.
+        assert_eq!(own_words(">\n> <p>x</p>", true, false), ">\n> <p>x</p>");
+        // What the SDK does with such a quote, to hold this to it.
+        let sent = "> <@amy:x> <p>first</p>\n>\n> <p>second</p>\n> <p>third</p>\n\nmy answer\nin two lines";
+        assert_eq!(
+            matrix_sdk::ruma::events::room::message::sanitize::remove_plain_reply_fallback(sent),
+            left
+        );
     }
 
     #[test]

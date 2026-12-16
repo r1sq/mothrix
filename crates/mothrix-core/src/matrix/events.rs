@@ -104,8 +104,86 @@ fn text_shape(text: &str) -> String {
             shape.push_str(", starting with a user's id");
         }
     }
+    // HTML where plain text belongs (a client that copies a message's
+    // HTML into `body`): which tags, and in how many lines, apart for
+    // the quoted lines and the others.
+    let tagged = |quoted: bool| {
+        let mut tags: Vec<&str> = Vec::new();
+        let mut count = 0;
+        for line in text.lines().filter(|line| line.starts_with('>') == quoted) {
+            let found = tags_in(line);
+            if !found.is_empty() {
+                count += 1;
+            }
+            for tag in found {
+                if !tags.contains(&tag) {
+                    tags.push(tag);
+                }
+            }
+        }
+        (count, tags.join(" "))
+    };
+    let (in_quote, tags) = tagged(true);
+    if in_quote > 0 {
+        shape.push_str(&format!(", HTML tags in {in_quote} quoted ({tags})"));
+    }
+    let (in_own, tags) = tagged(false);
+    if in_own > 0 {
+        shape.push_str(&format!(", HTML tags in {in_own} not quoted ({tags})"));
+    }
     shape.push('>');
     shape
+}
+
+/// The HTML tags written out in a line of plain text, by name: only
+/// names HTML has, so that no word somebody put in angle brackets is
+/// said.
+fn tags_in(line: &str) -> Vec<&'static str> {
+    const TAGS: [&str; 24] = [
+        "p",
+        "br",
+        "b",
+        "i",
+        "u",
+        "s",
+        "a",
+        "em",
+        "strong",
+        "del",
+        "code",
+        "pre",
+        "blockquote",
+        "ul",
+        "ol",
+        "li",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "span",
+        "div",
+        "mx-reply",
+        "font",
+    ];
+    let mut found = Vec::new();
+    let mut rest = line;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at + 1..];
+        let name = rest.strip_prefix('/').unwrap_or(rest);
+        let end = name
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .unwrap_or(name.len());
+        let closes = name[end..].starts_with(['>', ' ', '/']);
+        if let Some(tag) = TAGS
+            .iter()
+            .find(|tag| name[..end].eq_ignore_ascii_case(tag))
+            && closes
+            && !found.contains(tag)
+        {
+            found.push(*tag);
+        }
+    }
+    found
 }
 
 /// How an HTML text is built, without a word of it: its tags in the order
@@ -268,5 +346,18 @@ mod tests {
         );
         let shown = shape.to_string();
         assert!(!shown.contains("secret") && !shown.contains("amy") && !shown.contains("answer"));
+
+        // HTML written into the plain text is said by its tags alone,
+        // apart for the quote and the rest; a word in angle brackets is
+        // not a tag.
+        let shape = shape_of(&serde_json::json!({
+            "body": "> <@amy:x> <p>secret</p><p>more</p>\n\n<p>my <b>answer</b></p>\n<hidden> x </p>\nplain",
+        }));
+        assert_eq!(
+            shape["body"],
+            "<text: 5 lines, 1 quoted from the first line, starting with a user's id, \
+             HTML tags in 1 quoted (p), HTML tags in 2 not quoted (p b)>"
+        );
+        assert!(!shape.to_string().contains("hidden"));
     }
 }
