@@ -3,6 +3,18 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.26.1
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Added
+
+- The iPhone app tells a reminder with a notification at its time, also while the app is closed or in the background: "Reminder", with the room's name and never the message's words. A tap opens the message. A reminder that is dismissed or put to another time takes its notification along. iOS has to allow mothrix's notifications, and the "notifications" switch in mothrix has to be on. While the app is in front it says the reminder itself, as before.
+
+### Fixed
+
+- On the iPhone, "Remind me then" needed two taps while the keyboard was open: the first only closed the keyboard.
+
 ## 0.26.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
