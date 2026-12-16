@@ -1811,6 +1811,19 @@
     "type": "reminders_due"
   },
   {
+    "alarms": [
+      {
+        "at": 1797000000,
+        "body": "A message in Standup.",
+        "event_id": "$later",
+        "room": "work/!b",
+        "thread": "$root",
+        "title": "Reminder"
+      }
+    ],
+    "type": "reminder_alarms"
+  },
+  {
     "asked": 13,
     "releases": [
       {

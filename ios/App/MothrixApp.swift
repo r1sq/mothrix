@@ -26,6 +26,9 @@ struct MothrixApp: App {
                     if let room = delegate.takeWaiting() {
                         store.openFromNotification(room)
                     }
+                    if let reminder = delegate.takeWaitingReminder() {
+                        store.openReminder(room: reminder.room, event: reminder.event)
+                    }
                     // Started by iOS in the background (for a notification's
                     // Reply, say): the phase never changes to it, so it is
                     // paused here, as an app that went there is.
@@ -43,6 +46,8 @@ struct MothrixApp: App {
                     // rooms as they sync.
                     if phase == .active {
                         store.showBadge(again: true)
+                        // What came due meanwhile the app says itself now.
+                        Alarms.clearShown()
                     }
                     if phase == .background {
                         store.pause()
@@ -208,6 +213,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// The room of a notification tapped before `store` was set.
     private var waiting: String?
 
+    /// The reminder of a notification tapped before `store` was set.
+    private var waitingReminder: (room: String, event: String)?
+
+    /// That reminder, once.
+    func takeWaitingReminder() -> (room: String, event: String)? {
+        let reminder = waitingReminder
+        waitingReminder = nil
+        return reminder
+    }
+
     /// That room, once.
     func takeWaiting() -> String? {
         let room = waiting
@@ -262,7 +277,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// count, also for a message the open room has read already; the
     /// notification extension has kept that count, so the app says its
     /// own again). Only our own word that an answer did not go out is
-    /// shown here too.
+    /// shown here too; a reminder of the app's own (`Alarms`) is not,
+    /// since the app says it itself then.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
@@ -285,6 +301,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) async {
         let request = response.notification.request
         let info = request.content.userInfo
+        // A reminder of the app's own (`Alarms`): its message opens.
+        if let room = info["mothrix_reminder_room"] as? String,
+           let event = info["mothrix_reminder_event"] as? String {
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+            await MainActor.run {
+                if let store = self.store {
+                    store.openReminder(room: room, event: event)
+                } else {
+                    self.waitingReminder = (room, event)
+                }
+            }
+            return
+        }
         guard let room = info["mothrix_room"] as? String else { return }
         // The thread the message is in: an answer goes there too.
         let thread = info["mothrix_thread"] as? String

@@ -738,6 +738,9 @@ export type Event =
   | { type: "reminders"; asked: number; reminders: Reminder[] }
   // How many reminders are due.
   | { type: "reminders_due"; due: number }
+  // The reminders to come, for the device to say at their times: the
+  // iPhone app's own part reads it (ios/App/Store.swift), no screen.
+  | { type: "reminder_alarms"; alarms: unknown[] }
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
   | { type: "raise" }
@@ -1299,6 +1302,8 @@ export function reduce(state: State, event: Input): Step {
       return next({ reminderList: event.reminders });
     case "reminders_due":
       return next({ remindersDue: event.due });
+    case "reminder_alarms":
+      return next({});
     case "link_preview":
       return next({ linkPreviews: { ...state.linkPreviews, [event.url]: [event.title, event.description] } });
     case "verify":

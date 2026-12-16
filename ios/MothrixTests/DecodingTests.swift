@@ -7,6 +7,7 @@
 // (MOTHRIX_WRITE_FIXTURES=1 cargo test -p mothrix-ffi): when a Rust type
 // changes, write them again and see whether this still decodes.
 
+import UserNotifications
 import XCTest
 @testable import Mothrix
 
@@ -37,5 +38,24 @@ final class DecodingTests: XCTestCase {
         XCTAssertTrue(events.contains { if case .opened(let room, _) = $0 { return room != nil }; return false })
         XCTAssertTrue(events.contains { if case .settings(let settings) = $0 { return settings.theme.name == "mothrix" }; return false })
         XCTAssertTrue(events.contains { if case .other("timeline") = $0 { return true }; return false })
+        let alarms = events.compactMap { if case .reminderAlarms(let list) = $0 { return list }; return nil }.first
+        XCTAssertEqual(alarms?.first?.eventId, "$later")
+        XCTAssertEqual(alarms?.first?.body, "A message in Standup.")
+    }
+
+    /// A reminder to come is a notification at its time that says where
+    /// to go when it is tapped; one whose time has passed is none.
+    func testAReminderToComeIsANotificationAtItsTime() throws {
+        let alarm = Alarm(room: "work/!b", thread: nil, eventId: "$later", at: 1_797_000_000,
+                          title: "Reminder", body: "A message in Standup.")
+        let before = Date(timeIntervalSince1970: 1_796_999_000)
+        let request = try XCTUnwrap(Alarms.request(alarm, now: before))
+        XCTAssertEqual(request.identifier, "reminder:work/!b|$later")
+        XCTAssertEqual(request.content.body, "A message in Standup.")
+        XCTAssertEqual(request.content.userInfo["mothrix_reminder_room"] as? String, "work/!b")
+        XCTAssertEqual(request.content.userInfo["mothrix_reminder_event"] as? String, "$later")
+        let trigger = try XCTUnwrap(request.trigger as? UNCalendarNotificationTrigger)
+        XCTAssertEqual(trigger.nextTriggerDate(), Date(timeIntervalSince1970: 1_797_000_000))
+        XCTAssertNil(Alarms.request(alarm, now: Date(timeIntervalSince1970: 1_797_000_000)))
     }
 }

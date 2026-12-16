@@ -173,6 +173,7 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `App/Store.swift` | starts mothrix-ffi, keeps what push, the icon's number and the share extension need, sends actions; push token to pushers |
 | `App/Look.swift`, `App/Capture.swift` | the start screen's colours and moth; recording voice messages |
 | `Shared/StoreKey.swift` | in the app and both extensions: the stores' passphrase, made once and kept in the Keychain (the app group's access group), handed to Rust (`store_passphrase`) before anything starts |
+| `App/Alarms.swift` | reminders while the app is not in front: the ones still to come, as Rust tells them (`reminder_alarms`, all of them each time), scheduled with iOS as notifications of the app's own, those no longer named taken back; a tap opens the message (`Store.openReminder`, once its room is listed) |
 | `Shared/Badge.swift` | the number on the app's icon: one count per account in the app group's settings, written by the app (its unread chats) and by the notification extension (what each push says), shown as their sum |
 | `Share/ShareViewController.swift` | the share extension: rooms from `share-rooms.json` (the app writes it), sends through Rust's `share` |
 | `NSE/NotificationService.swift` | fetches and decrypts the message a push is about |
@@ -660,8 +661,11 @@ could only be tested here.
   in the desktop's window. Whether the iPhone tells this device's time
   zone to Rust (chrono's `Local`, which core's `Clock::Wall` reads) was
   never seen: a wrong zone would move "tomorrow morning". The iPhone
-  app says nothing of a reminder while it is closed (that needs a local
-  notification scheduled in Swift). A time of one's own (2026-12-15):
+  app hands the reminders to come to iOS as notifications of its own
+  (2026-12-16: `reminders::Alarm`, `Event::ReminderAlarms`,
+  `ios/App/Alarms.swift`): seen in the simulator with the app in the
+  background, the banner at its time and the room opening from it; not
+  with the app ended, started by the tap, or on a phone. A time of one's own (2026-12-15):
   the terminal's "Another time…" line was seen in snapshot mode against
   the test server. On the screens the page, the calendar (nsh's
   `DatePicker`, which has no look of its own: every class it has is set

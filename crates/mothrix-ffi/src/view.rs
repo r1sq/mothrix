@@ -340,6 +340,30 @@ pub enum Event {
     RemindersDue {
         due: usize,
     },
+    /// The reminders still to come, for the device to say by itself at
+    /// their times (the iPhone app hands them to iOS as notifications
+    /// of its own, since it says nothing while it is closed): all of
+    /// them each time, the next ones first, told when they differ and
+    /// only once the rooms are listed. What was handed over before and
+    /// is not among them is taken back. Empty where the preferences
+    /// want no notifications. The screens do nothing with it.
+    ReminderAlarms {
+        alarms: Vec<AlarmShown>,
+    },
+}
+
+/// One of [`Event::ReminderAlarms`]: core's `reminders::Alarm`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AlarmShown {
+    /// What a tap opens (`open_reminder`).
+    pub room: RoomKey,
+    pub thread: Option<String>,
+    pub event_id: String,
+    /// When, in seconds since 1970 (UTC).
+    pub at: i64,
+    pub title: String,
+    /// It names the room.
+    pub body: Cleaned<String>,
 }
 
 // The account's label, the room's name and the message's words (where
@@ -1518,6 +1542,8 @@ struct Told {
     next_unread: Option<RoomKey>,
     catch_up: Option<Progress>,
     reminders_due: usize,
+    /// None until the rooms were listed.
+    alarms: Option<Vec<mothrix_core::reminders::Alarm>>,
     settings: Option<Settings>,
     /// What the settings were made of: the same again, they are not
     /// made again.
@@ -2014,6 +2040,25 @@ impl View {
             events.push(Event::RemindersDue { due });
             // What a list of them says of each ("due since") changed too.
             self.reminders_changed();
+        }
+        if let Some(alarms) = self.state.reminder_alarms(self.clock.secs())
+            && self.told.alarms.as_ref() != Some(&alarms)
+        {
+            events.push(Event::ReminderAlarms {
+                alarms: alarms
+                    .iter()
+                    .cloned()
+                    .map(|alarm| AlarmShown {
+                        room: alarm.room,
+                        thread: alarm.thread,
+                        event_id: alarm.event_id,
+                        at: alarm.at,
+                        title: alarm.title,
+                        body: shown(alarm.body),
+                    })
+                    .collect(),
+            });
+            self.told.alarms = Some(alarms);
         }
         if !self
             .told
@@ -4508,6 +4553,81 @@ mod tests {
     }
 
     #[test]
+    fn the_reminders_to_come_are_told_for_the_device_to_say_them_itself() {
+        let alarms = |events: &[Event]| {
+            events.iter().find_map(|event| match event {
+                Event::ReminderAlarms { alarms } => Some(
+                    alarms
+                        .iter()
+                        .map(|alarm| (alarm.event_id.clone(), alarm.at))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+        };
+        let mut view = view_at_afternoon();
+        let now = afternoon().timestamp();
+        // The rooms are listed, and that none is to come was said.
+        assert_eq!(alarms(&view.take_events()), None);
+        view.state
+            .reminders
+            .set(&"work/!b".into(), None, "$2", now + 3600, 1);
+        view.state
+            .reminders
+            .set(&"!a".into(), None, "$1", now + 30, 1);
+        // One in a room that is not listed has no name to be said with.
+        view.state
+            .reminders
+            .set(&"!gone".into(), None, "$3", now + 60, 1);
+        let events = view.take_events();
+        assert_eq!(
+            alarms(&events),
+            Some(vec![
+                ("$1".to_owned(), now + 30),
+                ("$2".to_owned(), now + 3600)
+            ])
+        );
+        let Some(Event::ReminderAlarms { alarms: told }) = events
+            .iter()
+            .find(|event| matches!(event, Event::ReminderAlarms { .. }))
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            (told[0].title.as_str(), told[0].body.clone().into_inner()),
+            ("Reminder", "A message in !a.".to_owned())
+        );
+        // The same again is not told again.
+        assert_eq!(alarms(&view.take_events()), None);
+        // One came due: the app says that itself, the device no more.
+        view.clock = Clock::At(afternoon() + chrono::Duration::seconds(30));
+        assert_eq!(
+            alarms(&view.take_events()),
+            Some(vec![("$2".to_owned(), now + 3600)])
+        );
+        // Put to another time, dismissed: told as it is now.
+        view.state
+            .reminders
+            .set(&"work/!b".into(), None, "$2", now + 7200, 1);
+        assert_eq!(
+            alarms(&view.take_events()),
+            Some(vec![("$2".to_owned(), now + 7200)])
+        );
+        view.act(Action::DismissReminder {
+            room: "work/!b".into(),
+            event_id: "$2".into(),
+        });
+        assert_eq!(alarms(&view.take_events()), Some(vec![]));
+        // No notifications wanted: none to come either.
+        view.state
+            .reminders
+            .set(&"!a".into(), None, "$4", now + 7200, 1);
+        assert!(alarms(&view.take_events()).is_some_and(|list| list.len() == 1));
+        view.state.prefs.notifications = false;
+        assert_eq!(alarms(&view.take_events()), Some(vec![]));
+    }
+
+    #[test]
     fn what_comes_due_is_said_once_counted_for_the_screens_and_in_the_snapshot() {
         let mut view = view_at_afternoon();
         let now = afternoon().timestamp();
@@ -5436,6 +5556,7 @@ mod tests {
             "drafts",
             "reminders",
             "reminders_due",
+            "reminder_alarms",
             "media_kept",
             "sign_in",
             "problems",
@@ -7145,6 +7266,16 @@ mod tests {
                 ]),
             },
             Event::RemindersDue { due: 1 },
+            Event::ReminderAlarms {
+                alarms: vec![AlarmShown {
+                    room: "work/!b".into(),
+                    thread: Some("$root".into()),
+                    event_id: "$later".into(),
+                    at: 1_797_000_000,
+                    title: "Reminder".into(),
+                    body: shown("A message in Standup.".to_owned()),
+                }],
+            },
             Event::Changelog {
                 asked: 13,
                 releases: vec![ChangelogRelease {
@@ -7166,7 +7297,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 41;
+        const KINDS: usize = 42;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -7209,6 +7340,7 @@ mod tests {
             Event::Reminders { .. } => 38,
             Event::RemindersDue { .. } => 39,
             Event::RemindAt { .. } => 40,
+            Event::ReminderAlarms { .. } => 41,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(

@@ -767,6 +767,29 @@ pub struct ReminderRow {
     pub text: String,
 }
 
+/// A reminder still to come, as a device is asked to say it by itself
+/// when its time comes ([`ClientState::reminder_alarms`]): the iPhone
+/// says nothing while the app is closed, so the app hands iOS these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alarm {
+    /// The room of the message (its key), its thread and the message:
+    /// what opens when the notification is tapped.
+    pub room: RoomKey,
+    pub thread: Option<String>,
+    pub event_id: String,
+    /// When it is due, in seconds since 1970 (UTC).
+    pub at: i64,
+    /// "Reminder"
+    pub title: String,
+    /// "A message in Lunch.": the room's name, never the message's
+    /// words, which a reminder does not hold.
+    pub body: String,
+}
+
+/// How many reminders a device is asked to say by itself, the next
+/// ones first (iOS keeps 64 notifications to come per app).
+pub const ALARMS: usize = 32;
+
 /// What a front end says once about reminders whose time has come
 /// ([`ClientState::reminders_told`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -895,6 +918,40 @@ impl ClientState {
     /// How many reminders are due at `now` (seconds since 1970).
     pub fn reminders_due(&self, now: i64) -> usize {
         self.reminders.due(now).len()
+    }
+
+    /// The reminders still to come at `now`, the next ones first and
+    /// [`ALARMS`] at most, as notifications a device is to show by
+    /// itself at their times. None before the first rooms are listed
+    /// (there is no name to say them with yet, and what the device was
+    /// handed last stays); an empty list where the preferences want no
+    /// notifications. One whose room is not listed has none.
+    pub fn reminder_alarms(&self, now: i64) -> Option<Vec<Alarm>> {
+        if self.rooms.is_empty() {
+            return None;
+        }
+        if !self.prefs.notifications {
+            return Some(Vec::new());
+        }
+        let mut alarms: Vec<Alarm> = self
+            .reminders
+            .iter()
+            .filter(|reminder| reminder.due > now)
+            .filter_map(|reminder| {
+                let entry = self.rooms.iter().find(|entry| entry.id == reminder.room)?;
+                Some(Alarm {
+                    room: reminder.room.clone(),
+                    thread: reminder.thread.clone(),
+                    event_id: reminder.event_id.clone(),
+                    at: reminder.due,
+                    title: "Reminder".to_owned(),
+                    body: format!("A message in {}.", entry.name),
+                })
+            })
+            .collect();
+        alarms.sort_by(|a, b| (a.at, &a.event_id).cmp(&(b.at, &b.event_id)));
+        alarms.truncate(ALARMS);
+        Some(alarms)
     }
 
     /// What to say about the reminders that came due and were not told

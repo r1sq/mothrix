@@ -268,8 +268,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   list, or whose account is not signed in here, opens nothing and says
   why; it is there to be dismissed. Leaving a room and signing an
   account out take their reminders along. The terminal and the screens
-  each keep their own. mothrix has to run for a reminder to be said:
-  the iPhone app says nothing while it is closed
+  each keep their own. The terminal and the desktop GUI have to run for a reminder to be said;
+  the iPhone tells it with a notification of its own at its time, also
+  while the app is closed (if its notifications are allowed), and a tap
+  on it opens the message
 - The message box is read by one rule in the terminal and on the screens
   of the iPhone and the desktop: `/me` sends an emote, `//` a message that
   begins with a slash (`//usr/bin` sends `/usr/bin`), anything else that

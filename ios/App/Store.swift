@@ -204,6 +204,7 @@ final class Store: ObservableObject {
             started = true
             pushFollowsPrefs()
             registerPush()
+            openWantedReminder()
         case .accounts(let list):
             let added = list.count > accounts.count
             accounts = list
@@ -211,6 +212,7 @@ final class Store: ObservableObject {
         case .rooms(let list):
             rooms = list
             notificationsFollowRooms()
+            openWantedReminder()
         case .opened(let room, let thread):
             openRoom = room
             self.thread = thread
@@ -219,8 +221,29 @@ final class Store: ObservableObject {
             theme = settings.theme
             prefs = settings.prefs
             pushFollowsPrefs()
+        case .reminderAlarms(let alarms):
+            Alarms.follow(alarms)
         case .other: break  // The screens show it.
         }
+    }
+
+    /// The reminder whose notification was tapped, until its room is
+    /// listed (the app may just have been started by the tap).
+    private var reminderWanted: (room: String, event: String)?
+
+    /// A reminder's notification was tapped: its message opens, as from
+    /// the list of reminders.
+    func openReminder(room: String, event: String) {
+        reminderWanted = (room, event)
+        openWantedReminder()
+    }
+
+    private func openWantedReminder() {
+        guard started, let wanted = reminderWanted,
+              rooms.contains(where: { $0.id == wanted.room })
+        else { return }
+        reminderWanted = nil
+        act("open_reminder", ["room": wanted.room, "event_id": wanted.event])
     }
 
     // What the user does.

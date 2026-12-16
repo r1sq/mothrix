@@ -26,11 +26,13 @@ enum MothrixEvent: Decodable {
     case rooms([RoomEntry])
     case opened(room: String?, thread: String?)
     case settings(Settings)
+    /// The reminders to come, for iOS to say at their times (`Alarms`).
+    case reminderAlarms([Alarm])
     /// What only the screens read.
     case other(String)
 
     private enum Keys: String, CodingKey {
-        case type, snapshot, accounts, rooms, room, thread
+        case type, snapshot, accounts, rooms, room, thread, alarms
     }
 
     init(from decoder: Decoder) throws {
@@ -45,6 +47,7 @@ enum MothrixEvent: Decodable {
                 room: try c.decodeIfPresent(String.self, forKey: .room),
                 thread: try c.decodeIfPresent(String.self, forKey: .thread))
         case "settings": self = .settings(try Settings(from: decoder))
+        case "reminder_alarms": self = .reminderAlarms(try c.decode([Alarm].self, forKey: .alarms))
         default: self = .other(type)
         }
     }

@@ -205,7 +205,7 @@ export function RemindPage(props: { event_id: string; room?: string; onDone: () 
     <Page headerStyle={header()} title={props.room ? "Another time" : "Remind me"} headerBackTitle="">
       {/* The field stays above the on-screen keyboard, as the search page's. */}
       <View class="flex-1 bg-background pb-[env(keyboard-inset-height)]">
-        <Scroll class="flex-1" contentClass="pb-12" keyboardDismissMode="on-drag">
+        <Scroll class="flex-1" contentClass="pb-12" keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
           {() => (
             <View>
               {(remindChoices() ?? []).map((choice) => (

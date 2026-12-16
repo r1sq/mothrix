@@ -268,12 +268,18 @@ Known gaps:
   the app did not run it never sees that: the notification stays until
   the room is opened or the notification is swiped away.
 - A reminder ("Remind me…" in a message's menu, "Reminders" on the
-  search page) is said when the app is open, or the next time it is
-  opened: no notification is scheduled for it with iOS, so the app says
-  nothing while it is closed. Its screens were only run in nsh's tests,
-  and so were the field for a time of one's own and the calendar beside
-  it: how the calendar looks, and whether the field stays above the
-  keyboard, was never seen.
+  search page) is said by the app while it is in front, and by iOS at
+  its time otherwise: Rust tells the reminders still to come (the event
+  `reminder_alarms`, at most 32, none where the "notifications" switch
+  is off), and the app hands each to iOS as a notification of its own
+  (`App/Alarms.swift`: "Reminder", "A message in <room>."; no server and
+  no push has a part in it). One that was dismissed or put to another
+  time is taken back or scheduled anew, the next time the app runs at
+  the latest. A tap opens the message, as from the list of reminders.
+  iOS has to allow the app's notifications. Seen in the simulator: the
+  notification at its time with the app in the background, and the room
+  opening from it. Not seen: the app ended by iOS before the time, a
+  tap that starts the app, a phone.
 - Not there: signing in through the browser (SSO), the iPad.
 
 The conversation is drawn upside down with each message turned back, so
