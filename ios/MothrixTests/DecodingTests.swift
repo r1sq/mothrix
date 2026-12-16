@@ -46,16 +46,18 @@ final class DecodingTests: XCTestCase {
     /// A reminder to come is a notification at its time that says where
     /// to go when it is tapped; one whose time has passed is none.
     func testAReminderToComeIsANotificationAtItsTime() throws {
-        let alarm = Alarm(room: "work/!b", thread: nil, eventId: "$later", at: 1_797_000_000,
+        // A time far ahead: iOS says the next time of a trigger by the
+        // clock as it is.
+        let alarm = Alarm(room: "work/!b", thread: nil, eventId: "$later", at: 4_000_000_000,
                           title: "Reminder", body: "A message in Standup.")
-        let before = Date(timeIntervalSince1970: 1_796_999_000)
+        let before = Date(timeIntervalSince1970: 3_999_999_000)
         let request = try XCTUnwrap(Alarms.request(alarm, now: before))
         XCTAssertEqual(request.identifier, "reminder:work/!b|$later")
         XCTAssertEqual(request.content.body, "A message in Standup.")
         XCTAssertEqual(request.content.userInfo["mothrix_reminder_room"] as? String, "work/!b")
         XCTAssertEqual(request.content.userInfo["mothrix_reminder_event"] as? String, "$later")
         let trigger = try XCTUnwrap(request.trigger as? UNCalendarNotificationTrigger)
-        XCTAssertEqual(trigger.nextTriggerDate(), Date(timeIntervalSince1970: 1_797_000_000))
-        XCTAssertNil(Alarms.request(alarm, now: Date(timeIntervalSince1970: 1_797_000_000)))
+        XCTAssertEqual(trigger.nextTriggerDate(), Date(timeIntervalSince1970: 4_000_000_000))
+        XCTAssertNil(Alarms.request(alarm, now: Date(timeIntervalSince1970: 4_000_000_000)))
     }
 }
