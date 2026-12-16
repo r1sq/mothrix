@@ -139,12 +139,14 @@ fn embedded_summary(event: &EmbeddedEvent, names: &Names) -> (String, String) {
 /// left one that is not its sender's words. It takes the quote off a
 /// reply, but not off a reply's edit, which by the spec has none: IServ's
 /// messenger sends one there (with the quoted message's HTML in it). And
-/// it takes off only the lines that begin with "> ": IServ quotes an
-/// empty line as a bare ">", where the SDK stops, so that the rest of
-/// the quote (the quoted message's HTML, line by line) stayed in front
-/// of the answer. A text that still begins with a bare ">" after the
-/// SDK's work is that rest: what somebody quotes themselves in a reply
-/// comes after the empty line that ends the quote of the message.
+/// it takes off only the lines that begin with "> ": IServ quotes a
+/// message of several paragraphs as its HTML, each further line as
+/// "><p>…</p>" without the space and an empty one as a bare ">", where
+/// the SDK stops, so that the rest of the quote stayed in front of the
+/// answer. A reply's text that still begins with ">" and no space after
+/// the SDK's work is that rest. (What somebody quotes themselves at the
+/// start of a reply is "> …" with the space in every client that writes
+/// Markdown; typed without one it would go too.)
 pub(crate) fn own_words(body: &str, reply: bool, edited: bool) -> &str {
     if !reply {
         return body;
@@ -152,7 +154,7 @@ pub(crate) fn own_words(body: &str, reply: bool, edited: bool) -> &str {
     if edited {
         return reply_fallback(body).map_or(body, |fallback| fallback.rest);
     }
-    if body.lines().next().map(str::trim_end) != Some(">") {
+    if !body.starts_with('>') || body.starts_with("> ") {
         return body;
     }
     let mut rest = body;
@@ -928,16 +930,19 @@ mod tests {
         // IServ quotes a message of several paragraphs as its HTML, line
         // by line, an empty line as a bare ">": ruma takes off the
         // lines that begin with "> " and stops there. What it leaves:
-        let left = ">\n> <p>second</p>\n> <p>third</p>\n\nmy answer\nin two lines";
+        let left = "><p>second</p>\n><p>third</p>\n>\n\nmy answer\nin two lines";
         assert_eq!(own_words(left, true, false), "my answer\nin two lines");
-        // Only of a reply, and only where it begins with a bare ">".
+        // An empty line of the quote first: the same.
+        assert_eq!(own_words(">\n> <p>x</p>\n\nmine", true, false), "mine");
+        // Only of a reply, and only where ">" comes without its space.
         assert_eq!(own_words(left, false, false), left);
         let own_quote = "> what I quote myself\n\nmy answer";
         assert_eq!(own_words(own_quote, true, false), own_quote);
         // Nothing but the rest of a quote: left as it is.
         assert_eq!(own_words(">\n> <p>x</p>", true, false), ">\n> <p>x</p>");
         // What the SDK does with such a quote, to hold this to it.
-        let sent = "> <@amy:x> <p>first</p>\n>\n> <p>second</p>\n> <p>third</p>\n\nmy answer\nin two lines";
+        let sent =
+            "> <@amy:x> <p>first</p>\n><p>second</p>\n><p>third</p>\n>\n\nmy answer\nin two lines";
         assert_eq!(
             matrix_sdk::ruma::events::room::message::sanitize::remove_plain_reply_fallback(sent),
             left
