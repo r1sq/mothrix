@@ -1814,11 +1814,11 @@
     "alarms": [
       {
         "at": 1797000000,
-        "body": "A message in Standup.",
+        "body": "Amy: bring the slides",
         "event_id": "$later",
         "room": "work/!b",
         "thread": "$root",
-        "title": "Reminder"
+        "title": "Reminder: Standup"
       }
     ],
     "type": "reminder_alarms"

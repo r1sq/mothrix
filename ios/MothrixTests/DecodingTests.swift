@@ -40,7 +40,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertTrue(events.contains { if case .other("timeline") = $0 { return true }; return false })
         let alarms = events.compactMap { if case .reminderAlarms(let list) = $0 { return list }; return nil }.first
         XCTAssertEqual(alarms?.first?.eventId, "$later")
-        XCTAssertEqual(alarms?.first?.body, "A message in Standup.")
+        XCTAssertEqual(alarms?.first?.body, "Amy: bring the slides")
     }
 
     /// A reminder to come is a notification at its time that says where
@@ -59,5 +59,19 @@ final class DecodingTests: XCTestCase {
         let trigger = try XCTUnwrap(request.trigger as? UNCalendarNotificationTrigger)
         XCTAssertEqual(trigger.nextTriggerDate(), Date(timeIntervalSince1970: 4_000_000_000))
         XCTAssertNil(Alarms.request(alarm, now: Date(timeIntervalSince1970: 4_000_000_000)))
+    }
+
+    /// What the wheels picked goes to the screens as their calendar
+    /// would say it, in the phone's time, and is read back the same.
+    func testAPickedTimeIsSaidAsTheCalendarSaysIt() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 9, minute: 5)))
+        XCTAssertEqual(DateTimeSheet.text(date, calendar: calendar), "2026-12-24T09:05")
+        XCTAssertEqual(DateTimeSheet.date("2026-12-24T09:05", calendar: calendar), date)
+        XCTAssertNil(DateTimeSheet.date("24.12.2026 9:05", calendar: calendar))
+        // Nothing picked yet: the next full hour.
+        let ten = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 10)))
+        XCTAssertEqual(DateTimeSheet.nextHour(after: date, calendar: calendar), ten)
     }
 }

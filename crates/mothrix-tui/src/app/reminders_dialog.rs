@@ -518,9 +518,12 @@ mod tests {
                 .iter()
                 .any(|effect| matches!(effect, Effect::SaveState))
         );
-        // Nothing of the message's words is kept.
+        // The message's words are kept in one line, not the room's name.
         let file = serde_json::to_string(&app.state.reminders).unwrap();
-        assert!(!file.contains("cake") && !file.contains("Lunch"), "{file}");
+        assert!(
+            file.contains("bring the cake") && !file.contains("Lunch"),
+            "{file}"
+        );
 
         // Again on the same message, by its number: the same reminder,
         // at the other time.

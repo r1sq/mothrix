@@ -255,7 +255,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   time (one that passed, a day there is none of). Nobody else sees it (a pin is for
   everyone in the room), and it stays on this device: no server hears of
   it, and it does not travel to your other devices. A reminder names its
-  message and holds none of its words. A message has one reminder;
+  message and keeps who wrote it and its words in one line, as they were
+  then, in mothrix's own private file on this device (the iPhone's
+  notification says them). A message has one reminder;
   asking again puts it to the other time. When its time has come,
   mothrix says so once (the status line in the terminal and a desktop
   notification while you look elsewhere, a notice on the screens), and
@@ -270,8 +272,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
   account out take their reminders along. The terminal and the screens
   each keep their own. The terminal and the desktop GUI have to run for a reminder to be said;
   the iPhone tells it with a notification of its own at its time, also
-  while the app is closed (if its notifications are allowed), and a tap
-  on it opens the message
+  while the app is closed (if its notifications are allowed): the room,
+  who wrote the message and what. A tap on it opens the message
 - The message box is read by one rule in the terminal and on the screens
   of the iPhone and the desktop: `/me` sends an emote, `//` a message that
   begins with a slash (`//usr/bin` sends `/usr/bin`), anything else that

@@ -46,6 +46,12 @@ export interface Transport {
   about?(): Promise<About | null>;
   /** Hand the logs of the app and its extensions over (the share sheet). */
   sendLog?(): void;
+  /** The system's own picker of a date and time (the iPhone's wheels),
+   * starting at `at` if it is one: what was picked as the calendar says
+   * it ("2026-12-24T15:30", the device's time), null when it was given
+   * up, undefined where there is no such picker (an app built before
+   * it): the screens' own calendar is shown then. */
+  pickDateTime?(at: string | null): Promise<string | null | undefined>;
 }
 
 
@@ -79,6 +85,12 @@ export const swiftHost: Transport = {
       .then((json) => JSON.parse(json) as About)
       .catch(() => null),
   sendLog: () => call("sendLog"),
+  // As long as the user takes: no timeout. "" for given up.
+  pickDateTime: (at) =>
+    host
+      .call<string>("pickDateTime", { at }, { timeout: 0 })
+      .then((picked) => (typeof picked === "string" ? picked || null : undefined))
+      .catch(() => undefined),
 };
 
 let transport: Transport = swiftHost;

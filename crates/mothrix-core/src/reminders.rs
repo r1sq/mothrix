@@ -4,8 +4,11 @@
 //! (a pin is for everyone in the room). A reminder names its message,
 //! the room's key (which names the account's profile), the thread it was
 //! shown in, the event's id, and says when it is due and when it was
-//! made. It holds none of the message's words and not the room's name:
-//! what a list says of it is looked up when it is shown.
+//! made. It holds who wrote the message and its words in one line, as
+//! they were when it was made ([`Said`]; none where the message was not
+//! among what was loaded): the iPhone's notification says them while
+//! the app is closed and nothing can be looked up. The room's name is
+//! looked up when it is shown.
 //!
 //! They are this device's only: no server hears of them, no account data
 //! holds them. Each front end keeps its own file, as with the drafts
@@ -108,6 +111,19 @@ pub struct Reminder {
     pub due: i64,
     /// When it was made, the same way; rescheduling leaves it.
     pub made: i64,
+    /// Who wrote the message and what, as it was when the reminder was
+    /// made; none where the message was not loaded then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
+}
+
+/// What a reminder keeps of its message: its sender's name and its
+/// words in one line ([`crate::message::one_line`]), in the front
+/// end's private file beside the drafts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    pub sender: String,
+    pub text: String,
 }
 
 /// The reminders, and which of them the user was told are due in this
@@ -215,8 +231,18 @@ impl Reminders {
                 event_id: event_id.to_owned(),
                 due,
                 made,
+                said: None,
             });
         }
+    }
+
+    /// Keep what the message of a reminder says. Whether there is one.
+    pub fn say(&mut self, room: &RoomKey, event_id: &str, said: Said) -> bool {
+        let Some(at) = self.position(room, event_id) else {
+            return false;
+        };
+        self.list[at].said = Some(said);
+        true
     }
 
     /// Put the reminder of this message to another time; it is told
@@ -779,10 +805,10 @@ pub struct Alarm {
     pub event_id: String,
     /// When it is due, in seconds since 1970 (UTC).
     pub at: i64,
-    /// "Reminder"
+    /// "Reminder: Lunch", with the room's name.
     pub title: String,
-    /// "A message in Lunch.": the room's name, never the message's
-    /// words, which a reminder does not hold.
+    /// Who wrote the message and what, as the reminder keeps it ("Amy:
+    /// See you at noon"); "A message in Lunch." where it keeps none.
     pub body: String,
 }
 
@@ -821,6 +847,21 @@ impl ClientState {
             .as_deref()
             .filter(|thread| *thread != crate::matrix::PINNED_VIEW);
         self.reminders.set(&of.room, thread, event_id, due, now);
+        // Its words, where it is made from the conversation shown (the
+        // same id elsewhere would be another message).
+        let shown = self.open_room.as_ref() == Some(&of.room) && self.open_thread == of.thread;
+        let said = self
+            .items
+            .iter()
+            .find(|item| shown && item.event_id == event_id)
+            .map(|item| Said {
+                sender: item.sender_name.clone(),
+                text: crate::message::one_line(&crate::message::copy_text(item)),
+            })
+            .filter(|said| !said.text.is_empty());
+        if let Some(said) = said {
+            self.reminders.say(&of.room, event_id, said);
+        }
         self.reminders_dirty = true;
         true
     }
@@ -881,6 +922,8 @@ impl ClientState {
                     .iter()
                     .find(|item| shown && item.event_id == reminder.event_id)
                     .map(|item| crate::message::one_line(&crate::message::copy_text(item)))
+                    // Else as it was when the reminder was made.
+                    .or_else(|| reminder.said.as_ref().map(|said| said.text.clone()))
                     .unwrap_or_default();
                 ReminderRow {
                     room: reminder.room.clone(),
@@ -944,8 +987,12 @@ impl ClientState {
                     thread: reminder.thread.clone(),
                     event_id: reminder.event_id.clone(),
                     at: reminder.due,
-                    title: "Reminder".to_owned(),
-                    body: format!("A message in {}.", entry.name),
+                    title: format!("Reminder: {}", entry.name),
+                    body: match &reminder.said {
+                        Some(said) if said.sender.is_empty() => said.text.clone(),
+                        Some(said) => format!("{}: {}", said.sender, said.text),
+                        None => format!("A message in {}.", entry.name),
+                    },
                 })
             })
             .collect();
@@ -1540,6 +1587,7 @@ mod tests {
                 event_id: "$1".into(),
                 due: 900,
                 made: 100,
+                said: None,
             })
         );
         assert!(reminders.reschedule(&key("!a"), "$2", 350));
@@ -1820,6 +1868,70 @@ mod tests {
         state.enter_thread("$root");
         state.items = vec![item("$2", "in the thread")];
         assert_eq!(texts(&state), ["", "in the thread", ""]);
+    }
+
+    #[test]
+    fn a_reminder_keeps_who_wrote_its_message_and_what_for_the_device_to_say() {
+        let mut state = state();
+        state.open(&key("!z"));
+        let mut cake = Item {
+            event_id: "$1".into(),
+            body: "# Bring\nthe **cake**".into(),
+            ..Item::default()
+        };
+        cake.sender_name = "Amy".into();
+        state.items = vec![cake];
+        let shown = state.conversation().unwrap();
+        // One that is loaded, and one that is not.
+        assert!(state.remind(&shown, "$1", 500, 100));
+        assert!(state.remind(&shown, "$2", 600, 100));
+        let said = |state: &ClientState, id: &str| {
+            state.reminders.get(&key("!z"), id).unwrap().said.clone()
+        };
+        assert_eq!(
+            said(&state, "$1"),
+            Some(Said {
+                sender: "Amy".into(),
+                text: "Bring the cake".into()
+            })
+        );
+        assert_eq!(said(&state, "$2"), None);
+        // Another time leaves it; the file brings it back.
+        assert!(state.reschedule_reminder(&key("!z"), "$1", 700));
+        let file = serde_json::to_vec(&state.reminders).unwrap();
+        assert_eq!(
+            Reminders::read(&file).get(&key("!z"), "$1").unwrap().said,
+            said(&state, "$1")
+        );
+        // The device says it, with the room's name; the other one only
+        // where it is.
+        let alarms = state.reminder_alarms(200).unwrap();
+        let told: Vec<(&str, &str, &str)> = alarms
+            .iter()
+            .map(|alarm| {
+                (
+                    alarm.event_id.as_str(),
+                    alarm.title.as_str(),
+                    alarm.body.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("$2", "Reminder: Lunch", "A message in Lunch."),
+                ("$1", "Reminder: Lunch", "Amy: Bring the cake"),
+            ]
+        );
+        // The list says the words also where the message is not loaded.
+        state.close();
+        let rows = state.reminder_rows(&at(2026, 12, 15, 14, 20));
+        assert!(rows.iter().any(|row| row.text == "Bring the cake"));
+        // No notifications wanted: none to say; before the rooms: unknown.
+        state.prefs.notifications = false;
+        assert_eq!(state.reminder_alarms(200), Some(Vec::new()));
+        state.rooms.clear();
+        assert_eq!(state.reminder_alarms(200), None);
     }
 
     #[test]

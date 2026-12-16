@@ -3,7 +3,7 @@
 // The messages one asked to be reminded of, as Rust lists them (core's
 // `reminders`, the terminal's `/reminders`): each with its room, its
 // account where there are several, whether it was in a thread and when
-// it is due, the due ones first. A reminder holds no words of its
+// it is due, the due ones first. A reminder holds one line of its
 // message; Rust tells them where it has the message loaded. One pressed
 // goes to its message (`open_reminder`: its room, its thread, the
 // message there); one whose room is not listed or whose account does not
@@ -27,6 +27,7 @@ import {
   type Reminder,
   type ReminderChoice,
 } from "./bridge";
+import { platform } from "./platform";
 import { Page } from "./Page";
 import { header } from "./theme";
 
@@ -190,6 +191,11 @@ export function RemindPage(props: { event_id: string; room?: string; onDone: () 
     picked.set(value);
     text.set(at);
   };
+  const pickWithSystem = async () => {
+    const at = await platform().pickDateTime?.(picked());
+    if (at === undefined) open.set(true);
+    else if (at !== null) pick(at);
+  };
   // Taken only once Rust read it as a time: until then the page stays,
   // and why shows under the field.
   const understood = () => Boolean(remindAt()?.when);
@@ -219,7 +225,13 @@ export function RemindPage(props: { event_id: string; room?: string; onDone: () 
                 open={open()}
                 // A pick keeps the calendar open, for the time under
                 // it: "Done" and a press beside it close it.
-                onOpenChange={(event) => open.set(event.reason === "select" ? true : event.open)}
+                onOpenChange={(event) => {
+                  if (event.reason === "select") return open.set(true);
+                  // Asked to open: the system's own picker where there
+                  // is one (the iPhone's wheels), else this calendar.
+                  if (event.open && platform().pickDateTime) return void pickWithSystem();
+                  open.set(event.open);
+                }}
                 onChange={(event) => pick(event.value)}
                 timePrecision="minute"
                 defaultTime="09:00"
@@ -249,7 +261,7 @@ export function RemindPage(props: { event_id: string; room?: string; onDone: () 
                 trigger={
                   <View testID="remind-pick" role="button" class={row}>
                     <Text class="flex-1 text-[16px] text-foreground">Pick a date and time…</Text>
-                    <Text class="text-[13px] text-muted-foreground">calendar</Text>
+                    <Text class="text-[13px] text-muted-foreground">{platform().pickDateTime ? "" : "calendar"}</Text>
                   </View>
                 }
                 footer={

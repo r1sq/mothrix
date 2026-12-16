@@ -272,12 +272,16 @@ Known gaps:
   its time otherwise: Rust tells the reminders still to come (the event
   `reminder_alarms`, at most 32, none where the "notifications" switch
   is off), and the app hands each to iOS as a notification of its own
-  (`App/Alarms.swift`: "Reminder", "A message in <room>."; no server and
-  no push has a part in it). One that was dismissed or put to another
+  (`App/Alarms.swift`: "Reminder: <room>", and who wrote the message
+  and what, as the reminder keeps it, else "A message in <room>."; no
+  server and no push has a part in it). A time of one's own is picked
+  on iOS's wheels (`App/DateTimeSheet.swift`, the host call
+  `pickDateTime`), not the screens' calendar, which the desktop keeps. One that was dismissed or put to another
   time is taken back or scheduled anew, the next time the app runs at
   the latest. A tap opens the message, as from the list of reminders.
   iOS has to allow the app's notifications. Seen in the simulator: the
-  notification at its time with the app in the background, and the room
+  wheels and their pick in the field, the notification at its time with
+  the app in the background, with the message's words, and the room
   opening from it. Not seen: the app ended by iOS before the time, a
   tap that starts the app, a phone.
 - Not there: signing in through the browser (SSO), the iPad.

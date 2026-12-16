@@ -289,6 +289,41 @@ test("a day picked from the calendar goes into the field and to Rust as typed te
   await app.waitFor("text:the page asked: done");
 });
 
+test("where the system has a picker of its own, its pick goes into the field and no calendar opens", async () => {
+  const askedOf: unknown[] = [];
+  const app = await open("entries/remind.tsx", {
+    host: {
+      handlers: {
+        ready: null,
+        act: null,
+        // The iPhone's wheels: asked with what was picked before.
+        pickDateTime: (data: unknown) => {
+          askedOf.push(data);
+          return "2026-12-24T15:30";
+        },
+      },
+    },
+  });
+  await app.host.send("event", JSON.stringify(snapshot));
+  const asked = (type: string) => sent(app).filter((action) => action.type === type);
+  await app.waitUntil(() => asked("remind_choices").length > 0);
+  await app.host.send(
+    "event",
+    JSON.stringify({ type: "remind_choices", asked: asked("remind_choices")[0].asked, choices, today: "2026-12-15" }),
+  );
+  await app.waitFor("id:remind-pick");
+  await app.press("id:remind-pick");
+  // As one would type it, and asked of Rust as typed text is.
+  await app.waitUntil(() => asked("remind_at").some((action) => action.text === "24.12.2026 15:30"));
+  expect(askedOf).toEqual([{ at: null }]);
+  expect(app.shows("id:remind-picked")).toBe(false);
+  // Nothing is set by the pick; asked again, the wheels start there.
+  expect(asked("remind").length).toBe(0);
+  await app.press("id:remind-pick");
+  await app.waitUntil(() => askedOf.length === 2);
+  expect(askedOf[1]).toEqual({ at: "2026-12-24T15:30" });
+});
+
 test("typing after a pick gives the pick up, and a time Rust refuses is not taken", async () => {
   const app = await open("entries/remind.tsx", { host: { handlers: { ready: null, act: null } } });
   await app.host.send("event", JSON.stringify(snapshot));

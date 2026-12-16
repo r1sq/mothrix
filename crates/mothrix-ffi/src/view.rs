@@ -361,8 +361,9 @@ pub struct AlarmShown {
     pub event_id: String,
     /// When, in seconds since 1970 (UTC).
     pub at: i64,
-    pub title: String,
     /// It names the room.
+    pub title: Cleaned<String>,
+    /// Who wrote the message and what, or where it is.
     pub body: Cleaned<String>,
 }
 
@@ -2053,7 +2054,7 @@ impl View {
                         thread: alarm.thread,
                         event_id: alarm.event_id,
                         at: alarm.at,
-                        title: alarm.title,
+                        title: shown(alarm.title),
                         body: shown(alarm.body),
                     })
                     .collect(),
@@ -4142,7 +4143,8 @@ mod tests {
         let reminder = kept.get(&"work/!b".into(), "$1").expect("the reminder");
         assert_eq!(reminder.thread.as_deref(), Some("$root"));
         assert_eq!(reminder.made, afternoon().timestamp());
-        // The file names the message and holds no words.
+        // The file names the message; its words only where it was among
+        // what was loaded (here it was not).
         assert_eq!(
             serde_json::to_value(&kept).unwrap(),
             serde_json::json!({"version": 1, "reminders": [{
@@ -4594,8 +4596,11 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            (told[0].title.as_str(), told[0].body.clone().into_inner()),
-            ("Reminder", "A message in !a.".to_owned())
+            (
+                told[0].title.clone().into_inner(),
+                told[0].body.clone().into_inner()
+            ),
+            ("Reminder: !a".to_owned(), "A message in !a.".to_owned())
         );
         // The same again is not told again.
         assert_eq!(alarms(&view.take_events()), None);
@@ -7272,8 +7277,8 @@ mod tests {
                     thread: Some("$root".into()),
                     event_id: "$later".into(),
                     at: 1_797_000_000,
-                    title: "Reminder".into(),
-                    body: shown("A message in Standup.".to_owned()),
+                    title: shown("Reminder: Standup".to_owned()),
+                    body: shown("Amy: bring the slides".to_owned()),
                 }],
             },
             Event::Changelog {

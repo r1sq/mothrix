@@ -116,6 +116,19 @@ final class NshBridge {
             }
             reply.resolve()
         }
+        // A date and time from the system's wheels (a reminder at a time
+        // of one's own), starting at `at` where the screens name one:
+        // answered with what was picked as their calendar says it, or
+        // "" when the sheet went without.
+        view.handle("pickDateTime") { [weak self, weak store] data, reply in
+            guard let self, let store else { return reply.resolve("") }
+            let at = ((data as? [String: Any])?["at"] as? String).flatMap { DateTimeSheet.date($0) }
+            self.present(DateTimeSheet.presented(
+                start: at ?? DateTimeSheet.nextHour(), theme: store.theme
+            ) { picked in
+                reply.resolve(picked.map { DateTimeSheet.text($0) } ?? "")
+            })
+        }
         // Which mothrix this is, for the settings' "About": Rust's version
         // (with the commit for a build that is not a release) and the
         // app's build number, and where the source is; as JSON.
