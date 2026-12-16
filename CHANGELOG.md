@@ -3,6 +3,15 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.26.2
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Changed
+
+- On the iPhone, "Pick a date and time…" for a reminder opens iOS's own wheels to scroll through, in place of the calendar. The desktop GUI keeps the calendar.
+- The iPhone's notification of a reminder says the room, who wrote the message and what ("Reminder: Lunch Club", "Amy: See you at noon"). For that a reminder now keeps the sender's name and one line of its message, as they were when it was made, in mothrix's private file on the device; in the terminal and the desktop GUI too, where the list of reminders now shows that line also while the message is not loaded. A reminder made before this update still says "A message in" and the room.
+
 ## 0.26.1
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
