@@ -8,7 +8,7 @@
 import { mount, signal, Text, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
 import { start } from "../src/bridge";
-import { RemindPage, RemindersPage } from "../src/Reminders";
+import { askWhen, RemindPage, RemindersPage } from "../src/Reminders";
 
 type Route = { name: "reminders" } | { name: "remind"; event_id: string; room?: string };
 
@@ -32,7 +32,10 @@ function Reminders() {
           ) : (
             <RemindersPage
               onOpened={() => asked.set("opened")}
-              onAgain={(reminder) => nav.push({ name: "remind", event_id: reminder.event_id, room: reminder.room })}
+              onAgain={(reminder) => {
+                const of = { event_id: reminder.event_id, room: reminder.room };
+                void askWhen(of, () => nav.push({ name: "remind", ...of }));
+              }}
             />
           )
         }

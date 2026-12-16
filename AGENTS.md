@@ -666,7 +666,10 @@ could only be tested here.
   (2026-12-16: `reminders::Alarm`, `Event::ReminderAlarms`,
   `ios/App/Alarms.swift`): seen in the simulator with the app in the
   background, the banner at its time and the room opening from it; not
-  with the app ended, started by the tap, or on a phone. A time of one's own (2026-12-15):
+  with the app ended, started by the tap, or on a phone. On the iPhone
+  "Remind me…" and "Another time" open iOS's wheels at once, with no
+  page of times (2026-12-16, `askWhen`): run in nsh's tests only, the
+  wheels coming up as a message's menu closes never seen. A time of one's own (2026-12-15):
   the terminal's "Another time…" line was seen in snapshot mode against
   the test server. On the screens the page, the calendar (nsh's
   `DatePicker`, which has no look of its own: every class it has is set

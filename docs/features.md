@@ -250,7 +250,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   (9:00) or next week (Monday, 9:00), or a date and time of your own:
   typed ("15:30", "tomorrow 7:30", "fri", "24.12. 15:30", "2026-12-24"),
   in the terminal as "Another time…" under the times, on the screens in
-  a field under them, where a calendar picks one too. What mothrix read
+  a field under them, where a calendar picks one too. The iPhone app
+  asks none of this: "Remind me…" opens iOS's wheels for the date and
+  time at once, and "Done" sets the reminder. What mothrix read
   it as ("Thu 24 Dec, 15:30") shows before it is taken, or why it is no
   time (one that passed, a day there is none of). Nobody else sees it (a pin is for
   everyone in the room), and it stays on this device: no server hears of

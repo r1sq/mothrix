@@ -242,7 +242,19 @@ final class NshBridge {
 
     private func present(_ controller: UIViewController) {
         var top = view?.window?.rootViewController
-        while let presented = top?.presentedViewController { top = presented }
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
+        // Something over it is on its way out (a message's menu whose
+        // entry asked for this): UIKit presents nothing until it is
+        // gone, so this comes after it.
+        if let leaving = top?.presentedViewController {
+            let after: () -> Void = { [weak self] in self?.present(controller) }
+            if let transition = leaving.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { _ in DispatchQueue.main.async(execute: after) }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: after)
+            }
+            return
+        }
         top?.present(controller, animated: true)
     }
 

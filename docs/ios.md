@@ -274,16 +274,20 @@ Known gaps:
   is off), and the app hands each to iOS as a notification of its own
   (`App/Alarms.swift`: "Reminder: <room>", and who wrote the message
   and what, as the reminder keeps it, else "A message in <room>."; no
-  server and no push has a part in it). A time of one's own is picked
-  on iOS's wheels (`App/DateTimeSheet.swift`, the host call
-  `pickDateTime`), not the screens' calendar, which the desktop keeps. One that was dismissed or put to another
+  server and no push has a part in it). Its time is picked on iOS's
+  wheels (`App/DateTimeSheet.swift`, the host call `pickDateTime`),
+  which "Remind me…" and "Another time" open at once (`askWhen` in
+  `ui/src/Reminders.tsx`): the page of offered times and the calendar
+  are the desktop's. One that was dismissed or put to another
   time is taken back or scheduled anew, the next time the app runs at
   the latest. A tap opens the message, as from the list of reminders.
   iOS has to allow the app's notifications. Seen in the simulator: the
   wheels and their pick in the field, the notification at its time with
   the app in the background, with the message's words, and the room
   opening from it. Not seen: the app ended by iOS before the time, a
-  tap that starts the app, a phone.
+  tap that starts the app, a phone; nor the wheels opening straight
+  from a message's menu (2026-12-16, written while the Mac slept: the
+  host presents them once the menu is gone, `NshHost.present`).
 - Not there: signing in through the browser (SSO), the iPad.
 
 The conversation is drawn upside down with each message turned back, so

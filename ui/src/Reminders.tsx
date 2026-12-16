@@ -11,7 +11,8 @@
 // Each can be dismissed or put to another time; the times offered are
 // Rust's (`remind_choices`), for a new reminder and another time alike,
 // and a time of one's own is typed or picked from a calendar and read
-// by Rust (`remind_at`): no date is read here.
+// by Rust (`remind_at`): no date is read here. On the iPhone there is
+// no page of times: the system's wheels are asked at once (`askWhen`).
 
 import { effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { DatePicker, Input, type CalendarEntry, type DatePickerValue } from "nsh/base";
@@ -155,6 +156,32 @@ function calendarItem(entry: CalendarEntry) {
   }
 }
 
+type Of = { event_id: string; room?: string };
+type Place = ReturnType<typeof place>;
+
+/** A time taken for the message `of.event_id`: a new reminder in the
+ * conversation it was seen in (`begunIn`), or, with `of.room`, another
+ * time for the one that message has. */
+function setReminder(of: Of, time: { when: string } | { at: string }, begunIn: Place) {
+  if (of.room) act("reschedule_reminder", { room: of.room, event_id: of.event_id, ...time });
+  else act("remind", { event_id: of.event_id, ...time }, begunIn);
+}
+
+/** Asks when to be reminded of a message (`of`, as `RemindPage` takes
+ * it). Where the system has a picker of its own (the iPhone's wheels)
+ * that is all there is: its pick is the reminder's time, read by Rust
+ * as typed text is, which says what it took or why it took none (a
+ * notice); given up, nothing is set. Elsewhere `onPage`: the page of
+ * the times. */
+export async function askWhen(of: Of, onPage: () => void) {
+  // Where the message was seen, whatever is shown once a time is picked.
+  const begunIn = untracked(place);
+  const picked = await platform().pickDateTime?.(null);
+  if (picked === undefined) return onPage();
+  const at = picked === null ? null : pickedText(picked);
+  if (at !== null) setReminder(of, { at }, begunIn);
+}
+
 /** When to be reminded of the message `event_id`: of the conversation
  * shown, or, with `room`, the reminder that message has already, for
  * another time. One of Rust's times is taken with a press. A time of
@@ -170,8 +197,7 @@ export function RemindPage(props: { event_id: string; room?: string; onDone: () 
   // conversation, whatever is shown by the time a time is taken.
   const begunIn = untracked(place);
   const set = (time: { when: string } | { at: string }) => {
-    if (props.room) act("reschedule_reminder", { room: props.room, event_id: props.event_id, ...time });
-    else act("remind", { event_id: props.event_id, ...time }, begunIn);
+    setReminder(props, time, begunIn);
     props.onDone();
   };
   const take = (choice: ReminderChoice) => set({ when: choice.key });

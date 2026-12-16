@@ -11,7 +11,7 @@ import { act, apply, lasting, notice, openRoom, openThread, recoveryKey } from "
 import { Conversation } from "./Conversation";
 import { DraftsPage } from "./Drafts";
 import { OpenPollsPage } from "./OpenPolls";
-import { RemindPage, RemindersPage } from "./Reminders";
+import { askWhen, RemindPage, RemindersPage } from "./Reminders";
 import { EditsPage, EmojiPage, ForwardPage, PollPage, TextPage } from "./Pages";
 import { RoomInfo } from "./RoomInfo";
 import { type Page, pagesFor, wentBack } from "./routes";
@@ -96,7 +96,10 @@ export function page<R extends { name: string }>(route: Page, nav: Stack<R>, hom
       return (
         <RemindersPage
           onOpened={toConversation}
-          onAgain={(reminder) => push({ name: "remind", event_id: reminder.event_id, room: reminder.room })}
+          onAgain={(reminder) => {
+                const of = { event_id: reminder.event_id, room: reminder.room };
+                void askWhen(of, () => push({ name: "remind", ...of }));
+              }}
         />
       );
     case "remind":

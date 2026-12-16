@@ -324,6 +324,66 @@ test("where the system has a picker of its own, its pick goes into the field and
   expect(askedOf[1]).toEqual({ at: "2026-12-24T15:30" });
 });
 
+test("where the system has a picker of its own, a message's reminder is its pick and no page comes", async () => {
+  // The iPhone's wheels: given up once, then a time taken.
+  const picks = ["", "2026-12-24T15:30"];
+  const askedOf: unknown[] = [];
+  const app = await open("entries/ask-when.tsx", {
+    host: {
+      handlers: {
+        ready: null,
+        act: null,
+        pickDateTime: (data: unknown) => {
+          askedOf.push(data);
+          return picks.shift();
+        },
+      },
+    },
+  });
+  await app.host.send("event", JSON.stringify(snapshot));
+  const asked = (type: string) => sent(app).filter((action) => action.type === type);
+  await app.waitFor("id:ask");
+  await app.press("id:ask");
+  await app.waitUntil(() => askedOf.length === 1);
+  await app.press("id:ask");
+  await app.waitUntil(() => asked("remind").length === 1);
+  // As typed text, for Rust to read, for the conversation shown.
+  const made = asked("remind")[0];
+  expect([made.event_id, made.at, made.in_room]).toEqual(["$1", "24.12.2026 15:30", snapshot.snapshot.open_room]);
+  expect(askedOf).toEqual([{ at: null }, { at: null }]);
+  // Neither the pick given up nor the one taken asked for the page.
+  expect(app.shows("text:asked for the page")).toBe(false);
+  expect(asked("remind_choices").length).toBe(0);
+});
+
+test("without a picker of the system's, a message's reminder asks for the page of the times", async () => {
+  const app = await open("entries/ask-when.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(snapshot));
+  await app.waitFor("id:ask");
+  await app.press("id:ask");
+  await app.waitFor("text:asked for the page");
+  expect(sent(app).filter((action) => action.type === "remind").length).toBe(0);
+});
+
+test("where the system has a picker of its own, another time for a reminder is its pick", async () => {
+  const app = await open("entries/reminders.tsx", {
+    host: { handlers: { ready: null, act: null, pickDateTime: () => "2026-12-24T15:30" } },
+  });
+  await app.host.send("event", JSON.stringify(snapshot));
+  const asked = (type: string) => sent(app).filter((action) => action.type === type);
+  await app.waitUntil(() => asked("list_reminders").length > 0);
+  await app.host.send("event", told(asked("list_reminders")[0].asked, reminders));
+  await app.waitFor("id:reminder-again-2");
+  await app.press("id:reminder-again-2");
+  await app.waitUntil(() => asked("reschedule_reminder").length === 1);
+  const again = asked("reschedule_reminder")[0];
+  expect([again.room, again.event_id, again.at]).toEqual(["work/!z", "$w", "24.12.2026 15:30"]);
+  // The list stays; no page of times was made, nothing made anew.
+  expect(app.shows("id:reminder-again-2")).toBe(true);
+  expect(asked("remind_choices").length).toBe(0);
+  expect(asked("remind").length).toBe(0);
+});
+
 test("typing after a pick gives the pick up, and a time Rust refuses is not taken", async () => {
   const app = await open("entries/remind.tsx", { host: { handlers: { ready: null, act: null } } });
   await app.host.send("event", JSON.stringify(snapshot));

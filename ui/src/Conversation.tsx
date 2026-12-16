@@ -58,6 +58,7 @@ import { Composer, type Mode } from "./composer";
 import { MessageMenu } from "./Menu";
 import { chosen, endPoll, rowOf, type Badges, type Content, type Does, type Question, type Row } from "./rows";
 import { MessageBox } from "./MessageBox";
+import { askWhen } from "./Reminders";
 import { Page } from "./Page";
 import { clock, day } from "./format";
 import { colorOf, header } from "./theme";
@@ -261,8 +262,13 @@ function carry(does: Does, m: Message, props: { onMode: (mode: Mode) => void; on
   switch (does.type) {
     case "react":
       return react(m, does.key);
-    case "page":
-      return props.onPage(does.page);
+    case "page": {
+      const page = does.page;
+      // A reminder's time is asked with the system's own picker where
+      // it has one, and no page comes.
+      if (page.name === "remind") return void askWhen(page, () => props.onPage(page));
+      return props.onPage(page);
+    }
     case "mode":
       return props.onMode(does.mode);
     case "act":
