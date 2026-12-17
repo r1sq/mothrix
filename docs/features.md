@@ -195,8 +195,8 @@ Everything the terminal client can do, by topic. Keys and commands are in
 
 - Several lines: `Alt+Enter` starts a new one, pasted text keeps its line
   breaks (on Windows too, where the terminal hands a paste over as typed
-  keys: keys that follow a line break within a few milliseconds are taken
-  as one pasted text)
+  keys: keys and a line break within a few milliseconds of each other are
+  taken as one pasted text, which never sends; an `Enter` alone does)
 - Moving and deleting by words: `Ctrl+←` `→`, `Ctrl+Backspace`,
   `Ctrl+Delete` (or with `Alt`)
 - `@` and a few letters suggests room members; `Tab` makes it a real
