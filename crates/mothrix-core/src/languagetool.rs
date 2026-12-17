@@ -28,11 +28,16 @@ fn is_local(address: &str) -> bool {
                 || ip.segments()[0] & 0xfe00 == 0xfc00
                 || ip.segments()[0] & 0xffc0 == 0xfe80
         }
+        // Names no one can have out on the internet: `.box` is a
+        // public top-level domain, of which only the name a FRITZ!Box
+        // gives the home network counts.
         Some(url::Host::Domain(host)) => {
             host == "localhost"
-                || host.ends_with(".local")
-                || host.ends_with(".lan")
-                || host.ends_with(".box")
+                || [".local", ".lan", ".home.arpa", ".internal"]
+                    .iter()
+                    .any(|end| host.ends_with(end))
+                || host == "fritz.box"
+                || host.ends_with(".fritz.box")
                 || !host.contains('.')
         }
         None => false,
@@ -378,6 +383,8 @@ mod tests {
             "nas:8081",
             "nas.lan",
             "fritz.box",
+            "nas.fritz.box:8081",
+            "nas.home.arpa",
             "[::1]:8081",
             "[fd12:3456::1]:8081",
         ] {
@@ -385,6 +392,9 @@ mod tests {
         }
         for remote in [
             "lt.example.org",
+            // `.box` is a top-level domain anyone can register in.
+            "lt.example.box",
+            "fritz.example.box",
             // A name that begins like a private address.
             "10.0.0.1.example.com",
             "192.168.1.1.evil.example:8081",
