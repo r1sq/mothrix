@@ -220,8 +220,10 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
 - **A dialog nobody sees answers nothing.** Where a terminal is too
   small for the dialog on top, or for all it asks about (the seven
   emoji), drawing says so (`ui::unseen`, which `ui::dialog` calls) and
-  sets `app.overlay_unseen`; `overlay_key` then hands it only Esc. A
-  dialog drawn without `dialog()` has to call `unseen` itself.
+  sets `app.overlay_unseen`; `overlay_key` then hands it only Esc (the
+  recovery key's not even that: it is shown once, and waits for a
+  terminal it fits into). A dialog drawn without `dialog()` has to call
+  `unseen` itself.
 - **Invitations** are joined by opening them, so `ClientState::open`
   asks first (`Opening::Invitation`) and joins on the next open soon
   after; both front ends get the rule by calling it. `open` is for what

@@ -294,8 +294,11 @@ impl App {
             return false;
         };
         // A dialog the last frame could not show (whole) is answered by
-        // nobody who saw it: only Esc reaches it, which backs out.
-        if self.overlay_unseen && key.code != KeyCode::Esc {
+        // nobody who saw it: only Esc reaches it, which backs out. Not
+        // the recovery key's: it is shown this once, and Esc would throw
+        // it away unseen; it waits for a terminal it fits into.
+        let unseen_key = matches!(top, Overlay::RecoveryKey(_));
+        if self.overlay_unseen && (key.code != KeyCode::Esc || unseen_key) {
             self.notice = Some(crate::ui::TOO_SMALL.trim().to_owned());
             return true;
         }
@@ -552,6 +555,23 @@ mod tests {
         assert!(!app.overlay_unseen);
         app.on_event(Event::Paste("pizza".into()));
         assert_eq!(app.overlays.get::<Search>().unwrap().input.text(), "pizza");
+    }
+
+    #[test]
+    fn a_recovery_key_nobody_sees_is_not_thrown_away_by_esc() {
+        let mut app = app();
+        app.overlays.open(RecoveryKey("EsTc abcd".into()));
+        // Too low for the key: drawing says so, and Esc leaves it open.
+        crate::ui::render_to_text(&mut app, 100, 5);
+        assert!(app.overlay_unseen);
+        app.on_event(Event::Key(KeyCode::Esc.into()));
+        assert!(app.overlays.get::<RecoveryKey>().is_some());
+        assert_eq!(app.notice.as_deref(), Some(crate::ui::TOO_SMALL.trim()));
+        // Seen, Esc closes it.
+        crate::ui::render_to_text(&mut app, 100, 24);
+        assert!(!app.overlay_unseen);
+        app.on_event(Event::Key(KeyCode::Esc.into()));
+        assert!(app.overlays.get::<RecoveryKey>().is_none());
     }
 
     #[test]
