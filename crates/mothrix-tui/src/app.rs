@@ -1667,7 +1667,7 @@ impl App {
             ForFrontEnd::MediaFile { .. } => {}
             // The terminal's room list shows no pictures (and never asks).
             ForFrontEnd::RoomAvatar { .. } | ForFrontEnd::OwnAvatar { .. } => {}
-            ForFrontEnd::NotSent { into, text } => self.not_sent(&into, text),
+            ForFrontEnd::NotSent { into, text, why } => self.not_sent(&into, text, &why),
             ForFrontEnd::MediaKept { path, .. } => {
                 self.notice = Some(format!(
                     "Saved as {path} and not opened: mothrix only opens pictures, sound, video \
@@ -2451,8 +2451,7 @@ impl App {
     /// that room is not shown and has none, else at least on the screen.
     /// Another thread of its room is not its place either: that one's
     /// box stays as it is, and the room has the text under it.
-    fn not_sent(&mut self, into: &Conversation, text: String) {
-        const WHY: &str = "Not sent: that conversation is no longer open.";
+    fn not_sent(&mut self, into: &Conversation, text: String, why: &str) {
         let key = &into.room;
         // The room's own conversation (where a thread that did not open
         // left the user) or the very thread it was written in.
@@ -2464,16 +2463,16 @@ impl App {
         {
             self.composer.set(&text);
             self.focus = Focus::Composer;
-            self.notice = Some(format!("{WHY} Your text is back in the message box."));
+            self.notice = Some(format!("{why} Your text is back in the message box."));
         } else if !shown
             && self.state.drafts.get(key, None).is_none()
             // Said only of what is kept (not of what may not be).
             && self.state.drafts.keep(key, None, &text)
         {
             self.state_dirty = true;
-            self.notice = Some(format!("{WHY} Your text is kept as that room's draft."));
+            self.notice = Some(format!("{why} Your text is kept as that room's draft."));
         } else {
-            self.notice = Some(format!("{WHY} It was: {text}"));
+            self.notice = Some(format!("{why} It was: {text}"));
         }
     }
 
@@ -5527,6 +5526,7 @@ mod tests {
         let refused = || Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "hello".into(),
+            why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         };
         app.tell(refused());
         assert_eq!(app.composer.text(), "hello");
@@ -5534,6 +5534,21 @@ mod tests {
             app.notice
                 .as_deref()
                 .is_some_and(|n| n.contains("Not sent"))
+        );
+        // Refused by the send queue: why is said with it.
+        app.composer.clear();
+        app.tell(Update::NotSent {
+            into: Conversation::new("!a".into(), Some("$1".into())),
+            text: "hello".into(),
+            why: "Not sent: could not send the message: the room is not joined.".into(),
+        });
+        assert_eq!(app.composer.text(), "hello");
+        assert_eq!(
+            app.notice.as_deref(),
+            Some(
+                "Not sent: could not send the message: the room is not joined. \
+                 Your text is back in the message box."
+            )
         );
         // With other text there by now, it is shown at least.
         app.composer.set("something else");
@@ -5563,6 +5578,7 @@ mod tests {
         let refused = || Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "for thread one".into(),
+            why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         };
         app.tell(refused());
         assert_eq!(app.composer.text(), "");
@@ -5580,6 +5596,7 @@ mod tests {
         app.tell(Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "a second one".into(),
+            why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         });
         assert_eq!(app.composer.text(), "");
         assert_eq!(
@@ -5597,6 +5614,7 @@ mod tests {
         app.tell(Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "/recover EsTc".into(),
+            why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         });
         assert_eq!(app.state.drafts.get(&RoomKey::from("!a"), None), None);
         assert!(app.notice.as_deref().is_some_and(|n| !n.contains("draft")));

@@ -915,6 +915,7 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
         .send(Update::NotSent {
             into: Conversation::new("!b".to_owned(), None),
             text: "hello".into(),
+            why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         })
         .unwrap();
     pump(&mut accounts, &mut app).await;

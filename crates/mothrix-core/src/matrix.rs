@@ -391,12 +391,15 @@ pub enum Update<R = RoomKey> {
         event_id: String,
         path: String,
     },
-    /// A message ([`Command::Send`]) was refused, since the conversation
-    /// it was written in is not the one followed (any more): its text,
-    /// for the front end to give back to the user.
+    /// A message was not sent: [`Command::Send`] refused, since the
+    /// conversation it was written in is not the one followed (any more),
+    /// or a message, an answer or an edit the SDK's send queue did not
+    /// take. Its text as it was typed, for the front end to give back to
+    /// the user in the box of `into`, and `why`, a sentence to say.
     NotSent {
         into: Conversation<R>,
         text: String,
+        why: String,
     },
     /// An attachment asked for with [`Command::OpenMedia`] is on disk and
     /// was not opened: it is of a kind mothrix opens by nothing (a web
@@ -813,9 +816,10 @@ impl<R> Update<R> {
             },
             Self::Sections(x) => Update::Sections(x),
             Self::MediaFile { event_id, path } => Update::MediaFile { event_id, path },
-            Self::NotSent { into, text } => Update::NotSent {
+            Self::NotSent { into, text, why } => Update::NotSent {
                 into: into.map_room(f),
                 text,
+                why,
             },
             Self::MediaKept {
                 event_id,
@@ -2327,14 +2331,18 @@ impl Session {
                     let _ = tx.send(Update::NotSent {
                         into,
                         text: crate::composed::as_typed(&text, emote),
+                        why: NO_LONGER_OPEN.to_owned(),
                     });
                     return Ok(());
                 };
                 let message = MessageParts::new(&text, &mentions, emote);
-                timeline
+                let sent = timeline
                     .send(message.into_content().into())
                     .await
-                    .context("could not send the message")?;
+                    .context("could not send the message");
+                if let Err(error) = sent {
+                    give_back(tx, into, &text, emote, &error);
+                }
             }
             Command::SendFile {
                 into,
@@ -2588,22 +2596,28 @@ impl Session {
                 emote,
                 mentions,
             } => {
-                let timeline = timeline_of(open)?;
-                let id = EventId::parse(&event_id)?;
-                let mut message = MessageParts::new(&text, &mentions, emote);
-                // The quote in front is for clients that know a reply by it
-                // alone (IServ's messenger); the others take it off again.
-                if let Some(quoted) = timeline
-                    .item_by_event_id(&id)
-                    .await
-                    .and_then(|item| Quoted::of(&item))
-                {
-                    message = message.quoting(&quoted, timeline.room().room_id().as_str());
+                let (timeline, into) = followed(open)?;
+                let sent = async {
+                    let id = EventId::parse(&event_id)?;
+                    let mut message = MessageParts::new(&text, &mentions, emote);
+                    // The quote in front is for clients that know a reply by it
+                    // alone (IServ's messenger); the others take it off again.
+                    if let Some(quoted) = timeline
+                        .item_by_event_id(&id)
+                        .await
+                        .and_then(|item| Quoted::of(&item))
+                    {
+                        message = message.quoting(&quoted, timeline.room().room_id().as_str());
+                    }
+                    timeline
+                        .send_reply(message.into_content_without_relation(), id)
+                        .await
+                        .context("could not send the reply")
                 }
-                timeline
-                    .send_reply(message.into_content_without_relation(), id)
-                    .await
-                    .context("could not send the reply")?;
+                .await;
+                if let Err(error) = sent {
+                    give_back(tx, into, &text, emote, &error);
+                }
             }
             Command::Edit {
                 event_id,
@@ -2611,12 +2625,21 @@ impl Session {
                 emote,
                 mentions,
             } => {
+                let (timeline, into) = followed(open)?;
                 let content =
                     MessageParts::new(&text, &mentions, emote).into_content_without_relation();
-                timeline_of(open)?
-                    .edit(&item_id(&event_id)?, EditedContent::RoomMessage(content))
-                    .await
-                    .context("could not edit the message")?;
+                let edited = async {
+                    timeline
+                        .edit(&item_id(&event_id)?, EditedContent::RoomMessage(content))
+                        .await
+                        .context("could not edit the message")
+                }
+                .await;
+                // The new text comes back as a refused edit's does in the
+                // app's view: into the box, to be put right or copied.
+                if let Err(error) = edited {
+                    give_back(tx, into, &text, emote, &error);
+                }
             }
             Command::Delete { event_id } => {
                 timeline_of(open)?
@@ -3979,6 +4002,36 @@ fn writes_into(open_room: &str, open_thread: &Option<String>, into: &Conversatio
 /// (`ClientState::open` asked first).
 fn follows_already(followed: &str, room_id: &str, state: RoomState) -> bool {
     followed == room_id && state != RoomState::Invited
+}
+
+/// Why a message that was refused since its conversation is no longer
+/// open was not sent ([`Update::NotSent`]).
+pub const NO_LONGER_OPEN: &str = "Not sent: that conversation is no longer open.";
+
+/// The timeline followed and its conversation, which a message written
+/// into it goes back to when it is not sent.
+fn followed(open: &Option<OpenRoom>) -> Result<(&Arc<Timeline>, Conversation<String>)> {
+    let current = open.as_ref().ok_or_else(|| anyhow!("no room is open"))?;
+    let into = Conversation::new(current.room_id.clone(), current.thread.clone());
+    Ok((&current.timeline, into))
+}
+
+/// A message's `text` (a reply's, an edit's) that the send queue did not
+/// take: back to the conversation it was written `into`, as it was typed,
+/// with the `error` said ([`Update::NotSent`]). Else it would be gone:
+/// the front end emptied the box as it sent it.
+fn give_back(
+    tx: &mpsc::UnboundedSender<Update<String>>,
+    into: Conversation<String>,
+    text: &str,
+    emote: bool,
+    error: &anyhow::Error,
+) {
+    let _ = tx.send(Update::NotSent {
+        into,
+        text: crate::composed::as_typed(text, emote),
+        why: format!("Not sent: {error:#}."),
+    });
 }
 
 fn timeline_of(open: &Option<OpenRoom>) -> Result<&Arc<Timeline>> {
@@ -5578,6 +5631,29 @@ mod tests {
             "{html}"
         );
         assert_eq!(parts.mentioned.len(), 3);
+    }
+
+    #[test]
+    fn a_message_the_send_queue_did_not_take_comes_back_as_typed() {
+        use super::{Conversation, Update, give_back};
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let error = anyhow::anyhow!("the room is not joined").context("could not edit the message");
+        let into = Conversation::new("!a".to_owned(), Some("$root".to_owned()));
+        give_back(&tx, into.clone(), "waves", true, &error);
+        let Ok(Update::NotSent {
+            into: back,
+            text,
+            why,
+        }) = rx.try_recv()
+        else {
+            panic!("nothing came back");
+        };
+        assert_eq!(back, into);
+        assert_eq!(text, "/me waves");
+        assert_eq!(
+            why,
+            "Not sent: could not edit the message: the room is not joined."
+        );
     }
 
     #[test]

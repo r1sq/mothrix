@@ -203,9 +203,13 @@ pub enum ForFrontEnd {
     /// An attachment asked for with [`Command::OpenMedia`] is on disk, for
     /// the app to show.
     MediaFile { event_id: String, path: String },
-    /// A message was refused, since the conversation it was written in
-    /// is not the one followed (any more): its text, to give back.
-    NotSent { into: Conversation, text: String },
+    /// A message was not sent ([`Update::NotSent`]): its text, to give
+    /// back, and why, to say.
+    NotSent {
+        into: Conversation,
+        text: String,
+        why: String,
+    },
     /// An attachment asked for with [`Command::OpenMedia`] is on disk and
     /// was not opened ([`Update::MediaKept`]).
     MediaKept {
@@ -1024,7 +1028,7 @@ impl ClientState {
                 ForFrontEnd::Notice("That message could not be loaded here.".to_owned())
             }
             Update::MediaFile { event_id, path } => ForFrontEnd::MediaFile { event_id, path },
-            Update::NotSent { into, text } => ForFrontEnd::NotSent { into, text },
+            Update::NotSent { into, text, why } => ForFrontEnd::NotSent { into, text, why },
             Update::MediaKept {
                 event_id,
                 path,

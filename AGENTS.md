@@ -385,8 +385,9 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   (`ClientState::conversation`), and the backend refuses them when that
   is not what it follows (`matrix::written_into`): after a thread failed
   to open it follows the room. A refused message's text comes back
-  (`Update::NotSent`, with its `Conversation`). A new command of this
-  kind does the same.
+  (`Update::NotSent`, with its `Conversation` and why), and so does a
+  message's, an answer's or an edit's that the SDK's send queue did not
+  take (`matrix::give_back`). A new command of this kind does the same.
 - **What the app's screens are told** (`View::take_events`): what
   differs from what they were told (accounts, room list, what is open,
   settings) comes first, then the rest. When another conversation is

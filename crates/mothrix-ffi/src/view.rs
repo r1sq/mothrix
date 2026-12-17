@@ -3751,8 +3751,8 @@ impl accounts::FrontEnd for View {
                     name: shown(name),
                 });
             }
-            ForFrontEnd::NotSent { into, text } => {
-                self.notice("Not sent: that conversation is no longer open.");
+            ForFrontEnd::NotSent { into, text, why } => {
+                self.notice(why);
                 self.events.push(Event::NotSent {
                     room: into.room,
                     thread: into.thread,
@@ -8937,12 +8937,30 @@ mod tests {
         view.tell(Update::NotSent {
             into: Conversation::new(RoomKey::from("work/!b"), Some("$root".into())),
             text: "in the thread".into(),
+            why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         });
         assert!(view.take_events().contains(&Event::NotSent {
             room: "work/!b".into(),
             thread: Some("$root".into()),
             text: "in the thread".into()
         }));
+        // Or its send queue did not take it: why is said as it says it.
+        view.tell(Update::NotSent {
+            into: Conversation::new(RoomKey::from("work/!b"), Some("$root".into())),
+            text: "in the thread".into(),
+            why: "Not sent: could not send the reply: the room is not joined.".into(),
+        });
+        let events = view.take_events();
+        assert!(
+            notices(&events).contains(
+                &"Not sent: could not send the reply: the room is not joined.".to_owned()
+            )
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::NotSent { .. }))
+        );
         // A file and a voice message name the conversation they go into.
         let voice = Action::SendVoice {
             path: "/tmp/v.m4a".into(),
