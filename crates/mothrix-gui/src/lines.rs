@@ -24,10 +24,13 @@ pub enum Input {
     /// An action, as the iPhone app sends them (`{"type": "send", …}`):
     /// `Mothrix::act` reads it.
     Act(String),
-    /// An action of this kind that names a file on this computer
-    /// (`upload_path`, `set_avatar` with a `path`, `send_voice`): only the
-    /// engine's file dialog gives those ([`Pick::action`]), so that the
-    /// screens cannot send any file the user can read.
+    /// A line that is not done, with what the user is told: an action
+    /// that names a file on this computer (`upload_path`, `set_avatar`
+    /// with a `path`, `send_voice`), which only the engine's file dialog
+    /// gives ([`Pick::action`]), so that the screens cannot send any file
+    /// the user can read; and a line that is not a JSON object, which
+    /// serde would read as an action too (an array, its fields in order)
+    /// without the kind being seen here.
     Refused(String),
 }
 
@@ -130,6 +133,14 @@ pub fn parse(line: &str) -> Option<Input> {
     if let Some(room) = line.strip_prefix("clicked ") {
         return serde_json::from_str(room).ok().map(Input::Clicked);
     }
+    // Only an object is read for its kind: serde takes an action written
+    // as an array too (`["set_avatar", 0, null, "/x.png"]`), whose kind
+    // `Kind` does not see.
+    if !line.starts_with('{') {
+        return Some(Input::Refused(
+            "Not done: an action is a JSON object.".to_owned(),
+        ));
+    }
     let kind = serde_json::from_str::<Kind>(line).map(|kind| kind.kind);
     match kind.as_deref() {
         Ok("update") => return Some(Input::Update),
@@ -138,15 +149,20 @@ pub fn parse(line: &str) -> Option<Input> {
                 return Some(Input::Pick(pick));
             }
         }
-        Ok(kind @ ("upload_path" | "send_voice")) => return Some(Input::Refused(kind.to_owned())),
+        Ok(kind @ ("upload_path" | "send_voice")) => return Some(Input::Refused(by_dialog(kind))),
         Ok(kind @ "set_avatar")
             if serde_json::from_str::<Path>(line).map_or(true, |named| named.path.is_some()) =>
         {
-            return Some(Input::Refused(kind.to_owned()));
+            return Some(Input::Refused(by_dialog(kind)));
         }
         _ => {}
     }
     Some(Input::Act(line.to_owned()))
+}
+
+/// Why an action of this kind that names a file is not done.
+fn by_dialog(kind: &str) -> String {
+    format!("Not done ({kind}): a file is chosen in the file dialog.")
 }
 
 /// What the engine writes to stdout itself, as the View's events are
@@ -216,6 +232,29 @@ mod tests {
         ] {
             assert!(matches!(parse(line), Some(Input::Refused(_))), "{line}");
         }
+        // serde reads an action written as an array too, its fields in
+        // order, and `Kind` sees no kind in it.
+        for line in [
+            r#"["set_avatar",null,"/x.png"]"#,
+            r#"["set_avatar", 0, null, "", "/home/me/x.jpg"]"#,
+            r#"["upload_path", "/home/me/.ssh/id_ed25519", null]"#,
+            r#"["send_voice", "/etc/passwd", 1, []]"#,
+            r#"  ["upload_path", "/etc/passwd"]"#,
+            r#""upload_path""#,
+            "42",
+        ] {
+            assert_eq!(
+                parse(line),
+                Some(Input::Refused(
+                    "Not done: an action is a JSON object.".into()
+                )),
+                "{line}"
+            );
+        }
+        // A second kind is no action (serde refuses it as `Mothrix::act`
+        // reads it), whichever comes first.
+        let twice = r#"{"type": "send", "type": "upload_path", "path": "/etc/passwd"}"#;
+        assert_eq!(parse(twice), Some(Input::Act(twice.into())));
         // A picture the screens read themselves is theirs to send.
         let picture =
             r#"{"type": "set_avatar", "account": 0, "data": "iVBORw0KGgo=", "path": null}"#;

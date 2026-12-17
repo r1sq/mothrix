@@ -674,11 +674,7 @@ fn engine() {
                     notice(error.to_string());
                 }
             }
-            lines::Input::Refused(kind) => {
-                notice(format!(
-                    "Not done ({kind}): a file is chosen in the file dialog."
-                ));
-            }
+            lines::Input::Refused(why) => notice(why),
         }
     }
 }
