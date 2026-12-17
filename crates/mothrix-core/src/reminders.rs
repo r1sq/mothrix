@@ -34,7 +34,11 @@ use chrono::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{client_state::ClientState, model::Conversation, room_key::RoomKey};
+use crate::{
+    client_state::{ClientState, NOTIFICATION_WARMUP},
+    model::Conversation,
+    room_key::RoomKey,
+};
 
 /// The hour of the morning a reminder for another day is due at.
 const MORNING: u32 = 9;
@@ -822,8 +826,9 @@ pub const ALARMS: usize = 32;
 pub struct Told {
     /// "Reminder: a message in Lunch.", "3 reminders are due."
     pub line: String,
-    /// The room of the one reminder it is about (its key), where it is
-    /// one and its room is listed: a notification about it leads there.
+    /// The room a notification about it leads to (its key): the
+    /// reminder's, of several the first due whose room is listed; none
+    /// where no room of them is listed.
     pub room: Option<RoomKey>,
     /// The desktop is to be told too: the preferences want
     /// notifications, the user is not looking at mothrix, and there is
@@ -965,12 +970,13 @@ impl ClientState {
 
     /// The reminders still to come at `now`, the next ones first and
     /// [`ALARMS`] at most, as notifications a device is to show by
-    /// itself at their times. None before the first rooms are listed
-    /// (there is no name to say them with yet, and what the device was
-    /// handed last stays); an empty list where the preferences want no
+    /// itself at their times. None before the rooms are listed
+    /// ([`ClientState::rooms_listed`]: there is no name to say them with
+    /// yet, and what the device was handed last stays); an empty list
+    /// where the preferences want no
     /// notifications. One whose room is not listed has none.
     pub fn reminder_alarms(&self, now: i64) -> Option<Vec<Alarm>> {
-        if self.rooms.is_empty() {
+        if !self.rooms_listed() {
             return None;
         }
         if !self.prefs.notifications {
@@ -1005,32 +1011,42 @@ impl ClientState {
     /// yet; none where there is no such. Each front end asks this at its
     /// start and whenever its timer for the next one
     /// ([`Reminders::next_due`]) is up, and says the line once. Nothing
-    /// is told before the first rooms are listed (right after the
-    /// start): there is no name to say it with yet, and it is told then.
+    /// is told before the rooms are listed ([`ClientState::rooms_listed`],
+    /// right after the start): there is no name to say it with yet, and
+    /// it is told then.
     pub fn reminders_told(&mut self, now: i64) -> Option<Told> {
-        if self.rooms.is_empty() {
+        if !self.rooms_listed() {
             return None;
         }
         let news = self.reminders.take_due(now);
-        match &news[..] {
-            [] => None,
-            [one] => {
-                let entry = self.rooms.iter().find(|entry| entry.id == one.room);
-                Some(Told {
-                    line: match entry {
-                        Some(entry) => format!("Reminder: a message in {}.", entry.name),
-                        None => "Reminder: a message in a chat that is not listed.".to_owned(),
-                    },
-                    room: entry.map(|entry| entry.id.clone()),
-                    notify: entry.is_some() && self.prefs.notifications && !self.focused,
-                })
-            }
-            several => Some(Told {
-                line: format!("{} reminders are due.", several.len()),
-                room: None,
-                notify: false,
-            }),
-        }
+        let listed =
+            |reminder: &Reminder| self.rooms.iter().find(|entry| entry.id == reminder.room);
+        // The first that is due among those whose room is listed: where
+        // a notification leads.
+        let first = news.iter().find_map(listed);
+        let line = match &news[..] {
+            [] => return None,
+            [_] => match first {
+                Some(entry) => format!("Reminder: a message in {}.", entry.name),
+                None => "Reminder: a message in a chat that is not listed.".to_owned(),
+            },
+            several => format!("{} reminders are due.", several.len()),
+        };
+        Some(Told {
+            line,
+            room: first.map(|entry| entry.id.clone()),
+            notify: first.is_some() && self.prefs.notifications && !self.focused,
+        })
+    }
+
+    /// Whether the rooms are listed, so that a reminder's room is either
+    /// among them or not there at all: every account running has listed
+    /// some, or (one may have none, or not start syncing) the start is
+    /// [`NOTIFICATION_WARMUP`] past and some are listed.
+    fn rooms_listed(&self) -> bool {
+        let every = (0..self.accounts.len())
+            .all(|account| self.rooms.iter().any(|entry| entry.account == account));
+        !self.rooms.is_empty() && (every || self.started.elapsed() >= NOTIFICATION_WARMUP)
     }
 }
 
@@ -1970,7 +1986,8 @@ mod tests {
             state.reminders_told(300),
             Some(Told {
                 line: "2 reminders are due.".into(),
-                room: None,
+                // The first of them leads.
+                room: Some(key("!z")),
                 notify: false,
             })
         );
@@ -1992,6 +2009,19 @@ mod tests {
         assert!(state.reminders_told(600).unwrap().notify);
         state.reminders.set(&key("old/!q"), None, "$6", 700, 1);
         assert!(!state.reminders_told(700).unwrap().notify);
+        // Several at once: told too, leading to the first one listed.
+        state.reminders.set(&key("old/!q"), None, "$8", 750, 1);
+        state.reminders.set(&key("!a"), None, "$9", 760, 1);
+        assert_eq!(
+            state.reminders_told(760),
+            Some(Told {
+                line: "2 reminders are due.".into(),
+                room: Some(key("!a")),
+                notify: true,
+            })
+        );
+        state.reminders.dismiss(&key("old/!q"), "$8");
+        state.reminders.dismiss(&key("!a"), "$9");
         state.prefs.notifications = false;
         state.reminders.set(&key("!a"), None, "$7", 800, 1);
         assert!(!state.reminders_told(800).unwrap().notify);
@@ -2012,6 +2042,33 @@ mod tests {
             early.reminders_told(300).map(|told| told.line),
             Some("Reminder: a message in Lunch.".to_owned())
         );
+
+        // With several accounts, not before each has listed its rooms:
+        // the second's room would be "not listed" and taken for told.
+        let mut two = ClientState::new(vec![account("default", "home"), account("work", "Work")]);
+        two.focused = false;
+        two.reminders.set(&key("work/!z"), None, "$1", 200, 1);
+        two.rooms = vec![room("!z", "Lunch", 0)];
+        assert_eq!(two.reminders_told(300), None);
+        assert_eq!(two.reminder_alarms(100), None);
+        two.rooms.push(room("work/!z", "Lunch", 1));
+        assert!(two.reminder_alarms(100).is_some());
+        assert_eq!(
+            two.reminders_told(300),
+            Some(Told {
+                line: "Reminder: a message in Lunch.".into(),
+                room: Some(key("work/!z")),
+                notify: true,
+            })
+        );
+        // One that lists none (no rooms, or not syncing) holds them back
+        // only for a while after the start.
+        let mut stuck = ClientState::new(vec![account("default", "home"), account("work", "Work")]);
+        stuck.reminders.set(&key("!z"), None, "$1", 200, 1);
+        stuck.rooms = vec![room("!z", "Lunch", 0)];
+        assert_eq!(stuck.reminders_told(300), None);
+        stuck.started -= NOTIFICATION_WARMUP;
+        assert!(stuck.reminders_told(300).is_some());
     }
 
     #[test]
