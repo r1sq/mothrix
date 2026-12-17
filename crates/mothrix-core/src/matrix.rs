@@ -2541,7 +2541,9 @@ impl Session {
                 }
             }
             Command::Paginate => {
-                if let Some(current) = open.as_ref() {
+                if let Some(current) = open.as_ref()
+                    && pages(current.thread.as_deref())
+                {
                     let timeline = Arc::clone(&current.timeline);
                     // The page goes into the store: not while paused.
                     let tx = tx.clone();
@@ -4198,7 +4200,8 @@ async fn timeline_loop(
     // names (rooms are lazy-loaded), and fill the screen on first open.
     {
         let timeline = Arc::clone(&timeline);
-        let short = items.len() < 30;
+        // The pinned messages are all there are.
+        let short = items.len() < 30 && pages(thread.as_deref());
         let room = room.clone();
         let room_id = room_id.clone();
         let tx = tx.clone();
@@ -4671,6 +4674,14 @@ async fn fill(
             return;
         }
     }
+}
+
+/// Whether the conversation followed (`thread`, as [`OpenRoom`] has it)
+/// has earlier pages to load. The pinned messages have none: the SDK's
+/// timeline of them is all there is, and refuses to page back
+/// (`NotSupported`), every time it is asked.
+fn pages(thread: Option<&str>) -> bool {
+    thread != Some(PINNED_VIEW)
 }
 
 /// How long to wait before something the server did not answer (a
@@ -5654,6 +5665,14 @@ mod tests {
             why,
             "Not sent: could not edit the message: the room is not joined."
         );
+    }
+
+    #[test]
+    fn the_pinned_messages_are_not_paged_back() {
+        use super::{PINNED_VIEW, pages};
+        assert!(pages(None));
+        assert!(pages(Some("$root")));
+        assert!(!pages(Some(PINNED_VIEW)));
     }
 
     #[test]
