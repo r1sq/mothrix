@@ -3452,7 +3452,13 @@ fn backup_step(state: RecoveryState, renew: bool) -> BackupStep {
             "Key backup exists, but this device lacks its key: /recover <recovery key>, or /verify.",
         ),
         (RecoveryState::Enabled | RecoveryState::Incomplete, true) => BackupStep::NewKey,
-        (RecoveryState::Disabled | RecoveryState::Unknown, _) => BackupStep::SetUp,
+        (RecoveryState::Disabled, _) => BackupStep::SetUp,
+        // Not read from the server yet (right after the start): setting
+        // up now would make new secret storage over a backup there may
+        // be, and its written-down recovery key would no longer open it.
+        (RecoveryState::Unknown, _) => BackupStep::Say(
+            "Whether key backup is on is not known yet: try /backup again in a moment.",
+        ),
     }
 }
 
@@ -5921,7 +5927,8 @@ mod tests {
         assert_eq!(backup_step(Incomplete, true), BackupStep::NewKey);
         for renew in [false, true] {
             assert_eq!(backup_step(Disabled, renew), BackupStep::SetUp);
-            assert_eq!(backup_step(Unknown, renew), BackupStep::SetUp);
+            // Not known yet: nothing is made over what may be there.
+            assert!(matches!(backup_step(Unknown, renew), BackupStep::Say(_)));
         }
     }
 
