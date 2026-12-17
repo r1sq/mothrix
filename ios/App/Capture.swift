@@ -19,6 +19,11 @@ final class VoiceRecorder: ObservableObject {
 
     private var recorder: AVAudioRecorder?
     private var timer: Timer?
+    /// Counts what was asked of the recorder: a start that waited for the
+    /// microphone's permission records only where nothing was asked since
+    /// (the screens gave up waiting, the recording was thrown away or
+    /// sent), or it would record with no bar to stop it.
+    private var asked = 0
 
     /// Where the recordings are, each in a folder of its own.
     nonisolated private static var recordings: URL {
@@ -44,8 +49,13 @@ final class VoiceRecorder: ObservableObject {
         // One still running (its bar went away without a word) stops and
         // its file goes: the new one is not taken for it.
         cancel()
+        asked += 1
+        let this = asked
         Task {
-            guard await AVAudioApplication.requestRecordPermission() else {
+            let allowed = await AVAudioApplication.requestRecordPermission()
+            // Not wanted any more by the time the user answered.
+            guard this == asked else { return }
+            guard allowed else {
                 problem = "mothrix may not use the microphone (Settings → mothrix)."
                 return
             }
@@ -98,6 +108,7 @@ final class VoiceRecorder: ObservableObject {
     /// Stop; the file, its length in milliseconds and its waveform (about a
     /// hundred values), unless it was too short to mean anything.
     func finish() -> (url: URL, durationMs: UInt64, waveform: [Float])? {
+        asked += 1
         guard let recorder else { return nil }
         let length = recorder.currentTime
         stop()
@@ -108,7 +119,10 @@ final class VoiceRecorder: ObservableObject {
         return (recorder.url, UInt64(length * 1000), Self.shrink(levels, to: 100))
     }
 
+    /// Stop and throw the recording away; a start still waiting for the
+    /// permission does not record.
     func cancel() {
+        asked += 1
         guard let recorder else { return }
         stop()
         try? FileManager.default.removeItem(at: recorder.url.deletingLastPathComponent())

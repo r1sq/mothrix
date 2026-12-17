@@ -68,9 +68,14 @@ final class NshBridge {
             self.voiceStartedIn = store.conversation
             self.recorder.start()
             self.whenRecording(tries: 600) { started in
-                if !started, let problem = self.recorder.problem {
-                    store.tell(problem)
-                    self.recorder.problem = nil
+                if !started {
+                    // The screens stop waiting now: a start still waiting
+                    // for the permission must not record after it.
+                    self.recorder.cancel()
+                    if let problem = self.recorder.problem {
+                        store.tell(problem)
+                        self.recorder.problem = nil
+                    }
                 }
                 reply.resolve(started)
             }
