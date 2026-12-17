@@ -399,7 +399,8 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   one open, and among the pinned messages (`send` and `reply` only when
   their text is a message), so a new action has to say. `forward` is
   refused there the same way (`View::act_in`): the message is read where
-  it is shown. On the nsh screens the events'
+  it is shown; so is `toggle_pin`, and the backend pins only a message of
+  the timeline it follows. On the nsh screens the events'
   types and what each does to the screens' state are `ui/src/protocol.ts`
   (`reduce`: state and event in, state and effects out, nothing else);
   `bridge.ts` keeps that state as signals and sends the actions (written

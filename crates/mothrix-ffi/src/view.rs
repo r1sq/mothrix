@@ -2401,6 +2401,15 @@ impl View {
             self.notice("Not forwarded: another chat was opened meanwhile.");
             return Vec::new();
         }
+        // A pin is for the message pressed, in its room: Rust pins what
+        // it is told in the room it follows. (Among the pinned messages
+        // too, where nothing is written: an unpin is no writing.)
+        if matches!(action, Action::TogglePin { .. })
+            && (self.state.open_room != place.room || self.state.open_thread != place.thread)
+        {
+            self.notice("The pin was not changed: another chat was opened meanwhile.");
+            return Vec::new();
+        }
         self.act_at(action, place)
     }
 
@@ -6260,6 +6269,39 @@ mod tests {
         assert!(matches!(
             &view.act_in(forward(), &place("!a", None))[..],
             [Command::Forward { .. }]
+        ));
+    }
+
+    #[test]
+    fn a_pin_is_changed_only_in_the_conversation_it_was_pressed_in() {
+        let mut view = view();
+        view.act(Action::Open { room: "!a".into() });
+        view.take_events();
+        let pin = || Action::TogglePin {
+            event_id: "$1".into(),
+        };
+        // Pressed in another room, a thread or among the pinned messages,
+        // and another conversation opened by itself before it came.
+        for pressed_in in [
+            place("work/!b", None),
+            place("!a", Some("$t")),
+            place("!a", Some(PINNED_VIEW)),
+        ] {
+            assert!(view.act_in(pin(), &pressed_in).is_empty());
+            assert!(view.take_events().iter().any(
+                |event| matches!(event, Event::Notice { text } if text.contains("pin was not changed"))
+            ));
+        }
+        assert!(matches!(
+            &view.act_in(pin(), &place("!a", None))[..],
+            [Command::TogglePin { .. }]
+        ));
+        // Among the pinned messages, where they are shown, a pin is taken off.
+        view.act(Action::OpenPinned);
+        view.take_events();
+        assert!(matches!(
+            &view.act_in(pin(), &place("!a", Some(PINNED_VIEW)))[..],
+            [Command::TogglePin { .. }]
         ));
     }
 

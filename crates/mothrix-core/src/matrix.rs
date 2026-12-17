@@ -2677,6 +2677,15 @@ impl Session {
             Command::TogglePin { event_id } => {
                 let current = open.as_ref().ok_or_else(|| anyhow!("open a room first"))?;
                 let id = EventId::parse(&event_id)?;
+                // Only a message of the conversation followed: the SDK
+                // pins any id in the room it is asked for, and the one
+                // pressed may be of a room that is no longer followed
+                // (another opened by itself meanwhile).
+                if current.timeline.item_by_event_id(&id).await.is_none() {
+                    bail!(
+                        "The pin was not changed: that message is not in the conversation open now."
+                    );
+                }
                 let pinned = current
                     .room
                     .pinned_event_ids()
