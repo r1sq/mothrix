@@ -2970,6 +2970,8 @@ mod tests {
             is_own: own,
             can_edit: own,
             can_delete: own,
+            // As where one may change the pinned messages.
+            can_pin: true,
             ..Item::default()
         }
     }

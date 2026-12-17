@@ -5099,10 +5099,15 @@ async fn publish_timeline(
         );
     learn_names(room, people, names, missed).await;
 
-    // Where we moderate, other people's messages can be deleted too.
-    let moderator = match (own_user_id, room.power_levels().await) {
-        (Some(own), Ok(levels)) => levels.user_can_redact_event_of_other(own),
-        _ => false,
+    // Where we moderate, other people's messages can be deleted too;
+    // where our level allows changing the pinned messages, any can be
+    // pinned.
+    let (moderator, pins) = match (own_user_id, room.power_levels().await) {
+        (Some(own), Ok(levels)) => (
+            levels.user_can_redact_event_of_other(own),
+            levels.user_can_send_state(own, StateEventType::RoomPinnedEvents),
+        ),
+        _ => (false, false),
     };
     let pinned: Vec<String> = room
         .pinned_event_ids()
@@ -5116,6 +5121,7 @@ async fn publish_timeline(
             .filter_map(|item| convert::convert(item, own_user_id, names, stable_polls))
             .map(|mut item| {
                 item.can_delete |= moderator && !item.event_id.is_empty();
+                item.can_pin = pins && !item.event_id.is_empty();
                 item.pinned = !item.event_id.is_empty() && pinned.contains(&item.event_id);
                 item
             })

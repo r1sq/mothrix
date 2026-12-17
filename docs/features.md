@@ -93,8 +93,9 @@ Everything the terminal client can do, by topic. Keys and commands are in
   and date lines; links underlined and opened with a click
 - Reply, react (your nine favourites, or any emoji from the picker), edit,
   delete (asks first), forward (`f`; into a room of any account; an
-  encrypted file not into an unencrypted room), pin for everyone (`p`;
-  `/pins` reads them). A reply carries the quote of what it answers in
+  encrypted file not into an unencrypted room), pin for everyone (`p`,
+  offered where your role lets you change the pinned messages; `/pins`
+  reads them, where nothing is answered or edited). A reply carries the quote of what it answers in
   front (the old reply fallback), since the IServ messenger shows a reply
   as one only with it; other clients take it off. A click on a reply's
   quote, or `g` on the reply, goes to the message it answers, loading

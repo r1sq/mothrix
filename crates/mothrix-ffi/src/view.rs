@@ -511,14 +511,14 @@ fn not_taken(path: &str) {
 }
 
 impl Message {
-    /// `in_thread`: they are a thread's (or the pinned ones), not the
-    /// room's conversation; `features`: what its account's server offers.
+    /// `shown`: the conversation they are in (the room's, a thread, the
+    /// pinned messages); `features`: what its account's server offers.
     /// Join and leave lines are left out where the preferences ask for
     /// none (`room_events`); read receipts and link previews are there as
     /// they ask.
     fn of(
         items: &[Item],
-        in_thread: bool,
+        shown_in: message::Shown,
         features: Features,
         prefs: &Prefs,
         theme: &Palette,
@@ -536,7 +536,7 @@ impl Message {
             .zip(message::continues(items, room_events))
             .filter(|(item, _)| room_events || item.kind != ItemKind::State)
             .map(|(item, continues)| {
-                let can = message::offered(item, in_thread, features);
+                let can = message::offered(item, shown_in, features);
                 let copy = shown(message::copy_text(item));
                 let as_typed = shown(composed::as_typed(&item.body, item.kind == ItemKind::Emote));
                 let link = message::link(item);
@@ -2899,7 +2899,9 @@ impl View {
                     .items
                     .iter()
                     .find(|item| item.event_id == event_id);
-                if item.is_some_and(|item| !message::offered(item, false, Features::ALL).forward) {
+                if item.is_some_and(|item| {
+                    !message::offered(item, message::Shown::Room, Features::ALL).forward
+                }) {
                     self.notice("Only messages and files can be forwarded.");
                     return Vec::new();
                 }
@@ -3444,7 +3446,7 @@ impl View {
             .map_or(Features::ALL, |room| self.state.room_features(room));
         Message::of(
             &self.state.items,
-            self.state.open_thread.is_some(),
+            message::Shown::of(self.state.open_thread.as_deref()),
             features,
             &self.state.prefs,
             self.themes.shown(),
@@ -3898,7 +3900,7 @@ mod tests {
                 thread: None,
                 items: Message::of(
                     &[item("hi")],
-                    false,
+                    message::Shown::Room,
                     Features::ALL,
                     &view.state.prefs,
                     &theme::default_palette()
@@ -3909,7 +3911,7 @@ mod tests {
             view.snapshot().items,
             Message::of(
                 &[item("hi")],
-                false,
+                message::Shown::Room,
                 Features::ALL,
                 &view.state.prefs,
                 &theme::default_palette()
@@ -6157,7 +6159,7 @@ mod tests {
         ];
         let told = Message::of(
             &items,
-            false,
+            message::Shown::Room,
             Features::ALL,
             &view.state.prefs,
             &theme::default_palette(),
@@ -6813,6 +6815,7 @@ mod tests {
             items: vec![
                 Item {
                     key: "k1".into(),
+                    can_pin: true,
                     event_id: "$1".into(),
                     sender_id: "@amy:example.org".into(),
                     sender_name: "Amy".into(),
@@ -6829,6 +6832,7 @@ mod tests {
                 },
                 Item {
                     key: "k2".into(),
+                    can_pin: true,
                     event_id: "$2".into(),
                     is_own: true,
                     reply: Some(("Amy".into(), "Hello there".into())),
@@ -6838,6 +6842,7 @@ mod tests {
                 },
                 Item {
                     key: "k3".into(),
+                    can_pin: true,
                     event_id: "$3".into(),
                     kind: ItemKind::Media,
                     image: true,
@@ -6845,6 +6850,7 @@ mod tests {
                 },
                 Item {
                     key: "k4".into(),
+                    can_pin: true,
                     event_id: "$4".into(),
                     kind: ItemKind::Poll(poll),
                     ..item("Lunch?")
@@ -8445,7 +8451,7 @@ mod tests {
                 by(ItemKind::ReadMarker, ""),
                 by(ItemKind::State, "Ben joined"),
             ],
-            false,
+            message::Shown::Room,
             Features::ALL,
             &Prefs {
                 room_events: false,

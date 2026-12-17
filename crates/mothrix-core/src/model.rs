@@ -364,6 +364,10 @@ pub struct Item {
     pub can_edit: bool,
     /// We may delete it: our own, or anyone's where we moderate.
     pub can_delete: bool,
+    /// We may pin or unpin it: our level allows changing the room's
+    /// pinned messages, and the server knows it by an id.
+    #[serde(default)]
+    pub can_pin: bool,
     /// An image or sticker, for which a [`Preview`] may arrive.
     /// What was written with a picture or file (its caption), apart
     /// from the file's name; empty without one.

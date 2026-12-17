@@ -28,7 +28,8 @@ impl App {
             .open_room
             .as_ref()
             .map_or(Features::ALL, |room| self.state.room_features(room));
-        let can = crate::message::offered(item, self.state.open_thread.is_some(), features);
+        let shown = crate::message::Shown::of(self.state.open_thread.as_deref());
+        let can = crate::message::offered(item, shown, features);
         let mut actions = Vec::new();
         let mut offer = |wanted: bool, action: BarAction, act: Act, label: &'static str| {
             if wanted {
@@ -115,6 +116,7 @@ mod tests {
             event_id: "$1".into(),
             body: body.into(),
             kind,
+            can_pin: true,
             ..Item::default()
         }
     }
@@ -150,8 +152,17 @@ mod tests {
         // Polls cannot be forwarded, so it is not offered.
         let poll = item(ItemKind::Poll(Poll::default()), "Lunch?");
         assert!(!keys(&app, &poll).contains('f'));
+        // Pinning only where one's level lets one change the pinned
+        // messages.
+        let mut unpinnable = item(ItemKind::Text, "hi");
+        unpinnable.can_pin = false;
+        assert_eq!(keys(&app, &unpinnable), "racvftm");
         // Inside a thread there is no thread to open.
         app.state.open_thread = Some("$root".into());
         assert!(!keys(&app, &item(ItemKind::Text, "hi")).contains('t'));
+        assert_eq!(keys(&app, &own), "raedocvypfm");
+        // The pinned messages are for reading: no answer, no edit.
+        app.state.open_thread = Some(crate::matrix::PINNED_VIEW.into());
+        assert_eq!(keys(&app, &own), "adocvypfm");
     }
 }
