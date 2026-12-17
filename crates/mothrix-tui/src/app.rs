@@ -845,10 +845,23 @@ impl App {
     /// in (`left`, if one was shown), with who it mentions and what it
     /// answers (until mothrix ends); the message box takes the draft of
     /// the conversation shown now, if it has one. An edit of an earlier
-    /// message is given up: what was set aside for it is the draft.
+    /// message is given up: what was set aside for it is the draft. So
+    /// are forwarding a message and reacting to one from the picker (a
+    /// room opened under them by a notification's click): their commands
+    /// are about a message of the room open, which it no longer is.
     fn changed_conversation(&mut self, left: Option<Conversation>) {
         if matches!(self.compose, Compose::Edit { .. }) {
             self.cancel_compose();
+        }
+        let reacting = self
+            .overlays
+            .get::<EmojiPicker>()
+            .is_some_and(|picker| matches!(picker.target, PickFor::React(_)));
+        if reacting {
+            self.overlays.close::<EmojiPicker>();
+        }
+        if self.overlays.take::<Forward>().is_some() || reacting {
+            self.notice = Some("Given up: that message's room is no longer shown.".to_owned());
         }
         let mentions = std::mem::take(&mut self.composer_mentions);
         let answering = matches!(self.compose, Compose::Reply { .. }).then(|| self.compose.clone());
@@ -4007,6 +4020,44 @@ mod tests {
             "{commands:?}"
         );
         assert!(!app.overlays.is_open::<Forward>());
+    }
+
+    #[test]
+    fn a_room_opened_under_forward_or_react_closes_them() {
+        // A notification's click opens another room under the dialog:
+        // its command would go to that room, where the message is not.
+        let mut app = chat();
+        app.on_event(key(KeyCode::Up));
+        app.on_event(key(KeyCode::Char('f')));
+        assert!(app.overlays.is_open::<Forward>());
+        app.open_from_notification("!b".into());
+        assert!(!app.overlays.is_open::<Forward>());
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Given up"))
+        );
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, Command::Forward { .. })),
+            "{commands:?}"
+        );
+
+        let mut app = chat();
+        app.on_event(key(KeyCode::Up));
+        app.on_event(key(KeyCode::Char('a')));
+        app.on_event(key(KeyCode::Char('0')));
+        assert!(app.overlays.is_open::<EmojiPicker>());
+        app.open_from_notification("!b".into());
+        assert!(!app.overlays.is_open::<EmojiPicker>());
+
+        // One for the message box stays: the box is there in any room.
+        let mut app = chat();
+        app.open_emoji_picker(PickFor::Insert);
+        app.open_from_notification("!b".into());
+        assert!(app.overlays.is_open::<EmojiPicker>());
     }
 
     #[test]
