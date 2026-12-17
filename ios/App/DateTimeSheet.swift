@@ -39,9 +39,19 @@ final class DateTimeSheet: UIViewController {
         return frame
     }
 
+    /// The calendar the screens and Rust count in: the Gregorian one, in
+    /// the phone's time zone. Not the user's own (`Calendar.current`),
+    /// which may be the Buddhist (2569) or the Japanese one (an era's
+    /// year), whose year Rust would read as a Gregorian one.
+    static var phoneTime: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }
+
     /// What was picked as the screens' calendar says it, in the phone's
     /// own time: Rust reads it as typed text, in that zone.
-    static func text(_ date: Date, calendar: Calendar = .current) -> String {
+    static func text(_ date: Date, calendar: Calendar = DateTimeSheet.phoneTime) -> String {
         let at = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         return String(
             format: "%04d-%02d-%02dT%02d:%02d",
@@ -49,7 +59,7 @@ final class DateTimeSheet: UIViewController {
     }
 
     /// The time `text` names (as `text(_:)` writes it), or nil.
-    static func date(_ text: String, calendar: Calendar = .current) -> Date? {
+    static func date(_ text: String, calendar: Calendar = DateTimeSheet.phoneTime) -> Date? {
         let parts = text.split(whereSeparator: { "-T:".contains($0) }).compactMap { Int($0) }
         guard parts.count == 5 else { return nil }
         return calendar.date(from: DateComponents(

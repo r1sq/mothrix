@@ -73,5 +73,13 @@ final class DecodingTests: XCTestCase {
         // Nothing picked yet: the next full hour.
         let ten = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 10)))
         XCTAssertEqual(DateTimeSheet.nextHour(after: date, calendar: calendar), ten)
+        // Whatever calendar the user chose: the year is the Gregorian one.
+        XCTAssertEqual(DateTimeSheet.phoneTime.identifier, .gregorian)
+        XCTAssertEqual(DateTimeSheet.phoneTime.timeZone, TimeZone.current)
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = calendar.timeZone
+        let said = DateTimeSheet.text(date, calendar: DateTimeSheet.phoneTime)
+        XCTAssertTrue(said.hasPrefix("2026-12-2"), said)
+        XCTAssertTrue(DateTimeSheet.text(date, calendar: buddhist).hasPrefix("2569-"))
     }
 }
