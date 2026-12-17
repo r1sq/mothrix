@@ -323,9 +323,26 @@ async fn fetch(http: &matrix_sdk::reqwest::Client, url: &str) -> Result<Vec<u8>>
 /// in the way, half a file) goes, and a dictionary of that language
 /// that was there stays as it was.
 fn install(language: &str, target: &Path, aff: &[u8], dic: &[u8]) -> Result<()> {
+    install_by(language, target, aff, dic, &|from, to| {
+        std::fs::rename(from, to)
+    })
+}
+
+/// [`install`], moving files with `rename`. Its two files are moved one
+/// after the other: what was there is set aside first, and put back
+/// should the second not get to its place, so that never one file of
+/// the new dictionary stands beside one of the old.
+fn install_by(
+    language: &str,
+    target: &Path,
+    aff: &[u8],
+    dic: &[u8],
+    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<()> {
     let new = target.join(format!(".{language}.{}.new", std::process::id()));
     let _ = std::fs::remove_dir_all(&new);
-    std::fs::create_dir_all(&new)?;
+    let kept = new.join("kept");
+    std::fs::create_dir_all(&kept)?;
     let names = [format!("{language}.aff"), format!("{language}.dic")];
     let installed = (|| {
         for (name, bytes) in names.iter().zip([aff, dic]) {
@@ -333,10 +350,29 @@ fn install(language: &str, target: &Path, aff: &[u8], dic: &[u8]) -> Result<()> 
         }
         load(&[language.to_owned()], std::slice::from_ref(&new))
             .context("the downloaded dictionary could not be loaded")?;
-        for name in &names {
-            std::fs::rename(new.join(name), target.join(name))?;
+        let moved = (|| {
+            for name in &names {
+                if target.join(name).exists() {
+                    rename(&target.join(name), &kept.join(name))?;
+                }
+            }
+            for name in &names {
+                rename(&new.join(name), &target.join(name))?;
+            }
+            std::io::Result::Ok(())
+        })();
+        if moved.is_err() {
+            // Back as it was: the old files where they were, and none of
+            // the new one.
+            for name in &names {
+                if kept.join(name).exists() {
+                    let _ = rename(&kept.join(name), &target.join(name));
+                } else if !new.join(name).exists() {
+                    let _ = std::fs::remove_file(target.join(name));
+                }
+            }
         }
-        Ok(())
+        moved.context("the downloaded dictionary could not be put in place")
     })();
     let _ = std::fs::remove_dir_all(&new);
     installed
@@ -560,6 +596,44 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["xx_XX.aff", "xx_XX.dic"]);
+
+        // The second file does not get to its place (a full disk, a
+        // file in use on Windows): the old dictionary is put back whole,
+        // not its .dic beside the new .aff.
+        let refuse_new_dic = |from: &Path, to: &Path| {
+            let put_back = from.parent().is_some_and(|parent| parent.ends_with("kept"));
+            if to == dir.join("xx_XX.dic") && !put_back {
+                return Err(std::io::Error::other("refused"));
+            }
+            std::fs::rename(from, to)
+        };
+        let error = install_by(
+            "xx_XX",
+            &dir,
+            b"SET UTF-8\nTRY x\n",
+            b"1\nagain\n",
+            &refuse_new_dic,
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("put in place"), "{error:#}");
+        assert!(checks("world") && !checks("again"));
+        let aff = std::fs::read_to_string(dir.join("xx_XX.aff")).unwrap();
+        assert_eq!(aff, "SET UTF-8\n", "the old .aff is back");
+        // Where there was none, none is left half.
+        std::fs::remove_file(dir.join("xx_XX.aff")).unwrap();
+        std::fs::remove_file(dir.join("xx_XX.dic")).unwrap();
+        assert!(
+            install_by(
+                "xx_XX",
+                &dir,
+                b"SET UTF-8\n",
+                b"1\nagain\n",
+                &refuse_new_dic
+            )
+            .is_err()
+        );
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
