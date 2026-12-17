@@ -4344,16 +4344,18 @@ async fn timeline_loop(
             let newest = todo
                 .read_with_threads
                 .and_then(|id| OwnedEventId::try_from(id).ok());
-            if todo.mark_read || newest.is_some() || todo.clear_unread_flag {
+            // Asked of every snapshot of the room: only where it is set.
+            let clear_flag = todo.clear_unread_flag && room.is_marked_unread();
+            if todo.mark_read || newest.is_some() || clear_flag {
                 let (timeline, room, failed, tries) = (
                     Arc::clone(&timeline),
                     room.clone(),
                     receipt_failed_tx.clone(),
                     Arc::clone(&receipt_tries),
                 );
-                let (mark_read, clear_flag) = (todo.mark_read, todo.clear_unread_flag);
+                let mark_read = todo.mark_read;
+                let receipts = mark_read || newest.is_some();
                 tokio::spawn(async move {
-                    use std::sync::atomic::Ordering::Relaxed;
                     let read = !mark_read || timeline.mark_as_read(ReceiptType::Read).await.is_ok();
                     let with_threads = match newest {
                         Some(newest) => room
@@ -4369,11 +4371,10 @@ async fn timeline_loop(
                     if clear_flag && room.is_marked_unread() {
                         let _ = room.set_unread_flag(false).await;
                     }
-                    if read && with_threads {
-                        tries.store(0, Relaxed);
+                    let Some(wait) = receipts_tried(&tries, receipts, read && with_threads) else {
                         return;
-                    }
-                    tokio::time::sleep(retry_after(tries.fetch_add(1, Relaxed))).await;
+                    };
+                    tokio::time::sleep(wait).await;
                     if !read {
                         let _ = failed.send(false);
                     }
@@ -4716,6 +4717,29 @@ async fn fill(
 /// (`NotSupported`), every time it is asked.
 fn pages(thread: Option<&str>) -> bool {
     thread != Some(PINNED_VIEW)
+}
+
+/// What came of sending receipts, for the count of failures in a row
+/// (`tries`): `sent`, whether any was sent; `went`, whether all went
+/// out. Returns how long to wait before they are asked for again, where
+/// one did not go out. Only what sent a receipt counts: the unread flag
+/// alone, cleared on every change of the room, would else start the
+/// count anew each time, and a server that keeps refusing would be asked
+/// every 5 s.
+fn receipts_tried(
+    tries: &std::sync::atomic::AtomicUsize,
+    sent: bool,
+    went: bool,
+) -> Option<Duration> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !sent {
+        return None;
+    }
+    if went {
+        tries.store(0, Relaxed);
+        return None;
+    }
+    Some(retry_after(tries.fetch_add(1, Relaxed)))
 }
 
 /// How long to wait before something the server did not answer (a
@@ -5711,6 +5735,33 @@ mod tests {
                 "a.mov is too large to share from here (301 MB, 40 MB at most): \
                  send it from the chat in mothrix."
             )
+        );
+    }
+
+    #[test]
+    fn receipts_that_keep_failing_are_asked_for_less_often() {
+        use super::receipts_tried;
+        use std::time::Duration;
+        let tries = std::sync::atomic::AtomicUsize::new(0);
+        assert_eq!(
+            receipts_tried(&tries, true, false),
+            Some(Duration::from_secs(5))
+        );
+        // Nothing sent in between (the unread flag only): the count stays.
+        assert_eq!(receipts_tried(&tries, false, true), None);
+        assert_eq!(
+            receipts_tried(&tries, true, false),
+            Some(Duration::from_secs(15))
+        );
+        assert_eq!(
+            receipts_tried(&tries, true, false),
+            Some(Duration::from_secs(60))
+        );
+        // One that goes out starts it anew.
+        assert_eq!(receipts_tried(&tries, true, true), None);
+        assert_eq!(
+            receipts_tried(&tries, true, false),
+            Some(Duration::from_secs(5))
         );
     }
 
