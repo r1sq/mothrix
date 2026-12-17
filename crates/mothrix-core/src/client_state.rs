@@ -401,6 +401,7 @@ impl ClientState {
             .sections
             .rename(from, typed, &mut self.folded, &self.accounts)?;
         self.prefs.section_renamed(from, &name);
+        self.catch_up_section_renamed(from, &name);
         self.config_dirty = true;
         Ok(name)
     }
@@ -420,6 +421,7 @@ impl ClientState {
     /// removed does: their fold state and the unread view's pick. A new
     /// section of such a name starts as new.
     pub(crate) fn sections_gone(&mut self, before: &[String]) {
+        self.catch_up_section_gone(before);
         for name in before {
             if !self.sections.iter().any(|section| section.name == *name) {
                 self.folded.forget_section(name, &self.accounts);
@@ -618,12 +620,25 @@ impl ClientState {
     }
 
     /// The user leaves a room (its key): it is closed if it is open, and
-    /// its drafts go, its threads' too, and its reminders. Returns what the account is to
-    /// do, and whether the open room was closed.
+    /// its drafts go, its threads' too, its reminders, and its place in
+    /// an own section (a section it was the last room of goes too).
+    /// Returns what the account is to do, and whether the open room was
+    /// closed.
     pub fn leave(&mut self, room: &RoomKey) -> Left {
         let closed = self.open_room.as_ref() == Some(room) && self.close();
         self.drafts_dirty |= self.drafts.forget_room(room);
         self.reminders_dirty |= self.reminders.forget_room(room);
+        if self
+            .sections
+            .iter()
+            .any(|section| section.rooms.contains(room))
+        {
+            let before = self.section_names();
+            // Out of every section: no name to be wrong.
+            let _ = self.sections.assign(room, None);
+            self.sections_gone(&before);
+            self.config_dirty = true;
+        }
         Left {
             room: room.to_owned(),
             closed,
@@ -1502,6 +1517,32 @@ mod tests {
             state.open_room.as_ref().map(RoomKey::as_str),
             Some("work/!c")
         );
+    }
+
+    #[test]
+    fn a_left_room_goes_from_the_own_sections_and_a_section_of_it_alone_with_it() {
+        let mut state = two_accounts();
+        let section = |name: &str, rooms: &[&str]| crate::model::Section {
+            name: name.into(),
+            rooms: rooms.iter().map(|room| (*room).into()).collect(),
+        };
+        state.sections = OwnSections::new(vec![
+            section("Team", &["!a", "work/!c"]),
+            section("Alone", &["!a"]),
+            section("Others", &["!b"]),
+        ]);
+        state.folded = Folds::new(["Alone".to_owned()]);
+        state.leave(&RoomKey::from("!a"));
+        assert_eq!(
+            state.sections[..],
+            [section("Team", &["work/!c"]), section("Others", &["!b"])]
+        );
+        // What is kept of the section that went goes with it.
+        assert!(state.folded.keys().is_empty());
+        assert!(std::mem::take(&mut state.config_dirty));
+        // A room in none: nothing changes.
+        state.leave(&RoomKey::from("!x"));
+        assert!(!state.config_dirty);
     }
 
     #[test]

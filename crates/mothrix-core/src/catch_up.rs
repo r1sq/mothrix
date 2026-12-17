@@ -443,6 +443,63 @@ impl ClientState {
         Step::Ended(ended)
     }
 
+    /// The own section `from` is called `to` now, its subsections with
+    /// it ([`ClientState::rename_section`]): a pass through one of them
+    /// goes on under the new name, and says it.
+    pub(crate) fn catch_up_section_renamed(&mut self, from: &str, to: &str) {
+        let Some(pass) = self.catch_up.as_mut() else {
+            return;
+        };
+        let Scope::Section(name) = &pass.scope else {
+            return;
+        };
+        let renamed = match name == from {
+            true => Some(to.to_owned()),
+            false => name
+                .strip_prefix(&format!("{from}/"))
+                .map(|rest| format!("{to}/{rest}")),
+        };
+        if let Some(renamed) = renamed {
+            pass.scope = Scope::Section(renamed.clone());
+            pass.label = renamed;
+        }
+    }
+
+    /// Of the own sections called `before`, the pass's went (on another
+    /// device, which tells no renaming: its rooms moved): where the rooms
+    /// it took are now in one section that was not there before, renamed
+    /// there, the pass follows it ([`Self::catch_up_section_renamed`]).
+    pub(crate) fn catch_up_section_gone(&mut self, before: &[String]) {
+        let Some(pass) = self.catch_up.as_ref() else {
+            return;
+        };
+        let Scope::Section(name) = &pass.scope else {
+            return;
+        };
+        if self.sections.iter().any(|section| section.name == *name) {
+            return;
+        }
+        // Where a section went, its subsections went with it: what it is
+        // called now is the top of the new ones that hold its rooms.
+        let top = parent_name(name).is_none();
+        let mut now: Vec<&str> = self
+            .sections
+            .iter()
+            .filter(|section| !before.contains(&section.name))
+            .filter(|section| section.rooms.iter().any(|room| pass.rooms.contains(room)))
+            .map(|section| match top {
+                true => parent_name(&section.name).unwrap_or(&section.name),
+                false => &section.name,
+            })
+            .collect();
+        now.sort_unstable();
+        now.dedup();
+        if let [to] = now[..] {
+            let (from, to) = (name.clone(), to.to_owned());
+            self.catch_up_section_renamed(&from, &to);
+        }
+    }
+
     /// The chats of `scope` that are unread now, in the list's order,
     /// without the open one and without `skipped`.
     fn catch_up_unread(&self, scope: &Scope, skipped: &[RoomKey]) -> Vec<RoomKey> {
@@ -840,6 +897,58 @@ mod tests {
         entry(&mut state, "!a").is_invite = true;
         entry(&mut state, "!m").is_space = true;
         assert!(pass(&mut state, "School").is_empty());
+    }
+
+    #[test]
+    fn a_pass_through_a_section_follows_it_when_it_is_renamed() {
+        let mut state = state();
+        unread(&mut state, &["!a", "!b", "!m"]);
+        let step = state.catch_up_start(school(&state));
+        assert_eq!(open(&mut state, &step), "!a");
+        assert_eq!(line(&state), "School: 1 of 3");
+        // Renamed here: the pass goes on through it, by its new name.
+        state.rename_section("School", "Class").unwrap();
+        assert_eq!(line(&state), "Class: 1 of 3");
+        let step = state.catch_up_next();
+        assert_eq!(open(&mut state, &step), "!b");
+        // Renamed on another device, which tells only the sections as
+        // they are now; its subsection went along.
+        let before = state.section_names();
+        let section = |name: &str, rooms: &[&str]| Section {
+            name: name.into(),
+            rooms: rooms.iter().map(|room| RoomKey::from(*room)).collect(),
+        };
+        state.sections = OwnSections::new(vec![
+            section("Team", &["!a", "!b", "!c"]),
+            section("Team/Maths", &["!m"]),
+            section("Club", &["!k", "work/!v"]),
+        ]);
+        state.sections_gone(&before);
+        assert_eq!(line(&state), "Team: 2 of 3");
+        let step = state.catch_up_next();
+        assert_eq!(open(&mut state, &step), "!m");
+        // Through, and what came meanwhile is offered again: in the
+        // section as it is called now.
+        unread(&mut state, &["!c"]);
+        let Step::Ended(ended) = state.catch_up_next() else {
+            panic!("the end")
+        };
+        assert_eq!(ended.label, "Team");
+        assert!(matches!(state.catch_up_again(), Step::Open(room) if room.as_str() == "!c"));
+
+        // A subsection renamed alone, or its parent: a pass through it
+        // follows.
+        let mut state = super::tests::state();
+        unread(&mut state, &["!m"]);
+        let maths = state.catch_up_scope("Maths").unwrap();
+        let step = state.catch_up_start(maths);
+        assert_eq!(open(&mut state, &step), "!m");
+        state.rename_section("School", "Class").unwrap();
+        assert_eq!(line(&state), "Class/Maths: 1 of 1");
+        state
+            .rename_section("Class/Maths", "Class/Algebra")
+            .unwrap();
+        assert_eq!(line(&state), "Class/Algebra: 1 of 1");
     }
 
     #[test]
