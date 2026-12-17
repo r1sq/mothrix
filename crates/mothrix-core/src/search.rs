@@ -98,17 +98,12 @@ pub fn snippet(text: &str, terms: &[String], width: usize) -> String {
     if width < 3 {
         return "…".repeat(width.min(1));
     }
-    // A character each, so that a place in it is one in `flat`.
-    let lower: Vec<char> = flat.iter().map(|c| crate::fold::fold_each(*c)).collect();
-    // Character position of the earliest matching word.
+    // Character position of the earliest matching word, found as
+    // [`matches`] finds it.
+    let joined: String = flat.iter().collect();
     let first = terms
         .iter()
-        .filter_map(|term| {
-            let term: Vec<char> = term.chars().collect();
-            lower
-                .windows(term.len().max(1))
-                .position(|window| window == term.as_slice())
-        })
+        .filter_map(|term| crate::fold::find(&joined, term))
         .min()
         .unwrap_or(0);
     let start = first
@@ -482,6 +477,17 @@ mod tests {
         assert!(cut.contains("needle"), "{cut}");
         assert!(cut.starts_with('…') && cut.ends_with('…'), "{cut}");
         assert!(cut.chars().count() <= 40, "{cut}");
+        // A hit found by its letters spelled out shows around it too.
+        for (word, typed) in [
+            ("Straße", "strasse"),
+            ("Müller", "mueller"),
+            ("Mu\u{308}ller", "mueller"),
+        ] {
+            let long = format!("{} {word} {}", "a ".repeat(60), "b ".repeat(60));
+            assert!(matches(&long, &terms(typed)), "{typed}");
+            let cut = snippet(&long, &terms(typed), 40);
+            assert!(cut.contains(word), "{typed}: {cut}");
+        }
     }
 
     fn found(events: &[Value], query: &str) -> Vec<(String, String, u64)> {
