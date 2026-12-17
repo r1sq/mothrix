@@ -1774,8 +1774,26 @@ pub async fn send_text(
     Ok(())
 }
 
+/// The largest file [`send_files`] sends. It is read whole, and an
+/// encrypted room's copy is made beside it: the iPhone's share extension,
+/// which sends this way, is ended by the system at some 120 MB.
+pub const SHARED_FILE_LIMIT: u64 = 40 * 1024 * 1024;
+
+/// Why a file of `len` bytes is not sent by [`send_files`], if it is not.
+fn too_large_to_share(name: &str, len: u64) -> Option<String> {
+    const MB: u64 = 1024 * 1024;
+    (len > SHARED_FILE_LIMIT).then(|| {
+        format!(
+            "{name} is too large to share from here ({} MB, {} MB at most): \
+             send it from the chat in mothrix.",
+            len.div_ceil(MB),
+            SHARED_FILE_LIMIT / MB
+        )
+    })
+}
+
 /// Like [`send_text`], for files: each uploaded, the caption with the
-/// first.
+/// first. None is sent when one is too large ([`SHARED_FILE_LIMIT`]).
 pub async fn send_files(
     client: &Client,
     room_id: &str,
@@ -1783,6 +1801,16 @@ pub async fn send_files(
     mut caption: Option<String>,
 ) -> Result<()> {
     let room = room_of(client, room_id)?;
+    for path in paths {
+        let path = crate::folders::expand_home(path);
+        let len = std::fs::metadata(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?
+            .len();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(why) = too_large_to_share(&name, len) {
+            bail!(why);
+        }
+    }
     for path in paths {
         let file = Attachment::prepare(path, caption.take()).await?;
         let data = tokio::fs::read(&file.path).await?;
@@ -5670,6 +5698,19 @@ mod tests {
         assert_eq!(
             why,
             "Not sent: could not edit the message: the room is not joined."
+        );
+    }
+
+    #[test]
+    fn a_file_too_large_for_the_share_extension_is_refused_with_its_size() {
+        use super::{SHARED_FILE_LIMIT, too_large_to_share};
+        assert_eq!(too_large_to_share("a.mov", SHARED_FILE_LIMIT), None);
+        assert_eq!(
+            too_large_to_share("a.mov", 300 * 1024 * 1024 + 1).as_deref(),
+            Some(
+                "a.mov is too large to share from here (301 MB, 40 MB at most): \
+                 send it from the chat in mothrix."
+            )
         );
     }
 

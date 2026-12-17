@@ -15,7 +15,8 @@ to answer it, double tap to react, hold it for the menu and who reacted;
 hold a room to pin it, mark it read, make it low priority or move it
 into a section (its notifications, muted too, are in its info). Photos
 from the camera, voice messages, and "mothrix" in other apps' share
-sheet (it asks before sending to the room you tapped). Push
+sheet (it asks before sending to the room you tapped; files up to 40 MB,
+which it reads whole: a larger one is sent from the chat). Push
 notifications show who wrote what, decrypted on the phone; they can be
 answered or marked read right there (an invitation's cannot: a tap on it
 asks first), and go away once the app sees the room read, here or on
@@ -249,7 +250,8 @@ Synapse (IServ): everything the first paragraph lists, but for what follows.
 Not seen yet: taking a photo (the simulator has no camera), recording
 with a real microphone, a count-only push (Synapse sends one when
 something was read elsewhere; the extension then only sets the number),
-the share extension's 120 MB limit with a big upload, link previews.
+the share extension's 120 MB limit with a big upload (files over 40 MB
+are refused, `matrix::SHARED_FILE_LIMIT`, only run in the tests), link previews.
 Written without a Mac at hand and seen by no one yet (round two of the
 second audit): `[share …]` for a saved attachment, a refused message's
 text coming back into the message box or its conversation's draft, the
