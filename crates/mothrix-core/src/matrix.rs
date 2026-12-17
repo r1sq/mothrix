@@ -1528,18 +1528,21 @@ async fn run(
                     return;
                 }
                 // The crypto machine takes the request in while it
-                // handles the same sync; give it a moment.
-                for _ in 0..10 {
-                    let request = client
-                        .encryption()
-                        .get_verification_request(&event.sender, &event.event_id)
-                        .await;
-                    if let Some(request) = request {
-                        let _ = incoming_tx.send(request);
-                        return;
+                // handles the same sync; give it a moment, beside the
+                // handler: the sync waits for its handlers to end.
+                tokio::spawn(async move {
+                    for _ in 0..10 {
+                        let request = client
+                            .encryption()
+                            .get_verification_request(&event.sender, &event.event_id)
+                            .await;
+                        if let Some(request) = request {
+                            let _ = incoming_tx.send(request);
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(300)).await;
                     }
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                }
+                });
             }
         });
     }
