@@ -1270,6 +1270,9 @@ fn restore_terminal() {
         DisableBracketedPaste,
         DisableFocusChange
     );
+    if kitty::is_kitty() {
+        let _ = write_terminal(&kitty::running_here(false));
+    }
 }
 
 async fn run_tui(
@@ -1352,6 +1355,11 @@ async fn run_tui(
     ) {
         restore_terminal();
         return Err(error.into());
+    }
+    // Kitty is told that mothrix runs in this window, for a mapping of
+    // kitty.conf that gives it Shift+Insert (see kitty::running_here).
+    if kitty::is_kitty() {
+        let _ = write_terminal(&kitty::running_here(true));
     }
     let default_panic = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

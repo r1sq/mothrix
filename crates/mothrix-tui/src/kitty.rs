@@ -102,9 +102,36 @@ pub fn supported() -> bool {
         || var("TERM_PROGRAM").eq_ignore_ascii_case("ghostty")
 }
 
+/// Whether this is kitty itself (not another terminal that draws its
+/// pictures): only kitty matches its mappings by a window's user
+/// variables.
+pub fn is_kitty() -> bool {
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    !var("KITTY_WINDOW_ID").is_empty() || var("TERM").contains("kitty")
+}
+
+/// The user variable `mothrix` of kitty's window, set while mothrix runs
+/// there (`on`) and taken away as it ends. A mapping in kitty.conf can
+/// then hand mothrix a key kitty would take itself, only where it runs:
+/// `map --when-focus-on var:mothrix shift+insert` gives it Omarchy's
+/// paste, which then reads a picture from the clipboard too.
+pub fn running_here(on: bool) -> String {
+    match on {
+        // "1", in base64 as kitty's own examples write it.
+        true => "\x1b]1337;SetUserVar=mothrix=MQ==\x07".to_owned(),
+        false => "\x1b]1337;SetUserVar=mothrix\x07".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_says_that_mothrix_runs_in_it_and_no_longer_when_it_ends() {
+        assert_eq!(running_here(true), "\x1b]1337;SetUserVar=mothrix=MQ==\x07");
+        assert_eq!(running_here(false), "\x1b]1337;SetUserVar=mothrix\x07");
+    }
 
     #[test]
     fn placeholders_carry_row_and_column_marks() {

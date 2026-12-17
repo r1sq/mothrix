@@ -147,7 +147,11 @@ Everything the terminal client can do, by topic. Keys and commands are in
   picture right away. Most terminals take `Shift+Insert` themselves and
   paste only text; where one pastes nothing, as Alacritty does with a
   picture on the clipboard, mothrix reads the clipboard itself. Kitty and
-  Ghostty send nothing at all then: there `Ctrl+V` takes the picture
+  Ghostty send nothing at all then: there `Ctrl+V` takes the picture. In
+  kitty one line in `kitty.conf` gives `Shift+Insert` to mothrix alone
+  (mothrix marks its window with the user variable `mothrix` while it
+  runs), so that Omarchy's paste takes pictures too:
+  `map --when-focus-on var:mothrix shift+insert`
 - Voice messages and audio play in the background if `mpv` is installed
 - Link previews (title and summary), off by default: your homeserver
   fetches the pages and so learns the links; never in encrypted rooms
