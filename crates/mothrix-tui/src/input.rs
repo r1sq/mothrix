@@ -231,36 +231,72 @@ impl Input {
     /// Where the word before the cursor starts: past the spaces before
     /// it, then past letters and digits, or past other marks when the
     /// cursor is after those (so `foo.bar` is three words, as in most
-    /// editors). Ctrl+W goes by spaces alone, as in a shell.
+    /// editors). Ctrl+W goes by spaces alone, as in a shell. It steps by
+    /// what the screen draws as one (a letter with its accent, an emoji
+    /// with VS16, a keycap), never into one.
     fn word_start(&self) -> usize {
-        let chars: Vec<char> = self.text.chars().collect();
-        let mut at = self.cursor.min(chars.len());
-        while at > 0 && chars[at - 1].is_whitespace() {
+        let cursor = self.cursor.min(self.len_chars());
+        let clusters = self.clusters();
+        let before = clusters.partition_point(|(start, _)| *start < cursor);
+        let mut at = before;
+        while at > 0 && clusters[at - 1].1 == Kind::Space {
             at -= 1;
         }
-        if let Some(&last) = at.checked_sub(1).and_then(|i| chars.get(i)) {
-            let kind = word_kind(last);
-            while at > 0 && word_kind(chars[at - 1]) == kind {
+        if let Some(kind) = at.checked_sub(1).map(|last| &clusters[last].1) {
+            while at > 0 && clusters[at - 1].1 == *kind {
                 at -= 1;
             }
         }
-        at
+        match at < before {
+            true => clusters[at].0,
+            false => cursor,
+        }
     }
 
     /// Where the word after the cursor ends, the same way.
     fn word_end(&self) -> usize {
-        let chars: Vec<char> = self.text.chars().collect();
-        let mut at = self.cursor.min(chars.len());
-        while at < chars.len() && chars[at].is_whitespace() {
+        let cursor = self.cursor.min(self.len_chars());
+        let clusters = self.clusters();
+        // From the one the cursor is in, or the first after it.
+        let mut at = clusters
+            .partition_point(|(start, _)| *start <= cursor)
+            .saturating_sub(1);
+        if at < clusters.len() && self.cluster_end(&clusters, at) <= cursor {
             at += 1;
         }
-        if let Some(&first) = chars.get(at) {
-            let kind = word_kind(first);
-            while at < chars.len() && word_kind(chars[at]) == kind {
+        while at < clusters.len() && clusters[at].1 == Kind::Space {
+            at += 1;
+        }
+        if let Some((_, kind)) = clusters.get(at) {
+            while at < clusters.len() && clusters[at].1 == *kind {
                 at += 1;
             }
         }
-        at
+        clusters
+            .get(at)
+            .map_or(self.len_chars(), |(start, _)| *start)
+    }
+
+    /// What the screen draws as one, in order: where each begins (a char
+    /// index), and what it is to the word keys (by its first char: the
+    /// accent, VS16 or the keycap's mark that follows belongs to it).
+    fn clusters(&self) -> Vec<(usize, Kind)> {
+        let mut at = 0;
+        self.text
+            .graphemes(true)
+            .map(|grapheme| {
+                let start = at;
+                at += grapheme.chars().count();
+                (start, word_kind(grapheme.chars().next().unwrap_or(' ')))
+            })
+            .collect()
+    }
+
+    /// Where cluster `index` of `clusters` ends (a char index).
+    fn cluster_end(&self, clusters: &[(usize, Kind)], index: usize) -> usize {
+        clusters
+            .get(index + 1)
+            .map_or(self.len_chars(), |(start, _)| *start)
     }
 
     /// The cursor to the start of the word before it (Ctrl+←).
@@ -567,6 +603,33 @@ mod tests {
         assert_eq!(input.text(), "grüße ");
         input.delete_word_before();
         assert_eq!(input.text(), "");
+    }
+
+    #[test]
+    fn word_keys_take_what_is_drawn_as_one_whole() {
+        // "café" with its accent as a mark of its own (NFD).
+        let mut input = Input::default();
+        input.set("au cafe\u{301}");
+        input.delete_word_before();
+        assert_eq!(input.text(), "au ");
+        input.set("au cafe\u{301}");
+        input.word_left();
+        assert_eq!(input.before_cursor(), "au ");
+        input.word_right();
+        assert_eq!(input.before_cursor(), "au cafe\u{301}");
+        // A heart with VS16 and a keycap, which are marks: one word each
+        // here, never split.
+        input.set("so ❤\u{fe0f}");
+        input.delete_word_before();
+        assert_eq!(input.text(), "so ");
+        input.set("#\u{fe0f}\u{20e3} go");
+        input.home();
+        input.delete_word_after();
+        assert_eq!(input.text(), " go");
+        input.set("e\u{301}e\u{301}!");
+        input.home();
+        input.word_right();
+        assert_eq!(input.before_cursor(), "e\u{301}e\u{301}");
     }
 
     #[test]
