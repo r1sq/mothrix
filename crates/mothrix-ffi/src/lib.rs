@@ -380,28 +380,49 @@ pub fn respond(
     text: Option<String>,
     thread: Option<String>,
 ) -> Result<(), MothrixError> {
+    respond_within(TURN, folder, room, text, thread)
+}
+
+/// [`respond`], all of it within `turn`: it counts from the action, as
+/// iOS counts, also where it waited for the app or for an earlier
+/// answer's turn (two quick replies), so that it never sends after iOS
+/// may have suspended it.
+fn respond_within(
+    turn: std::time::Duration,
+    folder: String,
+    room: String,
+    text: Option<String>,
+    thread: Option<String>,
+) -> Result<(), MothrixError> {
+    let until = std::time::Instant::now() + turn;
+    let left = || until.saturating_duration_since(std::time::Instant::now());
     let room = RoomKey::from(room.as_str());
     // The app is running in this process (in the background, say): its
     // accounts answer. A client of our own on their store would encrypt
     // with keys the running one has moved on from.
-    if let Some(answer) = through_the_app(&room, &text, &thread) {
+    if let Some(answer) = through_the_app(&room, &text, &thread, until) {
         return Ok(answer?);
     }
-    let mut alone = one_client();
+    let Some(mut alone) = one_client_within(left()) else {
+        return Err(anyhow::anyhow!("another answer took the time").into());
+    };
     // The app was opened while this waited for its turn (an earlier
     // answer was still being sent): its accounts have the stores now, or
     // wait for us to let go of the turn before they start on them.
     if running().is_some() {
         drop(alone);
-        if let Some(answer) = through_the_app(&room, &text, &thread) {
+        if let Some(answer) = through_the_app(&room, &text, &thread, until) {
             return Ok(answer?);
         }
         // It ended before it answered, and its clients with it.
-        alone = one_client();
+        let Some(again) = one_client_within(left()) else {
+            return Err(anyhow::anyhow!("another answer took the time").into());
+        };
+        alone = again;
     }
     let _alone = alone;
     let runtime = start(Path::new(&folder), "action")?;
-    let done: anyhow::Result<()> = runtime.block_on(within(TURN, async {
+    let done: anyhow::Result<()> = runtime.block_on(within(left(), async {
         let (profile, room_id) =
             accounts::split_by_profile(&matrix::account::signed_in_profiles(), &room);
         let client = signed_in(&profile).await?;
@@ -410,24 +431,44 @@ pub fn respond(
     Ok(done?)
 }
 
-/// Have the app's running accounts do a notification's action. `None`:
-/// no app is running in this process (or it went before it answered).
+/// Have the app's running accounts do a notification's action, by
+/// `until`. `None`: no app is running in this process (or it went
+/// before it answered).
 fn through_the_app(
     room: &RoomKey,
     text: &Option<String>,
     thread: &Option<String>,
+    until: std::time::Instant,
 ) -> Option<anyhow::Result<()>> {
     let running = running()?;
-    let (done, answer) = tokio::sync::oneshot::channel();
+    let (done, answer) = std::sync::mpsc::channel();
     running
         .send(Request::Respond {
             room: room.clone(),
             text: text.clone(),
             thread: thread.clone(),
+            until,
             done,
         })
         .ok()?;
-    answer.blocking_recv().ok()
+    answered_by(&answer, until)
+}
+
+/// The app's answer to a notification's action, waited for until
+/// `until`: an error once that has passed (a run loop held up by
+/// something else), none when the app went without answering.
+fn answered_by(
+    answer: &std::sync::mpsc::Receiver<anyhow::Result<()>>,
+    until: std::time::Instant,
+) -> Option<anyhow::Result<()>> {
+    let left = until.saturating_duration_since(std::time::Instant::now());
+    match answer.recv_timeout(left) {
+        Ok(answered) => Some(answered),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Some(Err(anyhow::anyhow!("the app did not answer in time")))
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
+    }
 }
 
 /// A notification's action in a room: send `text` (if any), and read the
@@ -597,7 +638,10 @@ enum Request {
         text: Option<String>,
         /// The thread the message answered is in, if any.
         thread: Option<String>,
-        done: tokio::sync::oneshot::Sender<anyhow::Result<()>>,
+        /// When who asked stops waiting (iOS counting): the answer is
+        /// given up then.
+        until: std::time::Instant,
+        done: std::sync::mpsc::Sender<anyhow::Result<()>>,
     },
 }
 
@@ -638,6 +682,28 @@ impl Requests {
 /// debug builds' log and `debug/` folder get nothing of them.
 const SECRET: &[&str] = &["recovery_key"];
 
+/// The fields in which an event gives the message box's text back (what
+/// was checked, formatted, asked about an @-word, not sent).
+const BOX_TEXT: &[&str] = &["text", "draft"];
+
+/// Whether the debug builds write nothing of an event but its kind: one
+/// of a [`SECRET`] kind, one whose kind cannot be read, and one that
+/// gives back a message box that holds a secret (`/recover` and the key
+/// typed into it, [`Composed::holds_secret`]), whatever its kind.
+fn not_written_down(kind: &str, json: &str) -> bool {
+    if kind.is_empty() || SECRET.contains(&kind) {
+        return true;
+    }
+    let Ok(event) = serde_json::from_str::<serde_json::Value>(json) else {
+        return true;
+    };
+    BOX_TEXT.iter().any(|field| {
+        event[field]
+            .as_str()
+            .is_some_and(|text| Composed::of(text).holds_secret())
+    })
+}
+
 /// An event's kind (its `type`); empty where it says none.
 fn kind_of(json: &str) -> String {
     serde_json::from_str::<serde_json::Value>(json)
@@ -646,10 +712,10 @@ fn kind_of(json: &str) -> String {
         .unwrap_or_default()
 }
 
-/// What the debug builds' log says of an event: how it begins, or of a
-/// [`SECRET`] one (and one whose kind cannot be read) only the kind.
+/// What the debug builds' log says of an event: how it begins, or of one
+/// with a secret ([`not_written_down`]) only the kind.
 fn log_start(kind: &str, json: &str) -> String {
-    if kind.is_empty() || SECRET.contains(&kind) {
+    if not_written_down(kind, json) {
         return format!("of kind {kind:?}, not logged");
     }
     // By characters: a cut inside one would end the accounts' task, and
@@ -667,8 +733,7 @@ fn emit(listener: &dyn Listener, event: &impl serde::Serialize) {
                 // And the last one of each kind whole, in debug/: other
                 // people's messages, so for the owner alone.
                 if let Some(root) = folders::root()
-                    && !kind.is_empty()
-                    && !SECRET.contains(&kind.as_str())
+                    && !not_written_down(&kind, &json)
                 {
                     let dir = root.join("debug");
                     let _ = folders::private_dir(&dir);
@@ -856,14 +921,15 @@ async fn run(
                         view.removed(&profile, result);
                         Vec::new()
                     }
-                    Request::Respond { room, text, thread, done } => {
+                    Request::Respond { room, text, thread, until, done } => {
                         match accounts.client_of(&room) {
                             // In a task: the server may take its time.
                             Some((client, room_id)) => {
                                 tokio::spawn(async move {
-                                    // Within the time `respond` has: who asked
-                                    // waits for this, with iOS counting.
-                                    let answered = within(TURN, answer_in(&client, &room_id, text, thread));
+                                    // Within the time `respond` has left: who
+                                    // asked waits for this, with iOS counting.
+                                    let left = until.saturating_duration_since(std::time::Instant::now());
+                                    let answered = within(left, answer_in(&client, &room_id, text, thread));
                                     let _ = done.send(answered.await);
                                 });
                             }
@@ -1213,6 +1279,22 @@ mod tests {
         assert_eq!(logged.chars().count(), 120);
         // What says no kind is not logged either.
         assert!(!log_start(&kind_of("{\"key\":\"x\"}"), "{\"key\":\"x\"}").contains('x'));
+        // Nor what gives back a message box with the recovery key typed
+        // into it, of whatever kind, nor is it kept in debug/.
+        for typed in [
+            r#"{"type":"checked","asked":3,"text":"/recover EsTc 1234","marks":[]}"#,
+            r#"{"type":"mentions","asked":4,"text":"/RECOVER EsTc 1234 @a","cursor":21,"start":19,"members":[]}"#,
+            r#"{"type":"formatted","asked":5,"text":"  /recover EsTc 1234","start":0,"end":0}"#,
+            r#"{"type":"not_sent","room":"!a","thread":null,"text":"/recover EsTc 1234"}"#,
+        ] {
+            let kind = kind_of(typed);
+            assert!(not_written_down(&kind, typed), "{typed}");
+            let logged = log_start(&kind, typed);
+            assert!(!logged.contains("EsTc"), "{logged}");
+        }
+        // A message that speaks of it is the message, as the box reads it.
+        let told = r#"{"type":"checked","asked":3,"text":"use /recover EsTc","marks":[]}"#;
+        assert!(!not_written_down(&kind_of(told), told));
     }
 
     #[test]
@@ -1226,6 +1308,35 @@ mod tests {
         held.join().unwrap();
         // Other tests take turns too.
         assert!(one_client_within(Duration::from_secs(10)).is_some());
+    }
+
+    #[test]
+    fn a_notification_s_action_waits_no_longer_than_its_turn() {
+        // An earlier answer holds the turn: this one gives up when its
+        // own time is over, without opening a store after it.
+        let _earlier = one_client();
+        let started = std::time::Instant::now();
+        let refused = respond_within(
+            Duration::from_millis(60),
+            "/nonexistent/mothrix".into(),
+            "!a:x".into(),
+            Some("hi".into()),
+            None,
+        )
+        .unwrap_err();
+        assert!(refused.to_string().contains("took the time"), "{refused}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // The app's run loop, held up: its answer is waited for until
+        // the turn is over, not for ever.
+        let (busy, answer) = std::sync::mpsc::channel::<anyhow::Result<()>>();
+        let until = std::time::Instant::now() + Duration::from_millis(40);
+        let late = answered_by(&answer, until).unwrap().unwrap_err();
+        assert!(late.to_string().contains("in time"), "{late}");
+        busy.send(Ok(())).unwrap();
+        assert!(answered_by(&answer, until).unwrap().is_ok());
+        // An app that went without answering: `respond` goes on alone.
+        drop(busy);
+        assert!(answered_by(&answer, until).is_none());
     }
 
     #[test]
