@@ -3,6 +3,44 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.27.0
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Added
+
+- In kitty, Omarchy's paste (Shift+Insert) can take a picture from the clipboard too: add `map --when-focus-on var:mothrix shift+insert` to `kitty.conf`, which hands that key to mothrix alone (mothrix marks its window while it runs). In Alacritty it works without that. Ctrl+V takes pictures in every terminal, as before.
+
+### Changed
+
+- "Pin" is offered only where your role in the room lets you change the pinned messages, and Reply and Edit are no longer offered among the pinned messages.
+- Sharing a file larger than 40 MB from another app into mothrix on the iPhone is refused with a message that says to send it from the chat (the share extension had been ended by iOS on large files).
+- In the terminal, a command typed while no room is open keeps the message box to itself when a room opens; the room's draft comes back once the command has run.
+- On Windows, a pasted text with a line break in it is never sent by that line break, also when it ends in one or the mouse moved while it was pasted.
+- The terminal's recovery key, shown once, waits for a window large enough to show it whole; Esc no longer closes it unseen.
+
+### Fixed
+
+- A recovery key typed as `/recover …` into a message being edited became the message's new text, sent into the room; it now runs as the command. The terminal no longer offers commands or file paths while a message is edited.
+- On the iPhone, tapping a chat found in the search did nothing: the keyboard took its correction of the name first, and the chat tapped was gone from the list. The search fields correct nothing now.
+- Text the server would not take for sending (a room one was removed from, for one) was lost; it now comes back into the message box with the reason.
+- A pin, a vote or ending a poll could land in another room when that room opened just before it arrived.
+- Accepting an invitation to the room that was open (after being removed and invited again) did nothing.
+- Several reminders due at once made no desktop notification, and with several accounts a reminder could be said to be in a chat "that is not listed" and not notified. In the terminal a reminder's notification no longer waits for the next key.
+- "In an hour" was missing during the repeated hour when the clocks go back, and some typed times were refused for a change of the clocks on a day they would not use.
+- On the iPhone, a reminder's time picked on the wheels was years off with the Buddhist or Japanese calendar set on the phone.
+- Among the pinned messages, every scroll up said "Could not load earlier messages".
+- `/backup` right after the start could set up a new backup and make the recovery key written down no longer work; it now says to try again in a moment.
+- Leaving a room left it in your own sections, so a section of only that room never went away; catching up through a renamed section lost the section.
+- A notification's Reply on the iPhone could run past the time iOS gives it; a voice recording could start, with no way to stop it, when the microphone was allowed after the screens had given up waiting.
+- On the iPhone, going back from a thread and its room at once brought the room back; a search hit was sometimes scrolled away again while pictures loaded.
+- The desktop GUI's engine took an action written as a list, which got past the check that keeps the screens from reading files.
+- The search's line under a hit showed the message's start where the word was found through "ss" for "ß" or "ue" for "ü"; such spellings of a decomposed umlaut were not found at all.
+- Ctrl+Backspace and Ctrl+arrows split an accented letter or a keycap emoji in the message box.
+- The command list above the message box took Enter in a terminal too low to show it; dialogs too low for their fields (reset identity, add account) took Enter while the field was not shown.
+- A huge `unread_linger` in the config ended the program; a LanguageTool address ending in `.box` was reached without encryption; a dictionary download that failed halfway could leave a mixed dictionary.
+- Read receipts the server kept refusing were sent every few seconds in a busy room; a verification request could hold up syncing for 3 seconds; a vote that did not go out took the poll off `/polls`.
+
 ## 0.26.4
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
