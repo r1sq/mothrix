@@ -2189,12 +2189,16 @@ impl App {
         }
     }
 
+    /// Whether the message box holds a message being edited.
+    pub(crate) fn editing(&self) -> bool {
+        matches!(self.compose, Compose::Edit { .. })
+    }
+
     /// Enter in the message box: what its text is, core decides
     /// ([`Composed`]): a message (or an answer, or an edit), a command,
     /// or nothing.
     fn submit(&mut self, commands: &mut Vec<Command>) {
-        let editing = matches!(self.compose, Compose::Edit { .. });
-        let composed = match editing {
+        let composed = match self.editing() {
             true => Composed::edited(self.composer.text()),
             false => Composed::of(self.composer.text()),
         };
@@ -4682,6 +4686,45 @@ mod tests {
             ),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn a_message_being_edited_is_offered_no_command_and_never_sends_a_secret() {
+        let mut app = chat();
+        app.on_event(key(KeyCode::Up));
+        app.on_event(key(KeyCode::Up)); // "$2", our own message
+        app.on_event(key(KeyCode::Char('e')));
+        app.composer.set("");
+        type_text(&mut app, "/se");
+        assert!(app.command_matches().is_empty());
+        app.composer.set("");
+        type_text(&mut app, "/file /");
+        assert!(app.path_matches().is_empty());
+        // Any other line is the message's text, as typed.
+        app.composer.set("");
+        type_text(&mut app, "/settings");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(&commands[..], [Command::Edit { text, .. }] if text == "/settings"),
+            "{commands:?}"
+        );
+        // A recovery key is the command it is, never the message's text.
+        app.on_event(key(KeyCode::Up));
+        app.on_event(key(KeyCode::Up));
+        app.on_event(key(KeyCode::Char('e')));
+        app.composer.set("");
+        type_text(&mut app, "/recover EsTc 1234");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(&commands[..], [Command::Recover(key)] if key == "EsTc 1234"),
+            "{commands:?}"
+        );
+        // Out of the edit the popup offers them again.
+        app.on_event(key(KeyCode::Esc));
+        assert_eq!(app.compose, Compose::Message);
+        app.composer.set("");
+        type_text(&mut app, "/se");
+        assert!(!app.command_matches().is_empty());
     }
 
     #[test]

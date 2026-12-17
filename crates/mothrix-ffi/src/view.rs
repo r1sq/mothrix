@@ -1341,8 +1341,8 @@ impl Action {
     pub fn writes_into_conversation(&self) -> bool {
         match self {
             Self::Send { text, .. } | Self::Reply { text, .. } => Composed::of(text).is_message(),
-            Self::Edit { .. }
-            | Self::SendVoice { .. }
+            Self::Edit { text, .. } => Composed::edited(text).is_message(),
+            Self::SendVoice { .. }
             | Self::Upload { .. }
             | Self::UploadPath { .. }
             | Self::CreatePoll { .. } => true,
@@ -2435,10 +2435,15 @@ impl View {
             return Vec::new();
         }
         // A command line in the message box is carried out (or refused),
-        // never sent.
-        if let Action::Send { text, .. } | Action::Reply { text, .. } = &action
-            && let Composed::Command { name, argument } = Composed::of(text)
-        {
+        // never sent; in a message being edited only a secret is one.
+        let composed = match &action {
+            Action::Send { text, .. } | Action::Reply { text, .. } => {
+                Some((text, Composed::of(text)))
+            }
+            Action::Edit { text, .. } => Some((text, Composed::edited(text))),
+            _ => None,
+        };
+        if let Some((text, Composed::Command { name, argument })) = composed {
             return self.command(text, &name, &argument, place);
         }
         match action {
@@ -6083,6 +6088,17 @@ mod tests {
             &view.act(edit("/me nods"))[..],
             [Command::Edit { text, emote: true, .. }] if text == "nods"
         ));
+        // But a recovery key typed into an edit is never its new text:
+        // it is the command it is, there and among the pinned messages.
+        recover(&mut view, edit("/recover EsTc 1234"), &place("!a", None));
+        view.act(Action::OpenPinned);
+        recover(
+            &mut view,
+            edit("/recover EsTc 1234"),
+            &place("!a", Some(PINNED_VIEW)),
+        );
+        view.act(Action::CloseThread);
+        view.take_events();
 
         // Another command: refused, said, and given back to the box, as
         // typed; a recovery key without its space is not said either.

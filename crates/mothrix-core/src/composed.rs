@@ -37,8 +37,14 @@ impl Composed {
     }
 
     /// The text of a message being edited, where the box was filled
-    /// with [`as_typed`]: a message always, never a command.
+    /// with [`as_typed`]: a message, never a command, but for one with a
+    /// secret ([`Composed::holds_secret`]), which must not become the
+    /// message's text and is the command it is.
     pub fn edited(text: &str) -> Self {
+        let typed = Self::of(text);
+        if typed.holds_secret() {
+            return typed;
+        }
         read(text, true).0
     }
 
@@ -80,9 +86,11 @@ pub fn words_from(text: &str) -> Option<usize> {
 /// The command in `text` as it stands there, for completing it while it
 /// is typed: its name (without the slash) and what follows the first
 /// space, spaces and all (`None` before one is typed). `None` where the
-/// text is no command ([`Composed::of`]).
-pub fn command_typed(text: &str) -> Option<(&str, Option<&str>)> {
-    if !matches!(Composed::of(text), Composed::Command { .. }) {
+/// text is no command ([`Composed::of`]), and while a message is
+/// `editing`: its text is the message's, and no command is offered
+/// there.
+pub fn command_typed(text: &str, editing: bool) -> Option<(&str, Option<&str>)> {
+    if editing || !matches!(Composed::of(text), Composed::Command { .. }) {
         return None;
     }
     let command = text.trim_start().strip_prefix('/')?;
@@ -215,17 +223,16 @@ mod tests {
             ("", None),
         ];
         for (typed, command) in table {
-            assert_eq!(command_typed(typed), command, "{typed:?}");
+            assert_eq!(command_typed(typed, false), command, "{typed:?}");
+            assert_eq!(command_typed(typed, true), None, "{typed:?}");
         }
     }
 
     #[test]
     fn a_message_being_edited_is_never_a_command() {
         let table = [
-            (
-                "/recover is a command",
-                message("/recover is a command", false),
-            ),
+            ("/settings", message("/settings", false)),
+            ("/file ~/a.png", message("/file ~/a.png", false)),
             ("/", message("/", false)),
             ("//x", message("/x", false)),
             ("//me waves", message("/me waves", false)),
@@ -236,6 +243,30 @@ mod tests {
         for (typed, composed) in table {
             assert_eq!(Composed::edited(typed), composed, "{typed:?}");
         }
+    }
+
+    #[test]
+    fn a_secret_typed_into_a_message_being_edited_is_never_its_text() {
+        for typed in [
+            "/recover EsTc 1234",
+            " /RECOVER EsTc",
+            "/recover",
+            "/recovery x",
+        ] {
+            let composed = Composed::edited(typed);
+            assert!(composed.holds_secret(), "{typed:?}");
+            assert!(!composed.is_message(), "{typed:?}");
+        }
+        assert_eq!(
+            Composed::edited("/recover EsTc 1234"),
+            command("recover", "EsTc 1234")
+        );
+        // Put into the box as typed, a message that begins with it is
+        // still the message.
+        assert_eq!(
+            Composed::edited(&as_typed("/recover is a command", false)),
+            message("/recover is a command", false)
+        );
     }
 
     #[test]

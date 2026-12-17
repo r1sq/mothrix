@@ -295,7 +295,9 @@ impl App {
         let at_end = self.focus == Focus::Composer
             && !self.mention_hidden
             && self.composer.cursor() == text.chars().count();
-        let Some((typed, None)) = crate::composed::command_typed(text).filter(|_| at_end) else {
+        let Some((typed, None)) =
+            crate::composed::command_typed(text, self.editing()).filter(|_| at_end)
+        else {
             return Vec::new();
         };
         let typed = typed.to_lowercase();
@@ -314,7 +316,7 @@ impl App {
             return None;
         }
         let text = self.composer.text();
-        match crate::composed::command_typed(text)? {
+        match crate::composed::command_typed(text, self.editing())? {
             ("file" | "upload", Some(argument)) => {
                 (self.composer.cursor() == text.chars().count()).then_some(argument)
             }

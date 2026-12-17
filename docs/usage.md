@@ -223,7 +223,9 @@ it has one). A message the account could not send into the conversation
 it was written in (a thread that did not open) comes back into the
 message box too; a file, a voice message, a poll or a pasted picture is
 named in the notice, a file with its caption and a poll with its
-question and answers.
+question and answers. While a message is edited, what is typed is its new
+text, slash or not, and no command is offered; only `/recover <key>` is
+still the command, so that a key never goes into the room.
 
 The screens of the iPhone app and the desktop GUI read their message box
 by the same rule: `/me`, `//` and `/recover <key>` work there; the other
