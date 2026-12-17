@@ -283,9 +283,13 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   stops every account's sync, its send queue, and the backend's timers,
   lanes and picture downloads that read or write the store
   (`Command::Pause`, `Accounts::pause`, the `paused` watch in
-  `matrix.rs`; `unless_paused` gives up what is on its way). What an
-  SDK call already began goes on to its end. Anything new that touches
-  the store by itself (a timer, a task) has to wait while paused too.
+  `matrix.rs`; `unless_paused` gives up what is on its way), then
+  closes the stores (`Client::pause`: it waits for what is being
+  written; what the SDK's own tasks write later is refused until
+  `Command::Resume` opens them, `Client::resume`). Anything new that
+  touches the store by itself (a timer, a task) has to wait while
+  paused too, or it fails then. A notification's answer through the
+  running app opens the stores for itself while paused.
 - **What is said of a message outside the conversation** is made in
   core, finished: a room's newest message in one line
   (`Latest::text`, by `message::one_line`: no quote, no Markdown marks)

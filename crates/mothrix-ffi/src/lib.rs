@@ -922,10 +922,21 @@ async fn run(
                         Vec::new()
                     }
                     Request::Respond { room, text, thread, until, done } => {
+                        let paused = accounts.pausing();
                         match accounts.client_of(&room) {
                             // In a task: the server may take its time.
                             Some((client, room_id)) => {
                                 tokio::spawn(async move {
+                                    // Paused, the stores are closed: they
+                                    // open for the answer (what waits in
+                                    // the send queue waits on), and the
+                                    // app pauses again after it.
+                                    if paused {
+                                        if let Err(error) = client.resume().await {
+                                            tracing::warn!(%error, "the stores did not open for the answer");
+                                        }
+                                        client.send_queue().set_enabled(false).await;
+                                    }
                                     // Within the time `respond` has left: who
                                     // asked waits for this, with iOS counting.
                                     let left = until.saturating_duration_since(std::time::Instant::now());

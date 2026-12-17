@@ -946,7 +946,16 @@ impl Accounts {
         for slot in &self.slots {
             let _ = slot.commands.send(Command::Pause);
         }
-        self.paused.get_or_insert_default();
+        // Each pause waits for its own answers: one after a
+        // notification's action, which opened the stores again while
+        // paused, must not take the earlier pause's word for it.
+        self.paused = Some(std::collections::HashSet::new());
+    }
+
+    /// Since [`Accounts::pause`], until [`Accounts::resume`]: whether
+    /// the stores are, or are being, closed.
+    pub fn pausing(&self) -> bool {
+        self.paused.is_some()
     }
 
     /// Back in the front: the accounts sync again, if they were paused.

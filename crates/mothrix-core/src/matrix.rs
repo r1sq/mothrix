@@ -353,8 +353,8 @@ pub enum Update<R = RoomKey> {
         preview: Preview,
     },
     Sync(SyncStatus),
-    /// The sync stopped after [`Command::Pause`]: this account holds
-    /// nothing of its store any more.
+    /// The sync stopped after [`Command::Pause`] and the stores are
+    /// closed: this account holds nothing of its store any more.
     Paused,
     /// Results for the search that asked for `query` in the room
     /// `room_id`, or with `None` everywhere. Which search it answers is
@@ -860,12 +860,13 @@ pub enum Command<R = RoomKey> {
     Open(R),
     /// Stop following the open room (another account's room is shown).
     Close,
-    /// The app went to the background (iOS): stop syncing, so that
-    /// nothing holds the store when iOS suspends the app (it ends an app
-    /// that holds a lock on a shared file then, `0xdead10cc`), and say so
-    /// with [`Update::Paused`].
+    /// The app went to the background (iOS): stop syncing and close the
+    /// stores (`Client::pause`), so that nothing holds them when iOS
+    /// suspends the app (it ends an app that holds a lock on a shared file
+    /// then, `0xdead10cc`), and say so with [`Update::Paused`].
     Pause,
-    /// Back in the front after [`Command::Pause`]: syncing again.
+    /// Back in the front after [`Command::Pause`]: the stores open again,
+    /// and the sync starts.
     Resume,
     /// Tell the open room that we are writing, or stopped.
     Typing(bool),
@@ -2255,11 +2256,23 @@ impl Session {
                 // (the SDK ends it), the next does not start.
                 client.send_queue().set_enabled(false).await;
                 sync.stop().await;
+                // The SDK's own tasks (its event cache, encryption, media
+                // cache) go on writing after the sync stopped: the stores
+                // are closed, once what is being written is written, so
+                // that no file of them is locked while the app is
+                // suspended. What still comes is refused until `Resume`.
+                if let Err(error) = client.pause().await {
+                    tracing::warn!(%error, "the stores did not close");
+                }
                 let _ = tx.send(Update::Paused);
             }
             Command::Resume => {
+                // The stores first: what waited for the pause to end
+                // reads them as soon as it is told.
+                if let Err(error) = client.resume().await {
+                    tracing::warn!(%error, "the stores did not open again");
+                }
                 paused.send_replace(false);
-                client.send_queue().set_enabled(true).await;
                 sync.start().await;
             }
             Command::Open(room_id) => {

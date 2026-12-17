@@ -55,8 +55,12 @@ It is not in the App Store; testers get it through TestFlight.
   in TestFlight build 10). Going to the background, the app asks iOS for
   some seconds and calls `pause` (`mothrix-ffi`), which stops every
   account's sync and the timers that look into the store
-  (`Command::Pause`) and returns once all have stopped; back in the
-  front, `focus(true)` starts them again.
+  (`Command::Pause`), closes the stores once what is being written is
+  written (the SDK's `Client::pause`: its own tasks go on writing after
+  the sync stopped, which ended the app in TestFlight build 337), and
+  returns once all have; back in the front, `focus(true)` opens them
+  and starts the sync again. A notification's answer while paused opens
+  its account's stores for itself, and the app pauses again after it.
 
 ## What is kept on the phone, and how
 

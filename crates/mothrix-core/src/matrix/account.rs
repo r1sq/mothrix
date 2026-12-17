@@ -900,3 +900,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+mod pause_tests {
+    use matrix_sdk::store::StateStoreDataKey;
+
+    /// The iPhone app closes an account's stores while it is in the
+    /// background (`Command::Pause`) and opens them again in the front:
+    /// stores made as an account's are (encrypted with a passphrase)
+    /// refuse what comes meanwhile and read as before afterwards.
+    #[tokio::test]
+    async fn an_account_s_stores_close_and_open_again() {
+        let dir = std::env::temp_dir().join(format!("mothrix-pause-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = super::Paths {
+            config_file: dir.join("config.toml"),
+            data_dir: dir.join("default"),
+        };
+        // No server is asked: the address is only kept.
+        let client = super::build_client(&paths, "http://127.0.0.1:9", Some("secret"))
+            .await
+            .unwrap();
+        let read = || async {
+            client
+                .state_store()
+                .get_kv_data(StateStoreDataKey::SyncToken)
+                .await
+        };
+        assert!(read().await.is_ok());
+        client.pause().await.unwrap();
+        assert!(read().await.is_err(), "closed");
+        // Twice is no harm: an answer to a notification may pause again.
+        client.pause().await.unwrap();
+        client.resume().await.unwrap();
+        client.resume().await.unwrap();
+        assert!(read().await.is_ok(), "open again");
+        drop(client);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

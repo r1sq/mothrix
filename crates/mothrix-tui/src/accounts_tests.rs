@@ -148,6 +148,32 @@ async fn paused_once_every_account_stopped_syncing_and_resumed_only_after() {
 }
 
 #[tokio::test]
+async fn a_pause_while_paused_waits_for_the_stores_to_close_again() {
+    let (mut accounts, mut app, mut home, mut work) = two_accounts();
+    accounts.pause();
+    home.updates.send(Update::Paused).unwrap();
+    work.updates.send(Update::Paused).unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert!(accounts.paused());
+    assert!(accounts.pausing());
+    home.sent();
+    work.sent();
+
+    // A notification's answer opened a store meanwhile: the app pauses
+    // again, and that pause waits for every account's word anew.
+    accounts.pause();
+    assert_eq!(home.sent(), ["Pause"]);
+    assert!(!accounts.paused());
+    home.updates.send(Update::Paused).unwrap();
+    work.updates.send(Update::Paused).unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert!(accounts.paused());
+
+    accounts.resume();
+    assert!(!accounts.pausing());
+}
+
+#[tokio::test]
 async fn commands_go_to_the_account_of_their_room() {
     let (mut accounts, app, mut home, mut work) = two_accounts();
     accounts.send(&app, Command::Open("!a".into()));
