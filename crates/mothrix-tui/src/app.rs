@@ -420,6 +420,10 @@ pub struct App {
     /// What was in the message box when an edit of an earlier message
     /// began; back there when the edit is sent or given up.
     set_aside: Option<SetAside>,
+    /// A conversation's draft that a command typed with no room open
+    /// took the box from when the room opened: back in the box once the
+    /// command has run, and kept as the draft meanwhile.
+    draft_waiting: Option<(Conversation, String)>,
     /// The accounts dialog's form of a sign-in under way, as it was sent
     /// (and the last line about it), until it ends.
     signing_in: Option<Box<AddForm>>,
@@ -560,6 +564,7 @@ impl App {
             last_click: None,
             settles: None,
             set_aside: None,
+            draft_waiting: None,
             signing_in: None,
             // Tests press their keys at once.
             key_guard: std::time::Duration::from_millis(if cfg!(test) { 0 } else { 900 }),
@@ -771,17 +776,40 @@ impl App {
     }
 
     /// `typed` into the message box after the draft found there, if there
-    /// is one: neither is lost.
+    /// is one: neither is lost. A command is not made text that way: it
+    /// takes the box alone, and the draft waits until it has run.
     fn put_after_draft(&mut self, typed: &str) {
         if typed.trim().is_empty() {
             return;
         }
-        let draft = self.composer.text();
-        let both = match draft.trim().is_empty() {
-            true => typed.to_owned(),
-            false => format!("{draft}\n{typed}"),
-        };
-        self.composer.set(&both);
+        let draft = self.composer.text().to_owned();
+        if draft.trim().is_empty() {
+            self.composer.set(typed);
+        } else if matches!(Composed::of(typed), Composed::Command { .. })
+            && let Some(shown) = self.state.conversation()
+        {
+            self.composer.set(typed);
+            self.draft_waiting = Some((shown, draft));
+            self.notice =
+                Some("This room's draft is back in the box once the command has run.".to_owned());
+        } else {
+            self.composer.set(&format!("{draft}\n{typed}"));
+        }
+    }
+
+    /// The box was emptied (a command ran, a message went out): a draft
+    /// that waited for that is back in it.
+    fn draft_back(&mut self) {
+        if !self.composer.text().trim().is_empty() {
+            return;
+        }
+        if let Some((waiting, draft)) = self.draft_waiting.take() {
+            if self.state.conversation().as_ref() == Some(&waiting) {
+                self.composer.set(&draft);
+            } else {
+                self.draft_waiting = Some((waiting, draft));
+            }
+        }
     }
 
     /// The thread `root` could not be opened, and the room is shown in
@@ -827,6 +855,7 @@ impl App {
         self.compose = Compose::Message;
         if let Some(left) = left {
             self.keep_draft(&left);
+            self.draft_waiting = None;
             if self
                 .state
                 .drafts
@@ -872,6 +901,16 @@ impl App {
                 .map(|aside| aside.text.clone())
                 .unwrap_or_default(),
             _ => self.composer.text().to_owned(),
+        };
+        // A draft that waits for a command keeps its place: as it was,
+        // while the box holds the command or nothing, else with what was
+        // written in the command's place after it.
+        let text = match &self.draft_waiting {
+            Some((waiting, draft)) if waiting == conversation => match Composed::of(&text) {
+                Composed::Command { .. } | Composed::Nothing => draft.clone(),
+                Composed::Message { .. } => format!("{draft}\n{text}"),
+            },
+            _ => text,
         };
         self.state
             .drafts
@@ -2215,6 +2254,7 @@ impl App {
                 self.run_command(typed.trim(), &name, &argument, commands);
             }
         }
+        self.draft_back();
     }
 
     /// The conversation a command that writes into it writes into; none
@@ -5676,6 +5716,47 @@ mod tests {
         app.composer.set("written too early");
         app.open("!a".into(), &mut Vec::new());
         assert_eq!(app.composer.text(), "left here\nwritten too early");
+    }
+
+    #[test]
+    fn a_command_typed_without_a_room_stays_a_command_beside_a_draft() {
+        // It takes the box alone, and runs: the draft is back after it.
+        let mut app = app_with_draft();
+        app.composer.set("/invite @amy:x");
+        app.open("!a".into(), &mut Vec::new());
+        assert_eq!(app.composer.text(), "/invite @amy:x");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            commands.iter().any(|command| matches!(
+                command,
+                Command::Invite { user_id, .. } if user_id == "@amy:x"
+            )),
+            "{commands:?}"
+        );
+        assert_eq!(app.composer.text(), "left here");
+
+        // Not run, the room left: the draft is kept as it was.
+        let mut app = app_with_draft();
+        app.composer.set("/invite @amy:x");
+        app.open("!a".into(), &mut Vec::new());
+        app.open("!b".into(), &mut Vec::new());
+        assert_eq!(
+            app.state.drafts.get(&RoomKey::from("!a"), None),
+            Some("left here")
+        );
+        app.open("!a".into(), &mut Vec::new());
+        assert_eq!(app.composer.text(), "left here");
+
+        // Words written in the command's place are kept after it.
+        let mut app = app_with_draft();
+        app.composer.set("/invite @amy:x");
+        app.open("!a".into(), &mut Vec::new());
+        app.composer.set("and more");
+        app.open("!b".into(), &mut Vec::new());
+        assert_eq!(
+            app.state.drafts.get(&RoomKey::from("!a"), None),
+            Some("left here\nand more")
+        );
     }
 
     /// `app()` with a draft "left here" in room `!a`, and no room open.

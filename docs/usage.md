@@ -219,7 +219,8 @@ begin with a slash starts with two (`//usr/bin` sends `/usr/bin`, `//me` the
 word "/me" instead of an emote); what is
 no command stays in the message box, and so does what needs a room while
 none is open: it is there when you open one (after that room's draft, if
-it has one). A message the account could not send into the conversation
+it has one; a command takes the box alone, and the draft is back in it
+once the command has run). A message the account could not send into the conversation
 it was written in (a thread that did not open) comes back into the
 message box too; a file, a voice message, a poll or a pasted picture is
 named in the notice, a file with its caption and a poll with its
