@@ -2216,10 +2216,9 @@ impl Session {
                 sync.start().await;
             }
             Command::Open(room_id) => {
-                if open
-                    .as_ref()
-                    .is_some_and(|current| current.room_id == room_id)
-                {
+                if open.as_ref().is_some_and(|current| {
+                    follows_already(&current.room_id, &room_id, current.room.state())
+                }) {
                     return Ok(());
                 }
                 *open = None;
@@ -3964,6 +3963,15 @@ fn writes_into(open_room: &str, open_thread: &Option<String>, into: &Conversatio
     open_room == into.room && *open_thread == into.thread
 }
 
+/// Whether opening `room_id` leaves things as they are, since it is the
+/// room followed (`followed`, now in `state`). Not where it is an
+/// invitation again (one was removed from the room, then invited back
+/// while it stayed open): opening it is what accepts it
+/// (`ClientState::open` asked first).
+fn follows_already(followed: &str, room_id: &str, state: RoomState) -> bool {
+    followed == room_id && state != RoomState::Invited
+}
+
 fn timeline_of(open: &Option<OpenRoom>) -> Result<&Arc<Timeline>> {
     open.as_ref()
         .map(|current| &current.timeline)
@@ -5561,6 +5569,17 @@ mod tests {
             "{html}"
         );
         assert_eq!(parts.mentioned.len(), 3);
+    }
+
+    #[test]
+    fn opening_the_room_followed_again_accepts_its_invitation() {
+        use super::follows_already;
+        use matrix_sdk::RoomState;
+        assert!(follows_already("!a", "!a", RoomState::Joined));
+        assert!(!follows_already("!a", "!b", RoomState::Joined));
+        // Removed and invited back while it stayed open: the open the
+        // user confirmed joins it.
+        assert!(!follows_already("!a", "!a", RoomState::Invited));
     }
 
     #[test]
