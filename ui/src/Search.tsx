@@ -66,6 +66,7 @@ export function FindRoom(props: { onDone: () => void }) {
             placeholder="Its name"
             submitBehavior="submit"
             autoCapitalize="none"
+            autoCorrect={false}
             onChange={({ value }: { value: string }) => query.set(value)}
             onSubmit={() => open(found()[0])}
             class="h-10 rounded-xl bg-muted px-3 text-[17px] text-foreground"
@@ -147,6 +148,7 @@ export function SearchPage(props: {
         returnKeyType="search"
         submitBehavior="submit"
         autoCapitalize="none"
+        autoCorrect={false}
         onChange={({ value }: { value: string }) => query.set(value)}
         onSubmit={run}
         class="h-10 rounded-xl bg-muted px-3 text-[17px] text-foreground"
