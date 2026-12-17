@@ -103,6 +103,10 @@ impl App {
 
     /// Keys for the popup. Returns whether the key was used.
     pub(super) fn on_mention_key(&mut self, key: KeyEvent) -> bool {
+        // A popup the last frame had no room for is nobody's to answer.
+        if self.popup_unseen {
+            return false;
+        }
         let suggestions = self.suggestions();
         let spelling = matches!(suggestions, Suggestions::Spelling);
         let commands = matches!(suggestions, Suggestions::Commands(_));

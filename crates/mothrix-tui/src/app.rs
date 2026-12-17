@@ -436,6 +436,10 @@ pub struct App {
     /// The same of the room info beside the conversation: the last
     /// frame listed none of the room's people, whom its keys are about.
     pub panel_unseen: bool,
+    /// The same of the popup above the message box: the last frame had
+    /// no room for a row of it, so it takes no keys (Enter, Tab and the
+    /// arrows do what they do without it).
+    pub popup_unseen: bool,
     /// The colours drawn: those of `themes.shown()`.
     pub theme: Theme,
     /// Which theme is shown, and what the config keeps of it.
@@ -561,6 +565,7 @@ impl App {
             key_guard: std::time::Duration::from_millis(if cfg!(test) { 0 } else { 900 }),
             overlays: Overlays::default(),
             overlay_unseen: false,
+            popup_unseen: false,
             panel_unseen: false,
             viewport: Viewport::default(),
             effects: Vec::new(),

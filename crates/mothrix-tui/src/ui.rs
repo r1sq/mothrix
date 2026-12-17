@@ -1404,8 +1404,11 @@ fn moth_lines(theme: &Theme) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// The @-mention suggestions, floating just above the message box.
+/// The @-mention suggestions, floating just above the message box. Where
+/// there is no room for all of them, the rows around the selected one;
+/// where there is none for a row, nothing, and the popup takes no keys.
 fn draw_mentions(frame: &mut Frame, app: &mut App, composer: Rect) {
+    app.popup_unseen = false;
     let crate::app::Popup {
         title,
         rows,
@@ -1415,7 +1418,9 @@ fn draw_mentions(frame: &mut Frame, app: &mut App, composer: Rect) {
         return;
     }
     let theme = app.theme;
-    let height = rows_for(rows.len(), 2);
+    let space = composer.y.saturating_sub(frame.area().y);
+    let shown = rows.len().min(usize::from(space.saturating_sub(2)));
+    let height = rows_for(shown, 2);
     let widest = rows
         .iter()
         .map(|(main, detail)| main.width() + detail.width() + 4)
@@ -1424,9 +1429,15 @@ fn draw_mentions(frame: &mut Frame, app: &mut App, composer: Rect) {
     let width = rows_for(widest, 2)
         .max(rows_for(title.width(), 2))
         .clamp(24, composer.width.saturating_sub(4).max(24));
-    if composer.y < height || composer.width < width + 2 {
+    // Nor is it drawn over a message box that is not, whose text it
+    // completes.
+    let composer_shown = composer.height >= 3 && composer.bottom() <= frame.area().bottom();
+    if shown == 0 || !composer_shown || composer.width < width + 2 {
+        app.popup_unseen = true;
         return;
     }
+    // The selected row stays in view.
+    let first = selected.unwrap_or(0).saturating_sub(shown - 1);
     let rect = Rect {
         x: composer.x + 2,
         y: composer.y - height,
@@ -1447,12 +1458,10 @@ fn draw_mentions(frame: &mut Frame, app: &mut App, composer: Rect) {
     let inner = block.inner(rect);
     put(frame, block, rect);
 
-    for (index, (main, detail)) in rows.iter().enumerate() {
-        let row = Rect {
-            y: inner.y + index as u16,
-            height: 1,
-            ..inner
-        };
+    for (offset, (index, (main, detail))) in
+        rows.iter().enumerate().skip(first).take(shown).enumerate()
+    {
+        let row = line_at(inner, offset as u16);
         let mut style = Style::new().fg(theme.fg);
         if Some(index) == selected {
             style = style.bg(theme.selection_bg).fg(theme.selection_fg);
@@ -7225,6 +7234,47 @@ mod tests {
             matches!(&commands[..], [Command::EndPoll { poll_event_id, .. }] if poll_event_id == "$poll"),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn the_popup_on_a_low_terminal_shows_rows_around_the_selected_one() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let key = |code| Event::Key(KeyEvent::from(code));
+        let mut app = sample();
+        open_lunch(&mut app);
+        app.focus = Focus::Composer;
+        app.on_event(key(KeyCode::Char('/')));
+        let rows = app.popup().rows;
+        let (first, last) = (&rows[0].0, &rows[rows.len() - 1].0);
+        // Too low for all commands: the first ones, the first selected.
+        let screen = render_to_text(&mut app, 100, 16);
+        assert!(!app.popup_unseen, "{screen}");
+        assert!(screen.contains(first.as_str()), "{screen}");
+        assert!(!screen.contains(last.as_str()), "{screen}");
+        // Up goes round to the last, which comes into view, and Tab
+        // takes what is seen.
+        app.on_event(key(KeyCode::Up));
+        let screen = render_to_text(&mut app, 100, 16);
+        assert!(screen.contains(last.as_str()), "{screen}");
+        assert!(!screen.contains(&format!("{first} ")), "{screen}");
+        app.on_event(key(KeyCode::Tab));
+        assert_eq!(app.composer.text().trim_end(), last.as_str());
+
+        // No room for a row: no popup, and its keys do what they do
+        // without it.
+        app.composer.set("/");
+        let screen = render_to_text(&mut app, 100, 3);
+        assert!(app.popup_unseen, "{screen}");
+        app.on_event(key(KeyCode::Down));
+        assert_eq!(app.mention_selected, 0);
+        app.on_event(key(KeyCode::Tab));
+        assert_eq!(app.composer.text(), "/");
+        // Seen again, it takes them.
+        app.focus = Focus::Composer;
+        render_to_text(&mut app, 100, 16);
+        assert!(!app.popup_unseen);
+        app.on_event(key(KeyCode::Down));
+        assert_eq!(app.mention_selected, 1);
     }
 
     #[test]
