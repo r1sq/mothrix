@@ -2611,6 +2611,7 @@ impl Session {
                 format,
             } => {
                 let timeline = timeline_of(open)?;
+                followed_message(timeline, &poll_event_id, "The vote was not sent").await?;
                 // What the list of open polls is told once it went out.
                 let about = own_user_id.map(|own| {
                     (
@@ -2734,6 +2735,7 @@ impl Session {
                 format,
             } => {
                 let timeline = timeline_of(open)?;
+                followed_message(timeline, &poll_event_id, "The poll was not ended").await?;
                 let text = "The poll has ended.";
                 let about = own_user_id.map(|own| {
                     (
@@ -2766,16 +2768,8 @@ impl Session {
             }
             Command::TogglePin { event_id } => {
                 let current = open.as_ref().ok_or_else(|| anyhow!("open a room first"))?;
-                let id = EventId::parse(&event_id)?;
-                // Only a message of the conversation followed: the SDK
-                // pins any id in the room it is asked for, and the one
-                // pressed may be of a room that is no longer followed
-                // (another opened by itself meanwhile).
-                if current.timeline.item_by_event_id(&id).await.is_none() {
-                    bail!(
-                        "The pin was not changed: that message is not in the conversation open now."
-                    );
-                }
+                let id = followed_message(&current.timeline, &event_id, "The pin was not changed")
+                    .await?;
                 let pinned = current
                     .room
                     .pinned_event_ids()
@@ -4147,6 +4141,24 @@ fn timeline_of(open: &Option<OpenRoom>) -> Result<&Arc<Timeline>> {
     open.as_ref()
         .map(|current| &current.timeline)
         .ok_or_else(|| anyhow!("no room is open"))
+}
+
+/// `event_id`, where it is a message of the conversation followed; else
+/// why `not_done`. A command about a message by its id alone (a pin, a
+/// vote, a poll's end) goes into the room it is sent in whatever that id
+/// is, as the SDK does not check it, and the message pressed may be of a
+/// room that is no longer followed (another opened by itself meanwhile:
+/// shown, gone to, a notification).
+async fn followed_message(
+    timeline: &Timeline,
+    event_id: &str,
+    not_done: &str,
+) -> Result<OwnedEventId> {
+    let id = EventId::parse(event_id)?;
+    if timeline.item_by_event_id(&id).await.is_none() {
+        bail!("{not_done}: that message is not in the conversation open now.");
+    }
+    Ok(id)
 }
 
 fn item_id(event_id: &str) -> Result<TimelineEventItemId> {
