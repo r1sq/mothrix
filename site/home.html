@@ -1,0 +1,122 @@
+<section class="hero">
+  <div class="hero-text">
+    <p class="kicker">Matrix, in your terminal</p>
+    <h1>mothrix</h1>
+    <p class="lead">A <a href="https://matrix.org">Matrix</a> client for the terminal, the desktop and the iPhone, written in Rust.</p>
+    <p>For people who live in the terminal: the room list on the left, the
+      conversation on the right, the mouse and the keyboard for everything.
+      Pictures show right in the conversation, encryption works as in any
+      other client, and several accounts sit side by side.</p>
+    <p class="actions">
+      <a class="button primary" href="https://github.com/r1sq/mothrix/releases/latest">Download</a>
+      <a class="button" href="install.html">Install guide</a>
+      <a class="button" href="https://github.com/r1sq/mothrix">Source</a>
+    </p>
+    <p class="facts">Linux and Windows · updates itself · MPL-2.0 · <span class="alpha">alpha</span></p>
+  </div>
+  <div class="hero-art">
+    <img src="img/logo.png" alt="The mothrix moth before a ringed planet" width="512" height="512">
+  </div>
+</section>
+
+<figure class="shot wide">
+  <img src="screenshots/terminal.png" alt="mothrix in kitty: the room list, a picture in the conversation, a code block, reactions" width="1300" height="800">
+</figure>
+
+<section class="notice" aria-labelledby="alpha">
+  <h2 id="alpha">Young software</h2>
+  <p>mothrix is alpha: expect bugs, missing pieces and changes between
+    releases. Keep another way into your account: save your recovery key
+    (<code>/backup</code>) and keep a second verified client. The encryption is
+    matrix-rust-sdk's, but the code around it has not been audited
+    independently. Servers that only offer OAuth login are not supported
+    yet. The <a href="https://github.com/r1sq/mothrix#readme">README</a> says more, and
+    <a href="https://github.com/r1sq/mothrix/issues">issues</a> are welcome.</p>
+</section>
+
+<section class="features" aria-labelledby="highlights">
+  <h2 id="highlights">What it does</h2>
+  <ul class="cards">
+    <li><h3>Pictures in the terminal</h3><p>Sharp in kitty, Ghostty and terminals with Sixel, coloured half blocks everywhere else.</p></li>
+    <li><h3>Mouse and keyboard</h3><p>Click rooms, messages, poll answers and reactions, or do it all from the keyboard.</p></li>
+    <li><h3>End-to-end encryption</h3><p>Verification by emoji, key backup and recovery; the keys on disk are locked with a passphrase in your system's keyring.</p></li>
+    <li><h3>Several accounts</h3><p>At once, side by side, on one server or many.</p></li>
+    <li><h3>Your own sections</h3><p>Sort the room list your way; the sections travel with the account to your other devices.</p></li>
+    <li><h3>Polls</h3><p>In all three formats in use, with bars and who voted for what.</p></li>
+    <li><h3>Threads, replies, reactions</h3><p>Edits, Markdown both ways, code blocks with a copy button.</p></li>
+    <li><h3>Spelling and grammar</h3><p>Spell checking as you type, in several languages at once, and LanguageTool if you like.</p></li>
+    <li><h3>Search</h3><p>In one chat or all of them, encrypted rooms included.</p></li>
+    <li><h3>Catch up and come back</h3><p>Go through what is unread chat by chat, keep drafts, and set reminders on messages.</p></li>
+    <li><h3>Your own keys</h3><p>For every shortcut and letter, in the settings or the config file.</p></li>
+    <li><h3>Themes</h3><p>Built in and your own; it follows Omarchy's and Noctalia's.</p></li>
+  </ul>
+  <p class="more"><a href="features.html">Everything mothrix does →</a></p>
+</section>
+
+<section class="platform" aria-labelledby="terminal">
+  <div class="platform-text">
+    <h2 id="terminal">In the terminal</h2>
+    <p>The heart of mothrix. Polls with bars, hidden ballots, threads beside
+      the conversation, the room's info a key away. Desktop notifications,
+      and in kitty and on Windows a click on one opens the chat.</p>
+    <p><code>Tab</code> switches between the room list and the message box,
+      <code>Ctrl+K</code> finds a room, <code>/</code> lists the commands.
+      <a href="usage.html">Keys and commands →</a></p>
+  </div>
+  <figure class="shot"><img src="screenshots/terminal-polls.png" alt="polls with bars, a hidden ballot, a thread" width="1300" height="800" loading="lazy"></figure>
+</section>
+
+<section class="platform flip" aria-labelledby="iphone">
+  <div class="platform-text">
+    <h2 id="iphone">On the iPhone</h2>
+    <p>Most of what the terminal has, from the room list and conversations to
+      room admin, the settings and your keys. On top of that: voice messages,
+      push notifications decrypted on the phone, and mothrix in other apps'
+      share sheet.</p>
+    <p>It is not in the App Store; it is tried out through TestFlight.
+      <a href="ios.html">How it is built →</a></p>
+  </div>
+  <figure class="shot"><img src="screenshots/iphone-nsh.png" alt="the iPhone app: the room list, and a conversation with a picture, reactions and a code block" width="1332" height="1448" loading="lazy"></figure>
+</section>
+
+<section class="platform" aria-labelledby="desktop">
+  <div class="platform-text">
+    <h2 id="desktop">On the desktop</h2>
+    <p>A window instead of a terminal, on Linux and Windows: the iPhone's
+      screens with the room list beside the conversation, and the terminal
+      client's accounts, settings and keys. One file, which updates itself.</p>
+    <p>It is new. <a href="desktop.html">What was tried →</a></p>
+  </div>
+  <figure class="shot"><img src="screenshots/desktop.png" alt="the desktop app: the room list beside a conversation with a poll and a picture" width="1180" height="780" loading="lazy"></figure>
+</section>
+
+<section class="start" aria-labelledby="start">
+  <h2 id="start">Getting started</h2>
+  <div class="start-grid">
+    <div>
+      <h3>Download</h3>
+      <p>Each <a href="https://github.com/r1sq/mothrix/releases/latest">release</a>
+        has the Linux binary (x86_64, glibc 2.35 or newer) and the Windows
+        <code>.exe</code>, signed, with their checksums. Both update themselves,
+        and <a href="updates.html">why that can be trusted</a> is written down.</p>
+    </div>
+    <div>
+      <h3>From source</h3>
+<pre><code>cargo build --release
+./target/release/mothrix</code></pre>
+      <p>Needs <code>cmake</code> and <code>clang</code>. It asks for your
+        homeserver on the first start; the server needs sliding sync (Synapse
+        and Continuwuity have it). <a href="install.html">More ways to install →</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="ai" aria-labelledby="ai">
+  <h2 id="ai">Developed with AI</h2>
+  <p>Most of mothrix's code, tests and documentation were written by an AI
+    model (Claude, through Claude Code), with a person deciding what to build,
+    reviewing the changes, and trying them out in the terminal and on the
+    phone. Its code reviews and security audits were done with AI as well,
+    not by an independent auditor. Read the code before you rely on it, and
+    report what looks wrong.</p>
+</section>

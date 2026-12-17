@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "mothrix-site"
+description = "Builds the website (GitHub Pages) from site/ and docs/"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Nothing of mothrix itself: the Pages job builds this alone, quickly.
+[dependencies]
+pulldown-cmark.workspace = true

@@ -14,6 +14,7 @@ just lint                   # cargo fmt --check, clippy (all crates) with warnin
 just audit                  # the crates in Cargo.lock against known advisories (asks osv.dev)
 cargo build --release       # what the user runs: target/release/mothrix
 just deb                    # target/mothrix_<version>_<arch>.deb
+just site                   # the website in target/site (see "The website" below)
 ```
 
 Before a commit: `cargo fmt`, `cargo clippy --workspace --all-targets`
@@ -556,6 +557,26 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   `.forgejo/workflows`.
 - `cargo fmt` rewraps code. A scripted edit that looks for exact text
   finds nothing after it; look at the file as it is now.
+
+## The website
+
+https://r1sq.github.io/mothrix/ is the landing page `site/home.html` and
+the documents of `docs/` that `PAGES` in `dev/site/src/main.rs` names,
+each put into `site/layout.html` (`site/style.css`: the theme "mothrix"'s
+colours). `dev/site` (`mothrix-site`, pulldown-cmark alone) makes them
+one folder of plain files; `.github/workflows/pages.yml` builds it on a
+push to `main` that changes any of it and publishes it with GitHub Pages
+(Forgejo has none). A link between documents becomes one between their
+pages, a link to another file of the repository one to that file on
+GitHub, and headings get GitHub's ids, so a document reads the same on
+both. A link to a file or heading that is not there fails the build, and
+`the_site_builds` builds it in `cargo test`: a document renamed or a
+heading reworded shows there. A new document is listed in `PAGES` to
+get a page and a place in the menu; the landing page's words are its
+own, written after the README's, and change with them by hand. To look
+at it: `just site`, then a server with the folder under `/mothrix/`
+(the 404 page's links go from there; `SITE_BASE` says another path, ""
+for a domain of its own).
 
 ## Trying it against a server
 

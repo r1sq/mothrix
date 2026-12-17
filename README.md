@@ -115,6 +115,8 @@ It is new (the Windows build has not been run yet), and
 
 ## Documentation
 
+Also on the website, [r1sq.github.io/mothrix](https://r1sq.github.io/mothrix/).
+
 - [Features](docs/features.md): everything mothrix does, and what it does not do yet
 - [Usage](docs/usage.md): keys, commands, several accounts, spell checking
 - [Configuration](docs/configuration.md): the config file, your own colours and keys

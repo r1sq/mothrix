@@ -3317,6 +3317,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mothrix-site"
+version = "0.27.0"
+dependencies = [
+ "pulldown-cmark",
+]
+
+[[package]]
 name = "mothrix-tui"
 version = "0.27.0"
 dependencies = [

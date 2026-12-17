@@ -22,6 +22,10 @@ lint:
     nsh check desktop
     cd desktop && nsh build App.tsx >/dev/null
 
+# Build the website (target/site) from site/ and docs/, as GitHub Pages gets it
+site:
+    cargo run -p mothrix-site
+
 # Check the crates in Cargo.lock against known advisories (asks osv.dev)
 audit:
     python3 -I dev/audit.py
