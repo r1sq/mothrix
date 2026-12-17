@@ -2020,6 +2020,11 @@ fn draw_accounts(frame: &mut Frame, app: &mut App, area: Rect, state: AccountsDi
         let Some(inner) = dialog(frame, app, area, "Add an account", 76, 16) else {
             return;
         };
+        // Enter signs in with what the fields hold: every one of them is
+        // to be seen, above the line of keys.
+        if usize::from(inner.height) < ADD_FIELDS.len() + 2 {
+            return unseen(frame, app, area);
+        }
         let label_width = 11usize;
         for (index, name) in ADD_FIELDS.iter().enumerate() {
             let row = line_at(inner, 1 + index as u16);
@@ -2248,9 +2253,18 @@ fn draw_accounts(frame: &mut Frame, app: &mut App, area: Rect, state: AccountsDi
 fn draw_recovery(frame: &mut Frame, app: &mut App, area: Rect, key: &str) {
     let theme = app.theme;
     let dim = Style::new().fg(theme.dim);
-    let Some(inner) = dialog(frame, app, area, "Your recovery key", 72, 11) else {
+    // The key as it wraps inside the dialog (its frame and padding take
+    // four cells, the key's margin one).
+    let width = 72u16.min(area.width.saturating_sub(2));
+    let key_lines = wrap(key, usize::from(width.saturating_sub(5)));
+    let height = rows_for(key_lines.len(), 8);
+    let Some(inner) = dialog(frame, app, area, "Your recovery key", 72, height) else {
         return;
     };
+    // It is shown only now: all of it, or the dialog is not seen.
+    if usize::from(inner.height) < key_lines.len() + 5 {
+        return unseen(frame, app, area);
+    }
     let lines = [
         (
             " Write this down and keep it somewhere safe. It is shown only now.",
@@ -2268,19 +2282,14 @@ fn draw_recovery(frame: &mut Frame, app: &mut App, area: Rect, key: &str) {
             line_at(inner, offset as u16 + 1),
         );
     }
-    put(
-        frame,
-        Paragraph::new(Span::styled(
-            format!(" {key}"),
-            Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
-        ))
-        .wrap(ratatui::widgets::Wrap { trim: false }),
-        Rect {
-            y: inner.y + 4,
-            height: 2,
-            ..inner
-        },
-    );
+    let style = Style::new().fg(theme.accent).add_modifier(Modifier::BOLD);
+    for (offset, line) in key_lines.into_iter().enumerate() {
+        put(
+            frame,
+            Paragraph::new(Span::styled(format!(" {line}"), style)),
+            line_at(inner, 4 + offset as u16),
+        );
+    }
     put(
         frame,
         Paragraph::new(Span::styled(" c copy · Esc close (when you have it)", dim)),
@@ -2615,6 +2624,11 @@ fn draw_reset(frame: &mut Frame, app: &mut App, area: Rect, input: &Input) {
     let Some(inner) = dialog(frame, app, area, "Reset your identity", 72, 12) else {
         return;
     };
+    // Enter resets: the warning and the password field are to be seen
+    // first, above the line of keys.
+    if inner.height < 9 {
+        return unseen(frame, app, area);
+    }
     let warn = Style::new().fg(theme.unread);
     let lines = [
         (
@@ -5328,6 +5342,57 @@ mod tests {
         assert!(app.overlays.is_open::<ResetPrompt>());
         app.on_event(key(KeyCode::Esc));
         assert!(!app.overlays.is_open::<ResetPrompt>());
+    }
+
+    #[test]
+    fn a_dialog_cut_above_what_it_asks_about_answers_only_esc() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let key = |code| Event::Key(KeyEvent::from(code));
+        let sizes = || (6..=24u16).flat_map(|height| [(100, height), (40, height)]);
+
+        // The identity reset: Enter resets only where the password's
+        // field and the warning above it were drawn.
+        for (width, height) in sizes() {
+            let mut app = sample();
+            let mut prompt = crate::input::Input::default();
+            prompt.set("password");
+            app.overlays.open(ResetPrompt(prompt, 0));
+            let screen = render_to_text(&mut app, width, height);
+            let shown = screen.contains("••••••••")
+                && screen.contains("Enter reset")
+                && screen.contains("is left.");
+            assert_eq!(app.overlay_unseen, !shown, "{width}x{height}\n{screen}");
+            let reset = !app.on_event(key(KeyCode::Enter)).is_empty();
+            assert_eq!(reset, shown, "{width}x{height}\n{screen}");
+        }
+
+        // The recovery key, shown only now: whole, or not at all.
+        let recovery = "EsTc 1234 abcd EFGH 5678 ijkl MNOP 9012 qrst UVWX 3456 yzab";
+        for (width, height) in sizes() {
+            let mut app = sample();
+            app.tell(Update::RecoveryKey(recovery.into()));
+            let screen = render_to_text(&mut app, width, height);
+            let whole = recovery.split(' ').all(|group| screen.contains(group));
+            assert_eq!(app.overlay_unseen, !whole, "{width}x{height}\n{screen}");
+            if whole {
+                assert!(screen.contains("Esc close"), "{width}x{height}\n{screen}");
+            }
+        }
+
+        // The form for one more account: Enter signs in with all four
+        // fields, which are to be seen.
+        for (width, height) in sizes() {
+            let mut app = sample();
+            app.overlays.open(AccountsDialog {
+                cursor: 0,
+                mode: crate::app::AccountsMode::Add(Box::default()),
+            });
+            let screen = render_to_text(&mut app, width, height);
+            let shown = ["Server", "User", "Password", "Name", "Enter  sign in"]
+                .iter()
+                .all(|label| screen.contains(label));
+            assert_eq!(app.overlay_unseen, !shown, "{width}x{height}\n{screen}");
+        }
     }
 
     #[test]
