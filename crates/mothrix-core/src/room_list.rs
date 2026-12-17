@@ -500,6 +500,11 @@ mod tests {
         // A read chat that is only opened was never among them.
         state.open(&"!c".into());
         assert_eq!(labels(&state), ["UNREAD", "B", "X", "Team", "A", "C"]);
+        // A time too long for the clock (written into the config by
+        // hand): they stay, and no time to wake up for.
+        state.prefs.unread_linger = u64::MAX;
+        assert_eq!(state.lingering_until(), None);
+        assert_eq!(labels(&state), ["UNREAD", "B", "X", "Team", "A", "C"]);
     }
 
     #[test]

@@ -839,7 +839,9 @@ impl ClientState {
     }
 
     /// When the next of them goes, so that the list is drawn again then;
-    /// none while only the open room lingers, or nothing does.
+    /// none while only the open room lingers, or nothing does, or when
+    /// that is further away than a clock can say (a time written into
+    /// the config by hand: they stay).
     pub fn lingering_until(&self) -> Option<Instant> {
         let linger = self.linger();
         self.read_since
@@ -847,7 +849,7 @@ impl ClientState {
             .filter(|(room, since)| {
                 self.open_room.as_ref() != Some(room) && since.elapsed() < linger
             })
-            .map(|(_, since)| *since + linger)
+            .filter_map(|(_, since)| since.checked_add(linger))
             .min()
     }
 
