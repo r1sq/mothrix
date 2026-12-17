@@ -1586,6 +1586,7 @@ async fn run(
         beside_events,
         tx.clone(),
         Arc::clone(&sent_about_polls),
+        paused.subscribe(),
     ));
     let _keeping = EndsWith(tokio::spawn(keep_sections(
         client.clone(),
@@ -2249,11 +2250,16 @@ impl Session {
             // waits for the sync to be stopped (or started) whole.
             Command::Pause => {
                 paused.send_replace(true);
+                // What waits to be sent waits on: the queue writes to the
+                // store with every message. One on its way is not cut off
+                // (the SDK ends it), the next does not start.
+                client.send_queue().set_enabled(false).await;
                 sync.stop().await;
                 let _ = tx.send(Update::Paused);
             }
             Command::Resume => {
                 paused.send_replace(false);
+                client.send_queue().set_enabled(true).await;
                 sync.start().await;
             }
             Command::Open(room_id) => {
@@ -3056,9 +3062,15 @@ async fn account_lane(
     client: Client,
     mut commands: mpsc::UnboundedReceiver<Command<String>>,
     tx: mpsc::UnboundedSender<Update<String>>,
-    paused: tokio::sync::watch::Receiver<bool>,
+    mut paused: tokio::sync::watch::Receiver<bool>,
 ) {
     while let Some(command) = commands.recv().await {
+        // Each goes into the store: none starts while paused (one begun
+        // before goes on to its end: the SDK's calls are not cut off
+        // halfway).
+        if !resumed(&mut paused).await {
+            return;
+        }
         if let Err(error) = account_command(&client, command, &tx, &paused).await {
             let _ = tx.send(Update::Notice(format!("{error:#}")));
         }
@@ -4031,8 +4043,13 @@ async fn beside_lane(
     mut events: mpsc::UnboundedReceiver<Beside>,
     tx: mpsc::UnboundedSender<Update<String>>,
     sent_about_polls: SentAboutPolls,
+    mut paused: tokio::sync::watch::Receiver<bool>,
 ) {
     while let Some(event) = events.recv().await {
+        // Not while paused, as the account's lane.
+        if !resumed(&mut paused).await {
+            return;
+        }
         match event.room.send_raw(&event.event_type, event.content).await {
             // Only what went out takes a poll off the list.
             Ok(_) => lock(&sent_about_polls).extend(event.about),
@@ -4723,6 +4740,23 @@ async fn permit_while_running<'a>(
 /// Do `work`, which goes into the store, in a task of its own once the
 /// app is not paused ([`resumed`]); never, when the account is gone
 /// first.
+/// Do `work` unless the app is paused before it is done (then it is
+/// dropped, and none is the answer). The account gone, it is done.
+async fn unless_paused<T>(
+    paused: &mut tokio::sync::watch::Receiver<bool>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    let pausing = async {
+        if paused.wait_for(|paused| *paused).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        done = work => Some(done),
+        () = pausing => None,
+    }
+}
+
 fn spawn_resumed(
     mut paused: tokio::sync::watch::Receiver<bool>,
     work: impl Future<Output = ()> + Send + 'static,
@@ -5154,7 +5188,12 @@ async fn fetch_preview(
             let Some(_permit) = permit_while_running(&downloads, &mut paused).await else {
                 return;
             };
-            fetch_preview_once(&client, &source).await
+            // Paused while it comes: given up, and asked for again once
+            // the app is back (it would go into the media cache).
+            match unless_paused(&mut paused, fetch_preview_once(&client, &source)).await {
+                Some(fetched) => fetched,
+                None => continue,
+            }
         };
         match fetched {
             Fetched::Preview(preview) => {
@@ -5621,6 +5660,35 @@ mod tests {
             Some("image/webp")
         );
         assert_eq!(pick_clipboard_image_type("text/plain\nUTF8_STRING\n"), None);
+    }
+
+    #[tokio::test]
+    async fn a_download_on_its_way_is_given_up_when_the_app_is_paused() {
+        use super::unless_paused;
+        use std::time::Duration;
+        let (pause, mut paused) = tokio::sync::watch::channel(false);
+        // Done before the pause: its answer.
+        assert_eq!(unless_paused(&mut paused, async { 7 }).await, Some(7));
+        // Still coming when the app is paused: dropped.
+        let pausing = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            pause.send(true).unwrap();
+            pause
+        });
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            7
+        };
+        assert_eq!(unless_paused(&mut paused, slow).await, None);
+        // The account gone: what was begun is done.
+        let pause = pausing.await.unwrap();
+        pause.send(false).unwrap();
+        drop(pause);
+        let work = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            7
+        };
+        assert_eq!(unless_paused(&mut paused, work).await, Some(7));
     }
 
     #[tokio::test]

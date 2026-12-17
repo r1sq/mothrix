@@ -277,10 +277,12 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   that lock off and the SDK's cross-process locks on.
   So the app must hold nothing of it while iOS suspends it (iOS kills it,
   `0xdead10cc`): in the background the app calls `Mothrix::pause`, which
-  stops every account's sync and the backend's timers that read the store
+  stops every account's sync, its send queue, and the backend's timers,
+  lanes and picture downloads that read or write the store
   (`Command::Pause`, `Accounts::pause`, the `paused` watch in
-  `matrix.rs`). Anything new that touches the store by itself (a timer,
-  a task) has to wait while paused too.
+  `matrix.rs`; `unless_paused` gives up what is on its way). What an
+  SDK call already began goes on to its end. Anything new that touches
+  the store by itself (a timer, a task) has to wait while paused too.
 - **What is said of a message outside the conversation** is made in
   core, finished: a room's newest message in one line
   (`Latest::text`, by `message::one_line`: no quote, no Markdown marks)
