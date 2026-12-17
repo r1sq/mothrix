@@ -1581,7 +1581,12 @@ async fn run(
         paused.subscribe(),
     ));
     let (beside, beside_events) = mpsc::unbounded_channel();
-    tokio::spawn(beside_lane(beside_events, tx.clone()));
+    let sent_about_polls = SentAboutPolls::default();
+    tokio::spawn(beside_lane(
+        beside_events,
+        tx.clone(),
+        Arc::clone(&sent_about_polls),
+    ));
     let _keeping = EndsWith(tokio::spawn(keep_sections(
         client.clone(),
         sections_to_keep,
@@ -1598,7 +1603,7 @@ async fn run(
         beside,
         sections,
         paused,
-        sent_about_polls: Vec::new(),
+        sent_about_polls,
     };
 
     let mut gate = EmptyListGate::default();
@@ -2187,7 +2192,8 @@ struct Session {
     /// the room it went to, as [`crate::open_polls::open_polls`] takes
     /// it: the list of polls to vote in is right about them before the
     /// server sent them back.
-    sent_about_polls: Vec<(String, Value)>,
+    /// Shared with [`beside_lane`], which adds what it sent.
+    sent_about_polls: SentAboutPolls,
 }
 
 impl Session {
@@ -2430,7 +2436,7 @@ impl Session {
                 let client = client.clone();
                 let tx = tx.clone();
                 let own = own_user_id.map(ToString::to_string).unwrap_or_default();
-                let sent = sent_about_polls.clone();
+                let sent = lock(sent_about_polls).clone();
                 // It reads the store's events: not while paused.
                 spawn_resumed(paused.subscribe(), async move {
                     let polls = crate::open_polls::open_polls(&client, &own, &sent).await;
@@ -2594,7 +2600,18 @@ impl Session {
                 format,
             } => {
                 let timeline = timeline_of(open)?;
-                let sent = answers.clone();
+                // What the list of open polls is told once it went out.
+                let about = own_user_id.map(|own| {
+                    (
+                        timeline.room().room_id().to_string(),
+                        crate::open_polls::sent_vote(
+                            own.as_str(),
+                            &poll_event_id,
+                            &answers,
+                            now_ms(),
+                        ),
+                    )
+                });
                 // Answer in the format the poll was asked in.
                 match format {
                     PollFormat::Unstable => {
@@ -2606,21 +2623,21 @@ impl Session {
                             .send(AnyMessageLikeEventContent::UnstablePollResponse(content))
                             .await
                             .context("could not send the vote")?;
+                        lock(sent_about_polls).extend(about);
                     }
                     // These go out as raw JSON: the SDK's types cannot express
                     // the layouts other clients use.
                     PollFormat::Standard | PollFormat::Mixed => {
                         let (event_type, content) =
                             stable_polls::response_event(format, &poll_event_id, &answers);
-                        let room = timeline.room().clone();
-                        let _ = beside.send((room, event_type.into(), content, "the vote"));
+                        let _ = beside.send(Beside {
+                            room: timeline.room().clone(),
+                            event_type: event_type.into(),
+                            content,
+                            what: "the vote",
+                            about,
+                        });
                     }
-                }
-                if let (Some(own), Some(current)) = (own_user_id, open.as_ref()) {
-                    sent_about_polls.push((
-                        current.room_id.clone(),
-                        crate::open_polls::sent_vote(own.as_str(), &poll_event_id, &sent, now_ms()),
-                    ));
                 }
             }
             Command::Reply {
@@ -2707,6 +2724,12 @@ impl Session {
             } => {
                 let timeline = timeline_of(open)?;
                 let text = "The poll has ended.";
+                let about = own_user_id.map(|own| {
+                    (
+                        timeline.room().room_id().to_string(),
+                        crate::open_polls::sent_end(own.as_str(), &poll_event_id, now_ms()),
+                    )
+                });
                 match format {
                     PollFormat::Unstable => {
                         let content =
@@ -2715,19 +2738,19 @@ impl Session {
                             .send(AnyMessageLikeEventContent::UnstablePollEnd(content))
                             .await
                             .context("could not end the poll")?;
+                        lock(sent_about_polls).extend(about);
                     }
                     PollFormat::Standard | PollFormat::Mixed => {
                         let (event_type, content) =
                             stable_polls::end_event(format, &poll_event_id, text);
-                        let room = timeline.room().clone();
-                        let _ = beside.send((room, event_type.into(), content, "the poll's end"));
+                        let _ = beside.send(Beside {
+                            room: timeline.room().clone(),
+                            event_type: event_type.into(),
+                            content,
+                            what: "the poll's end",
+                            about,
+                        });
                     }
-                }
-                if let (Some(own), Some(current)) = (own_user_id, open.as_ref()) {
-                    sent_about_polls.push((
-                        current.room_id.clone(),
-                        crate::open_polls::sent_end(own.as_str(), &poll_event_id, now_ms()),
-                    ));
                 }
             }
             Command::TogglePin { event_id } => {
@@ -3970,9 +3993,28 @@ impl Quoted {
 }
 
 /// An event that does not go through the timeline's queue (a vote or a
-/// poll's end in a format the SDK's types cannot say): the room, its
-/// type and content, and what to call it when it could not be sent.
-type Beside = (Room, String, Value, &'static str);
+/// poll's end in a format the SDK's types cannot say).
+struct Beside {
+    room: Room,
+    event_type: String,
+    content: Value,
+    /// What to call it when it could not be sent.
+    what: &'static str,
+    /// What the list of open polls is told once it went out (the room
+    /// id, and the event as [`crate::open_polls`] reads it).
+    about: Option<(String, Value)>,
+}
+
+/// What was sent about polls since the start, with the room it went to
+/// ([`Session::sent_about_polls`]).
+type SentAboutPolls = Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+/// The list behind a lock; one that a panic left is still the list.
+fn lock<T>(shared: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Send what does not go through the timeline's queue, beside the
 /// backend's loop: the server may take its time (or ask to wait and try
@@ -3983,10 +4025,16 @@ type Beside = (Room, String, Value, &'static str);
 async fn beside_lane(
     mut events: mpsc::UnboundedReceiver<Beside>,
     tx: mpsc::UnboundedSender<Update<String>>,
+    sent_about_polls: SentAboutPolls,
 ) {
-    while let Some((room, event_type, content, what)) = events.recv().await {
-        if let Err(error) = room.send_raw(&event_type, content).await {
-            let _ = tx.send(Update::Notice(format!("Could not send {what}: {error}")));
+    while let Some(event) = events.recv().await {
+        match event.room.send_raw(&event.event_type, event.content).await {
+            // Only what went out takes a poll off the list.
+            Ok(_) => lock(&sent_about_polls).extend(event.about),
+            Err(error) => {
+                let what = event.what;
+                let _ = tx.send(Update::Notice(format!("Could not send {what}: {error}")));
+            }
         }
     }
 }
