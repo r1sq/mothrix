@@ -1418,7 +1418,12 @@ async fn run_tui(
                     std::time::Duration::from_secs((due - now).clamp(1, 60).unsigned_abs())
                 })
             };
+            // What came up before the wait (a reminder's notification,
+            // the logo's upload while drawing) goes out now, not after
+            // the next key or update.
+            let early = app.take_effects();
             let commands = tokio::select! {
+                () = std::future::ready(()), if !early.is_empty() => Vec::new(),
                 () = asked_to_end.next() => {
                     ended = true;
                     Vec::new()
@@ -1522,9 +1527,9 @@ async fn run_tui(
             };
             // Carry out what the app asks for, in order.
             let mut quit = ended;
-            let effects = commands
+            let effects = early
                 .into_iter()
-                .map(Effect::Command)
+                .chain(commands.into_iter().map(Effect::Command))
                 .chain(app.take_effects());
             for effect in effects.collect::<Vec<_>>() {
                 match effect {
