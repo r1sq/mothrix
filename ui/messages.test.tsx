@@ -551,3 +551,46 @@ test("the conversation shown, opened again as it is (the app coming back), stays
   expect(y()).toBe(before);
 });
 
+
+test("a message looked for in a room that opens for it stays in view, not placed away at the end", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  const text = told.snapshot.items[1];
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:Yes!");
+  // A search hit in another room: Rust opens it, tells its messages, and
+  // then which one to show.
+  const room = "work/!b";
+  const items = Array.from({ length: 60 }, (_, n) => ({ ...text, key: `b${n}`, event_id: `$b${n}`, body: `message ${n}`, copy: `message ${n}`, blocks: [], continues: false }));
+  await app.host.send("event", JSON.stringify({ type: "opened", room, thread: null, pinned: false, draft: "" }));
+  await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: null, items }));
+  await app.waitFor("text:message 59");
+  await app.wait(100);
+  await app.host.send("event", JSON.stringify({ type: "reveal", event_id: "$b5" }));
+  await app.wait(1000);
+  // A message that comes meanwhile (or a picture) grows what is laid out.
+  const more = { ...items[0], key: "b60", event_id: "$b60", body: "message 60", copy: "message 60" };
+  await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: null, items: [...items, more] }));
+  await app.wait(500);
+  const hit = app.layout("text:message 5")?.y ?? NaN;
+  expect(hit >= 0 && hit < (app.layout("id:composer")?.y ?? NaN)).toBe(true);
+});
+
+test("the room's page under its thread keeps the room's messages, not the thread's", async () => {
+  const told = JSON.parse(JSON.stringify(snapshot));
+  const text = told.snapshot.items[1];
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null } } });
+  await app.host.send("event", JSON.stringify(told));
+  await app.waitFor("text:Yes!");
+  const room = told.snapshot.open_room as string;
+  await app.host.send("event", JSON.stringify({ type: "opened", room, thread: "$root", pinned: false, draft: "" }));
+  const reply = { ...text, key: "t1", event_id: "$t1", body: "in the thread", copy: "in the thread", blocks: [] };
+  await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: "$root", items: [reply] }));
+  await app.waitFor("text:in the thread");
+  await app.wait(300);
+  // Back on the room's page, before Rust tells the room's messages
+  // again: what it shows is the room's.
+  await app.back();
+  await app.waitFor("text:Yes!");
+  expect(app.shows("text:in the thread")).toBe(false);
+});

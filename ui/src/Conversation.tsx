@@ -702,9 +702,20 @@ export function Conversation(props: {
   const withPicture = new WeakMap<Message, Message>();
   // The messages shown last: the same ones told again are not placed anew.
   let last: Message[] = [];
+  // Whether this page's conversation is the one Rust has open: a room's
+  // page stays under its thread's (the iPhone's stack), and what Rust
+  // tells then is the thread's. It keeps the messages it had, and a
+  // message looked for is looked for only on the page it is in.
+  const isOpen = () => openRoom() === props.room && openThread() === (props.thread ?? null);
+  let held: Message[] = [];
+  const ours = computed(() => {
+    if (isOpen()) held = items();
+    return held;
+  });
+  const revealed = () => (isOpen() ? reveal() : null);
   const shown = computed(() => {
     const got = pictures();
-    return items().map((m) => {
+    return ours().map((m) => {
       const url = m.image ? got[m.event_id] : undefined;
       if (!url) return m;
       const made = withPicture.get(m);
@@ -845,7 +856,7 @@ export function Conversation(props: {
   // layout follows below without an animation of its own.
   let newest = "";
   effect(() => {
-    const list = items();
+    const list = ours();
     const last = list.length ? keyOf(list[list.length - 1]) : "";
     if (last === newest) return;
     newest = last;
@@ -867,7 +878,7 @@ export function Conversation(props: {
   let shownFor = -1;
   effect(() => {
     const count = opened();
-    const list = items();
+    const list = ours();
     if (!list.length) return;
     // The messages shown before, or told anew: the newest of those are
     // among these.
@@ -877,7 +888,7 @@ export function Conversation(props: {
     if (count === shownFor) return;
     shownFor = count;
     // Not when a message is to be shown instead (a search hit).
-    if (untracked(reveal)) return;
+    if (untracked(revealed)) return;
     // The conversation that is shown, told again (the app coming back
     // from another one): it is not hidden to be placed anew, which
     // showed as a flash. At its end it stays there; scrolled elsewhere,
@@ -895,9 +906,13 @@ export function Conversation(props: {
   const rowTop = new Map<string, number>();
   // A message asked for (a search hit, a reply's original): scrolled to and
   // marked for a moment, once it is laid out (it may come with older ones).
+  // It comes after the conversation's messages, which have begun to be
+  // placed at the end or the line over the unread ones: that placing
+  // ends, or it would scroll the message away again.
   effect(() => {
-    const id = reveal();
+    const id = revealed();
     if (!id) return;
+    stopPlacing();
     atEnd.set(false);
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -998,7 +1013,7 @@ export function Conversation(props: {
                 // message changed, never all of them (they would jump).
                 <Each of={shown()} key={rowKey}>
                   {(item) => {
-                    const marked = computed(() => reveal() === item().event_id);
+                    const marked = computed(() => revealed() === item().event_id);
                     return (
                       <View
                         onLayout={({ bounds }) => {
