@@ -2386,17 +2386,22 @@ impl Session {
                 path,
                 caption,
             } => {
-                let timeline =
-                    written_into(open, &into, || unsent_file(&path, caption.as_deref()))?;
-                let file = Attachment::prepare(&path, caption).await?;
-                let _ = tx.send(Update::Notice(format!("Sending {}…", file.name)));
-                // The queue has read the file when this returns.
-                let queued = timeline
-                    .send_attachment(AttachmentSource::File(file.path), file.mime, file.config)
-                    .use_send_queue()
-                    .await;
+                let queued = async {
+                    let timeline =
+                        written_into(open, &into, || unsent_file(&path, caption.as_deref()))?;
+                    let file = Attachment::prepare(&path, caption).await?;
+                    let _ = tx.send(Update::Notice(format!("Sending {}…", file.name)));
+                    timeline
+                        .send_attachment(AttachmentSource::File(file.path), file.mime, file.config)
+                        .use_send_queue()
+                        .await
+                        .with_context(|| format!("could not send {}", file.name))
+                }
+                .await;
+                // The queue has read the file by now, or it was refused
+                // or failed: a copy made for sending goes either way.
                 crate::folders::sent(Path::new(&path));
-                queued.with_context(|| format!("could not send {}", file.name))?;
+                queued?;
             }
             Command::SendVoice {
                 into,
