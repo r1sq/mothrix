@@ -49,6 +49,9 @@ test("going back tells Rust what is no longer shown", () => {
   expect(wentBack([root], "!a", null)).toBe("close");
   expect(wentBack([root, chat("!a")], "!a", null)).toBe(null);
   expect(wentBack([root, chat("!a"), thread("!a", "$t")], "!a", "$t")).toBe(null);
+  // Thread and room popped at once: the room is closed, thread and all.
+  expect(wentBack([root], "!a", "$t")).toBe("close");
+  expect(pagesFor([root], root, null, null)).toBe(null);
   // Nothing open: nothing to tell.
   expect(wentBack([root], null, null)).toBe(null);
 });

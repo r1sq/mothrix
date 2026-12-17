@@ -56,13 +56,16 @@ export function pagesFor<R extends Named>(
 }
 
 /** The user went back and `routes` are left: what Rust is told is no
- * longer shown, while it has `room` (and `thread`) open. */
+ * longer shown, while it has `room` (and `thread`) open. The room first:
+ * a pop of thread and room at once (a long press on back) closes the
+ * room, and its thread with it; closing only the thread would leave the
+ * room open, and `pagesFor` would bring its page back. */
 export function wentBack(
   routes: readonly Named[],
   room: string | null,
   thread: string | null,
 ): "close_thread" | "close" | null {
-  if (thread && !routes.some((route) => route.name === "thread")) return "close_thread";
   if (room && !routes.some((route) => route.name === "chat")) return "close";
+  if (thread && !routes.some((route) => route.name === "thread")) return "close_thread";
   return null;
 }
