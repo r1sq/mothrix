@@ -1812,6 +1812,11 @@ impl App {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key, &mut commands),
             Event::Mouse(mouse) => self.on_mouse(mouse, &mut commands),
+            // The terminal pasted, but nothing: it pastes only text, and
+            // the clipboard holds a picture (a screenshot; Omarchy's paste
+            // is Shift+Insert, which the terminal takes itself). Read the
+            // clipboard as Ctrl+V does.
+            Event::Paste(text) if text.is_empty() => commands.push(Command::ClipboardPaste),
             Event::Paste(text) if self.overlay_paste(&text) => {}
             // Typing the room list's filter: the text is part of it.
             Event::Paste(text) if self.filtering && self.focus == Focus::Sidebar => {
@@ -5211,6 +5216,19 @@ mod tests {
         assert!(
             matches!(&commands[..], [Command::PasteImage { into }] if *into == Conversation::new(RoomKey::from("!a"), None))
         );
+    }
+
+    #[test]
+    fn an_empty_paste_reads_the_clipboard_for_a_picture() {
+        // The terminal pasted nothing (only a picture on the clipboard):
+        // mothrix reads it as Ctrl+V does.
+        let mut app = chat();
+        let commands = app.on_event(Event::Paste(String::new()));
+        assert!(matches!(&commands[..], [Command::ClipboardPaste]));
+        // Text pasted goes in as it is, without asking the clipboard.
+        let commands = app.on_event(Event::Paste("hello".into()));
+        assert!(commands.is_empty());
+        assert_eq!(app.composer.text(), "hello");
     }
 
     #[test]

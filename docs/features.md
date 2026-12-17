@@ -144,7 +144,10 @@ Everything the terminal client can do, by topic. Keys and commands are in
   picture goes without
 - `Ctrl+V` (or `Shift+Insert`, which Omarchy's paste sends) takes a picture
   (or text) from the clipboard, `/paste` sends a
-  picture right away
+  picture right away. Most terminals take `Shift+Insert` themselves and
+  paste only text; where one pastes nothing, as Alacritty does with a
+  picture on the clipboard, mothrix reads the clipboard itself. Kitty and
+  Ghostty send nothing at all then: there `Ctrl+V` takes the picture
 - Voice messages and audio play in the background if `mpv` is installed
 - Link previews (title and summary), off by default: your homeserver
   fetches the pages and so learns the links; never in encrypted rooms
