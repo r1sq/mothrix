@@ -416,9 +416,17 @@ impl When {
                 .earliest()
         };
         match self {
-            When::InAnHour => (now.clone() + Duration::hours(1))
-                .with_second(0)?
-                .with_nanosecond(0),
+            // To the minute, by taking the seconds off: setting them on
+            // the local time finds none where the clocks show that hour
+            // twice.
+            When::InAnHour => {
+                let at = now.clone() + Duration::hours(1);
+                Some(
+                    at.clone()
+                        - Duration::seconds(i64::from(at.second()))
+                        - Duration::nanoseconds(i64::from(at.nanosecond())),
+                )
+            }
             When::LaterToday => {
                 let hour = now.hour() + LATER as u32;
                 (hour < 24).then(|| on(0, hour)).flatten()
@@ -639,6 +647,18 @@ fn read<Tz: TimeZone>(text: &str, now: &DateTime<Tz>) -> Result<DateTime<Tz>, St
         )),
         found => found.earliest().ok_or_else(|| NOT_READ.to_owned()),
     };
+    // The first moment at the local time `at` that is still to come;
+    // none where it is past. Where the clocks leave it out it is
+    // refused, but only if it would be to come: a day it is past is not
+    // the one meant.
+    let coming = |at: NaiveDateTime| match now.timezone().from_local_datetime(&at) {
+        LocalResult::None => (at > now.naive_local()).then(|| zoned(at)),
+        found => [found.clone().earliest(), found.latest()]
+            .into_iter()
+            .flatten()
+            .find(|at| at > now)
+            .map(Ok),
+    };
     // That time, where it is still to come.
     let ahead = |at: DateTime<Tz>| match at > *now {
         true => Ok(at),
@@ -650,13 +670,8 @@ fn read<Tz: TimeZone>(text: &str, now: &DateTime<Tz>) -> Result<DateTime<Tz>, St
     match (day, time) {
         (None, None) => Err(NOT_READ.to_owned()),
         // A time of day alone: today's, or tomorrow's once that passed.
-        (None, Some(time)) => {
-            let at = zoned(today.and_time(time))?;
-            match at > *now {
-                true => Ok(at),
-                false => zoned((today + Duration::days(1)).and_time(time)),
-            }
-        }
+        (None, Some(time)) => coming(today.and_time(time))
+            .unwrap_or_else(|| zoned((today + Duration::days(1)).and_time(time))),
         (Some(Day::Ahead(days)), time) => ahead(zoned(
             (today + Duration::days(days)).and_time(time.unwrap_or(morning)),
         )?),
@@ -685,9 +700,8 @@ fn read<Tz: TimeZone>(text: &str, now: &DateTime<Tz>) -> Result<DateTime<Tz>, St
                 let Some(date) = NaiveDate::from_ymd_opt(year, month, day) else {
                     continue;
                 };
-                let at = zoned(date.and_time(time))?;
-                if at > *now {
-                    return Ok(at);
+                if let Some(found) = coming(date.and_time(time)) {
+                    return found;
                 }
             }
             Err(none())
@@ -1554,6 +1568,55 @@ mod tests {
         assert_eq!(
             Clocks.timestamp_opt(twice.due, 0).unwrap().to_rfc3339(),
             "2027-10-31T02:30:00+02:00"
+        );
+        // Between the two, the second is still to come.
+        let between = Clocks
+            .from_local_datetime(&Clocks::at((10, 31), (2, 45)))
+            .earliest()
+            .unwrap();
+        let second = typed("2:30", &between).unwrap();
+        assert_eq!(
+            Clocks.timestamp_opt(second.due, 0).unwrap().to_rfc3339(),
+            "2027-10-31T02:30:00+01:00"
+        );
+    }
+
+    #[test]
+    fn a_time_the_clocks_leave_out_on_a_day_that_is_not_meant_is_no_matter() {
+        let to_hours = |due: i64| Clocks.timestamp_opt(due, 0).unwrap().to_rfc3339();
+        // On the day of the change, after it: 2:30 is tomorrow's.
+        let sunday = Clocks.with_ymd_and_hms(2027, 3, 28, 12, 0, 0).unwrap();
+        assert_eq!(
+            to_hours(typed("2:30", &sunday).unwrap().due),
+            "2027-03-29T02:30:00+02:00"
+        );
+        // Its date without a year, once it is past: next year's.
+        assert_eq!(
+            to_hours(typed("28.3. 2:30", &sunday).unwrap().due),
+            "2028-03-28T02:30:00+01:00"
+        );
+        // Before the change on that day it is the one meant.
+        let night = Clocks.with_ymd_and_hms(2027, 3, 28, 1, 0, 0).unwrap();
+        assert!(typed("2:30", &night).is_err());
+        assert!(typed("28.3. 2:30", &night).is_err());
+    }
+
+    #[test]
+    fn in_an_hour_is_there_when_the_clocks_show_that_hour_twice() {
+        let before = Clocks
+            .from_local_datetime(&Clocks::at((10, 31), (1, 30)))
+            .single()
+            .unwrap()
+            + Duration::seconds(30);
+        let at = When::InAnHour.at(&before).unwrap();
+        assert_eq!(at.to_rfc3339(), "2027-10-31T02:30:00+02:00");
+        let between = Clocks
+            .from_local_datetime(&Clocks::at((10, 31), (2, 10)))
+            .latest()
+            .unwrap();
+        assert_eq!(
+            When::InAnHour.at(&between).unwrap().to_rfc3339(),
+            "2027-10-31T03:10:00+01:00"
         );
     }
 
