@@ -25,6 +25,7 @@ import {
   type JSX,
   type ScrollEvent,
   type ScrollRef,
+  type Signal,
 } from "nsh";
 import { AlertDialog } from "nsh/base";
 import {
@@ -177,12 +178,21 @@ function Blocks(props: { blocks: Block[]; own: boolean }) {
   );
 }
 
+/** Whether a long message is shown whole, and how tall its text was laid
+ * out. Kept beside the row, not in it: a row is drawn anew whenever
+ * something about its message changes (somebody read it, a reaction),
+ * which folded again what had just been opened. */
+interface Fold {
+  open: Signal<boolean>;
+  height: Signal<number>;
+}
+const newFold = (): Fold => ({ open: signal(false), height: signal(0) });
+
 /** A message's text folded after the lines the preferences say
  * (`long_messages`, 0: never), with "Show more" under it and "Show less"
  * once open. Its height is measured as laid out, at the bubble's width. */
-function Folded(props: { class: string; children: JSX.Element }) {
-  const open = signal(false);
-  const height = signal(0);
+function Folded(props: { fold: Fold; class: string; children: JSX.Element }) {
+  const { open, height } = props.fold;
   // Rust's, with its default; nothing is folded before the settings came.
   const limit = () => {
     const prefs = settings()?.prefs;
@@ -312,7 +322,7 @@ function BadgeLine(props: { badges: Badges; faint: string; class?: string }) {
 }
 
 /** A bubble of words or a file: what it holds is its row's (`Content`). */
-function Bubble(props: { message: Message; row: Row; content: Content; marked: boolean }) {
+function Bubble(props: { message: Message; row: Row; content: Content; marked: boolean; fold: Fold }) {
   const m = props.message;
   const own = m.is_own;
   const textClass = own ? "text-primary-foreground" : "text-foreground";
@@ -334,7 +344,7 @@ function Bubble(props: { message: Message; row: Row; content: Content; marked: b
           <Text class={`line-clamp-2 text-[13px] ${faint}`}>{m.reply[1]}</Text>
         </View>
       ) : null}
-      <Folded class={own ? "text-primary-foreground/80" : "text-primary"}>{(() => {
+      <Folded fold={props.fold} class={own ? "text-primary-foreground/80" : "text-primary"}>{(() => {
         const content = props.content;
         switch (content.kind) {
           case "file":
@@ -534,6 +544,7 @@ function MessageRow(props: {
   first: boolean;
   picture?: string;
   marked: boolean;
+  fold: Fold;
   onMode: (mode: Mode) => void;
   onPage: (page: Subpage) => void;
 }) {
@@ -564,7 +575,7 @@ function MessageRow(props: {
     ) : shape.kind === "line" ? (
       <Line row={row} text={shape.text} />
     ) : (
-      <Bubble message={m} row={row} content={shape.content} marked={props.marked} />
+      <Bubble message={m} row={row} content={shape.content} marked={props.marked} fold={props.fold} />
     );
   const line = shape.kind === "line";
   const side = line ? "items-center" : own && shape.kind !== "poll" ? "items-end" : "items-start";
@@ -1014,6 +1025,7 @@ export function Conversation(props: {
                 <Each of={shown()} key={rowKey}>
                   {(item) => {
                     const marked = computed(() => revealed() === item().event_id);
+                    const fold = newFold();
                     return (
                       <View
                         onLayout={({ bounds }) => {
@@ -1032,6 +1044,7 @@ export function Conversation(props: {
                               first={!m.continues}
                               picture={m.picture}
                               marked={marked()}
+                              fold={fold}
                               onMode={(next) => box?.setMode(next)}
                               onPage={props.onPage}
                             />

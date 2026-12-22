@@ -43,6 +43,28 @@ test("a long message is folded, and opens and folds again", async () => {
   expect(app.count("text:Show more")).toBe(1);
 });
 
+test("a message shown whole stays so when something about it changes", async () => {
+  const app = await started();
+  await app.waitFor("text:Show more");
+  await app.press("text:Show more");
+  await app.waitFor("text:Show less");
+  // Somebody reads it: Rust tells the timeline again, the row is drawn anew.
+  const items = JSON.parse(JSON.stringify(snapshot.snapshot.items));
+  const first = items[0];
+  first.body = Array.from({ length: 12 }, (_, line) => `line ${line + 1}`).join("\n");
+  first.blocks = [];
+  first.copy = first.body;
+  first.read_by_line = "✓ read by Zoe";
+  const { open_room: room, open_thread: thread } = snapshot.snapshot as { open_room: string; open_thread?: string | null };
+  await app.host.send("event", JSON.stringify({ type: "timeline", room, thread: thread ?? null, items }));
+  await app.waitFor("text:✓ read by Zoe");
+  await app.waitFor("text:Show less");
+  expect(app.shows("text:Show more")).toBe(false);
+  // And it still folds.
+  await app.press("text:Show less");
+  await app.waitFor("text:Show more");
+});
+
 test("a format goes to Rust with the box's text and comes back into it", async () => {
   const app = await started();
   await app.type("text:Message", "hello");
