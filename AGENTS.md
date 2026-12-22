@@ -286,7 +286,10 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   `matrix.rs`; `unless_paused` gives up what is on its way), then
   closes the stores (`Client::pause`: it waits for what is being
   written; what the SDK's own tasks write later is refused until
-  `Command::Resume` opens them, `Client::resume`). Anything new that
+  `Command::Resume` opens them, `Client::resume`). Commands that come
+  meanwhile wait in the backend's loop for `Resume`, in order (`holds`:
+  a tapped notification opens its room before the app is in front
+  again). Anything new that
   touches the store by itself (a timer, a task) has to wait while
   paused too, or it fails then. A notification's answer through the
   running app opens the stores for itself while paused.

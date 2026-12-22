@@ -1613,6 +1613,8 @@ async fn run(
     let mut listening = HashSet::new();
     // The room list as it was sent last: it is sent when it differs.
     let mut told = None;
+    // Commands that came while paused, for `Resume` (see `holds`).
+    let mut held = std::collections::VecDeque::new();
     // Ended by the UI (Ok) or by a stream of the sync; either way the
     // sync is stopped and the open room's task ends with the session.
     let ended = loop {
@@ -1678,8 +1680,21 @@ async fn run(
             command = rx.recv() => {
                 // The UI is gone: shut down.
                 let Some(command) = command else { break Ok(()) };
+                if holds(*session.paused.borrow(), &command) {
+                    held.push_back(command);
+                    continue;
+                }
+                let resumes = matches!(command, Command::Resume);
                 if let Err(error) = session.handle(command).await {
                     let _ = tx.send(Update::Notice(format!("{error:#}")));
+                }
+                // What waited for the stores, in the order it came.
+                if resumes {
+                    while let Some(command) = held.pop_front() {
+                        if let Err(error) = session.handle(command).await {
+                            let _ = tx.send(Update::Notice(format!("{error:#}")));
+                        }
+                    }
                 }
             }
         }
@@ -4733,6 +4748,15 @@ async fn load_poll_events(
     }
 }
 
+/// Whether a command waits for [`Command::Resume`] in the backend's loop:
+/// every one that comes while paused but the pause's own. The stores are
+/// closed then, and a room opened from a notification's tap comes before
+/// the app is told it is in front again: opened at once, it would read a
+/// closed store ("the store is closed") and show nothing.
+fn holds(paused: bool, command: &Command<String>) -> bool {
+    paused && !matches!(command, Command::Pause | Command::Resume)
+}
+
 /// Wait while the app is paused ([`Command::Pause`]); false when the
 /// account is gone, and nobody will say that it goes on.
 async fn resumed(paused: &mut tokio::sync::watch::Receiver<bool>) -> bool {
@@ -5402,6 +5426,18 @@ async fn publish_timeline(
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
+
+    #[test]
+    fn while_paused_a_command_waits_for_the_resume_but_the_pause_s_own_do_not() {
+        use super::{Command, holds};
+        let open = Command::<String>::Open("!a:x".into());
+        // A room opened from a notification's tap before the app is in front.
+        assert!(holds(true, &open));
+        assert!(holds(true, &Command::Close));
+        assert!(!holds(true, &Command::Resume));
+        assert!(!holds(true, &Command::Pause));
+        assert!(!holds(false, &open));
+    }
 
     #[test]
     fn a_picture_that_failed_is_asked_again_some_times_and_then_no_more() {

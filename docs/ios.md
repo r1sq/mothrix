@@ -59,8 +59,11 @@ It is not in the App Store; testers get it through TestFlight.
   written (the SDK's `Client::pause`: its own tasks go on writing after
   the sync stopped, which ended the app in TestFlight build 337), and
   returns once all have; back in the front, `focus(true)` opens them
-  and starts the sync again. A notification's answer while paused opens
-  its account's stores for itself, and the app pauses again after it.
+  and starts the sync again. What an account is asked meanwhile waits
+  for that, in order: a tapped notification opens its room before the
+  app is told it is in front (build 348 showed "the store is closed").
+  A notification's answer while paused opens its account's stores for
+  itself, and the app pauses again after it.
 
 ## What is kept on the phone, and how
 
