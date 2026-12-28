@@ -3,6 +3,25 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.27.1
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Security
+
+- The Matrix SDK is updated for six security problems, one of them critical. A malicious homeserver could get at the history of encrypted rooms through a verification by emoji or QR code, a recovery key being entered, or the invitation a verification sends; and messages in a newly created encrypted room could go out unencrypted. Everybody should update.
+- On Linux, one crafted message on the desktop's D-Bus could cut mothrix off from notifications and the keyring.
+
+### Fixed
+
+- On the iPhone the app was ended by iOS in the background while something was still being written; it now closes its files before it is suspended.
+- On the iPhone a tapped notification could show "the store is closed" and no messages.
+- On the iPhone and in the desktop GUI, a long message opened with "Show more" folded again by itself.
+- `/reset-identity` with a wrong password no longer leaves key backup off.
+- After a change of the network, a dead connection is noticed within about 15 seconds instead of holding everything up for minutes.
+- Messages could show twice after mothrix had fallen behind in a busy room.
+- The desktop GUI's hints ("To the newest message", "Skip it", what is wrong with a marked word) are shown as hints of their own while the pointer rests on them.
+
 ## 0.27.0
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
