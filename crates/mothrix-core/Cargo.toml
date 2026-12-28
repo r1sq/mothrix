@@ -42,5 +42,5 @@ chrono.workspace = true
 keyring.workspace = true
 
 [target."cfg(windows)".dependencies]
-tauri-winrt-notification = "0.8.1"
+tauri-winrt-notification = "0.9"
 winreg = "0.56"

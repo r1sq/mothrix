@@ -13,7 +13,7 @@
 # here. (The Mac's, for the iPhone app: ios/fetch-nsh.sh, the same
 # version.)
 set -euo pipefail
-version=v0.9.0
+version=v0.11.1
 sdk=$HOME/nsh-sdk/${version#v}
 mkdir -p "$sdk"
 
@@ -45,11 +45,11 @@ unpack() {
   rm -rf "${part:?}"
 }
 
-fetch nsh-linux-x86_64.tar.gz d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200
+fetch nsh-linux-x86_64.tar.gz 2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5
 [ -x "$sdk/nsh/bin/nsh" ] || unpack nsh tar -xzf "$sdk/nsh-linux-x86_64.tar.gz"
 
 if [ "${1:-}" = windows ]; then
-  fetch nsh-windows-x86_64.zip 2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4
+  fetch nsh-windows-x86_64.zip 1fd76c6694523373cdcc0e7fdc9c9c18d3e8d4e8bd88e7c925d0a51134435be6
   runner=$sdk/nsh/x86_64-pc-windows-msvc/bin
   # Beside it first, as above: a runner half written is not left there.
   if [ ! -f "$runner/nsh-windows-app.exe" ]; then

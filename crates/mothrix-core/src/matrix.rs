@@ -3400,10 +3400,10 @@ async fn account_command(
                             )),
                             password,
                         );
-                        handle.reset(auth).await.context(
-                            "the server did not accept the password; key backup is off \
-                                 until /reset-identity is run again and goes through",
-                        )?;
+                        handle
+                            .reset(auth)
+                            .await
+                            .context("the identity was not reset")?;
                     }
                     CrossSigningResetAuthType::OAuth(info) => {
                         let url = info.approval_url.to_string();

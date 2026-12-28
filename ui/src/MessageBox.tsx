@@ -45,6 +45,7 @@ import {
   type Mark,
 } from "./bridge";
 import { boxAt, Composer, type Widget } from "./composer";
+import { hint } from "./hint";
 import { platform } from "./platform";
 import type { Subpage } from "./Conversation";
 
@@ -407,7 +408,7 @@ export function MessageBox(props: { model: Composer; onPage: (page: Subpage) => 
                 <View class="flex-row items-center gap-1 rounded-full border border-border bg-card pl-3 pr-1 py-0.5">
                   <Text
                     class={`text-[14px] line-through ${mark.spelling ? "text-destructive" : "text-muted-foreground"}`}
-                    tooltip={mark.message ?? undefined}
+                    tooltip={mark.message ? hint(mark.message) : undefined}
                   >
                     {mark.word}
                   </Text>

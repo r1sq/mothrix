@@ -1,6 +1,6 @@
 # Working on mothrix
 
-mothrix is a terminal Matrix client (Rust, ratatui, matrix-sdk 0.20).
+mothrix is a terminal Matrix client (Rust, ratatui, matrix-sdk 0.21).
 What it does for a user is in
 [README.md](README.md); this file is what you need to change it.
 
@@ -764,5 +764,3 @@ could only be tested here.
   than one level deep, unread markers per thread.
 - Verification with another person shows their request only when it
   decrypts on arrival; into a brand-new direct chat it can be missed.
-- `/reset-identity` with a wrong password leaves key backup off until it
-  is run again and goes through.

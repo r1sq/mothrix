@@ -62,6 +62,7 @@ import { MessageBox } from "./MessageBox";
 import { askWhen } from "./Reminders";
 import { Page } from "./Page";
 import { clock, day } from "./format";
+import { hint } from "./hint";
 import { colorOf, header } from "./theme";
 
 /** A message's key in the list: its event id, which stays; the SDK's
@@ -664,7 +665,7 @@ function CatchUpLine(props: { pass: CatchUp }) {
           testID="catch-up-skip"
           role="button"
           accessibilityLabel={`Skip ${pass.next_name}: it stays unread`}
-          tooltip="Skip it: it stays unread"
+          tooltip={hint("Skip it: it stays unread")}
           onPress={() => step("skip")}
           class={small}
         >
@@ -1063,7 +1064,7 @@ export function Conversation(props: {
               <View
                 role="button"
                 accessibilityLabel="To the newest message"
-                tooltip="To the newest message"
+                tooltip={hint("To the newest message")}
                 onPress={toNewest}
                 class="absolute right-3 bottom-3 w-10 h-10 rounded-full items-center justify-center bg-card border border-border shadow-md"
               >

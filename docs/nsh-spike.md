@@ -23,7 +23,7 @@ longbridge/nsh: TSX screens drawn with UIKit, Android views, AppKit, GTK
   Swift. What the screens cannot do themselves is a host call:
   `pickPhoto`, `pickFile`, `pickAvatar`, `camera`, `voiceStart`,
   `voiceSend`, `voiceCancel`, `share`, `openFile`, `about`, `sendLog`.
-- `ios/fetch-nsh.sh dev|release` fetches nsh 0.9.0 on the Mac (the CLI
+- `ios/fetch-nsh.sh dev|release` fetches nsh 0.11.1 on the Mac (the CLI
   and the iOS SDK, checksums checked), copies one framework into
   `ios/build/` and builds `ui/` into the app (`build/nsh`). The iOS
   workflow runs it with `release`.
