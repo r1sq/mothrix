@@ -3,6 +3,29 @@
 What each release brings, as its page on GitHub says it. The text under a
 version is that release's notes.
 
+## 0.27.2
+
+The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
+
+### Security
+
+- The terminal shows on a poll, as on every other message, that it came unencrypted into an encrypted room or that its sender does not hold. Such a poll looked like any other before.
+
+### Fixed
+
+- A message you edit, or one that comes back because it could not be sent, keeps its @-mentions. Sent again, the people in it were no longer mentioned.
+- Of two people with the same name in a room, the one you picked last from the list is mentioned. It could be the other one.
+- An @-name in `code` stays as you typed it, and nobody is notified for it.
+- A poll shows an answer somebody changed. It could go on showing the old one until the room was opened again.
+- In the terminal, changing the first line of a room's topic keeps its other lines, and Enter without a change sends nothing.
+- On the iPhone and in the desktop GUI, a poll that is not complete stays on its page and says what is missing, instead of being thrown away.
+- On the iPhone and in the desktop GUI, pictures of rooms and of your own account that could not be loaded (no network at the start, for one) are asked for again.
+- On the iPhone, leaving the app twice in a row could end it in the background.
+- On the iPhone, the second of two notifications answered shortly after one another could fail, and messages written right after answering one could stay on "sending".
+- On the iPhone, switching to another app while key backup is being set up gives it time to finish, instead of breaking it off halfway.
+- On the iPhone, a voice message that a call or leaving the app ends says "interrupted", and what was recorded can still be sent.
+- On the iPhone, when sharing several files fails partway, only the ones not sent yet are sent on the next try.
+
 ## 0.27.1
 
 The terminal client (mothrix) and the desktop GUI (mothrix-gui; on Linux it needs GTK 4 and WebKitGTK 6), each for Linux (x86_64) and Windows (x86_64). All of them update themselves (the terminal: /update, or mothrix update; the GUI: Settings, Update). SHA256SUMS lists the files' checksums; release.json is the same list, signed. The iPhone app is on TestFlight.
