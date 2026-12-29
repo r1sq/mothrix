@@ -209,6 +209,7 @@ impl Words for Item {
             pinned,
             read_by,
             thread,
+            mentions,
         } = self;
         Self {
             kind: kind.cleaned(),
@@ -219,6 +220,9 @@ impl Words for Item {
             reply: reply.cleaned(),
             read_by: read_by.cleaned(),
             thread: thread.map(|(replies, newest)| (replies, newest.cleaned())),
+            mentions: (mentions.into_iter())
+                .map(|(member, before)| (member.cleaned(), before))
+                .collect(),
             // Ours, in a few words.
             warning,
             key,

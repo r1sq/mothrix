@@ -94,6 +94,8 @@ export const {
   forwardTargets,
   foundEmoji,
   foundRooms,
+  pollMade,
+  voiceStopped,
   changelog,
   draftList,
   openPolls,
@@ -171,11 +173,12 @@ let questions = 0;
  * the one before. `by`: who asks, where several may ask the same at once
  * (a message box, by its conversation): each one's last question is
  * answered. `emoji` is the emoji page's question: Rust is not asked, a
- * pick answers it (`picked`). Returns the question's number. */
-export function ask(kind: Asking, fields: Record<string, unknown> = {}, by = ""): number {
+ * pick answers it (`picked`). `where`: the conversation it was begun in
+ * (as `act`'s). Returns the question's number. */
+export function ask(kind: Asking, fields: Record<string, unknown> = {}, by = "", where: Place = place()): number {
   const asked = ++questions;
   apply({ type: "ask", kind, asked, by });
-  if (kind !== "emoji") act(kind, { ...fields, asked });
+  if (kind !== "emoji") act(kind, { ...fields, asked }, where);
   return asked;
 }
 

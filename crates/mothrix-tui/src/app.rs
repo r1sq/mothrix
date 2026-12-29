@@ -1482,12 +1482,12 @@ impl App {
                         answering,
                     });
                 }
-                self.composer_mentions.clear();
                 // As it would be typed, so that Enter sends what it was:
-                // an emote with its `/me`, a slash at the start doubled.
-                let emote = matches!(item.kind, ItemKind::Emote);
-                self.composer
-                    .set(&crate::composed::as_typed(&item.body, emote));
+                // an emote with its `/me`, a slash at the start doubled,
+                // and whom it mentions.
+                let (text, mentions) = crate::message::as_typed(&item);
+                self.composer.set(&text);
+                self.composer_mentions = mentions;
                 self.compose = Compose::Edit {
                     event_id: item.event_id,
                 };
@@ -1723,8 +1723,16 @@ impl App {
             // terminal opens them with the desktop's viewer.
             ForFrontEnd::MediaFile { .. } => {}
             // The terminal's room list shows no pictures (and never asks).
-            ForFrontEnd::RoomAvatar { .. } | ForFrontEnd::OwnAvatar { .. } => {}
-            ForFrontEnd::NotSent { into, text, why } => self.not_sent(&into, text, &why),
+            ForFrontEnd::RoomAvatar { .. }
+            | ForFrontEnd::OwnAvatar { .. }
+            | ForFrontEnd::RoomAvatarMissed { .. }
+            | ForFrontEnd::OwnAvatarMissed { .. } => {}
+            ForFrontEnd::NotSent {
+                into,
+                text,
+                mentions,
+                why,
+            } => self.not_sent(&into, text, mentions, &why),
             ForFrontEnd::MediaKept { path, .. } => {
                 self.notice = Some(format!(
                     "Saved as {path} and not opened: mothrix only opens pictures, sound, video \
@@ -2480,7 +2488,7 @@ impl App {
         self.viewport.follow_newest();
         // Only mentions whose text survived the editing count.
         let mentions =
-            crate::message::mentions_kept(&text, std::mem::take(&mut self.composer_mentions));
+            mothrix_core::mentions::kept(&text, std::mem::take(&mut self.composer_mentions));
         match std::mem::replace(&mut self.compose, Compose::Message) {
             Compose::Message => commands.push(Command::Send {
                 into,
@@ -2514,7 +2522,7 @@ impl App {
     /// that room is not shown and has none, else at least on the screen.
     /// Another thread of its room is not its place either: that one's
     /// box stays as it is, and the room has the text under it.
-    fn not_sent(&mut self, into: &Conversation, text: String, why: &str) {
+    fn not_sent(&mut self, into: &Conversation, text: String, mentions: Vec<Member>, why: &str) {
         let key = &into.room;
         // The room's own conversation (where a thread that did not open
         // left the user) or the very thread it was written in.
@@ -2525,6 +2533,7 @@ impl App {
             && (shown || self.state.open_room.is_none())
         {
             self.composer.set(&text);
+            self.composer_mentions = mentions;
             self.focus = Focus::Composer;
             self.notice = Some(format!("{why} Your text is back in the message box."));
         } else if !shown
@@ -2532,6 +2541,8 @@ impl App {
             // Said only of what is kept (not of what may not be).
             && self.state.drafts.keep(key, None, &text)
         {
+            self.draft_extras
+                .insert(Conversation::new(key.clone(), None), (mentions, None));
             self.state_dirty = true;
             self.notice = Some(format!("{why} Your text is kept as that room's draft."));
         } else {
@@ -5452,6 +5463,45 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_or_returned_message_mentions_whom_it_did() {
+        let mut app = chat();
+        let amy = Member {
+            user_id: "@amy:x".into(),
+            name: "Amy".into(),
+        };
+        let item = app
+            .state
+            .items
+            .iter_mut()
+            .find(|item| item.event_id == "$2")
+            .unwrap();
+        item.body = "Amy, come".into();
+        item.mentions = vec![(amy.clone(), 0)];
+        app.select("$2".into());
+        app.on_bar(BarAction::Edit, &mut Vec::new());
+        assert_eq!(app.composer.text(), "@Amy, come");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(&commands[..], [Command::Edit { text, mentions, .. }]
+                if text == "@Amy, come" && *mentions == [amy.clone()]),
+            "{commands:?}"
+        );
+        // Not sent: back in the box, and sent again it still does.
+        app.tell(Update::NotSent {
+            into: Conversation::new("!a".into(), None),
+            text: "@Amy, come".into(),
+            mentions: vec![amy.clone()],
+            why: "Not sent.".into(),
+        });
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            commands.iter().any(|command| matches!(command,
+                Command::Send { mentions, .. } if *mentions == [amy.clone()])),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
     fn editing_an_earlier_message_keeps_the_draft_s_mentions_and_what_it_answers() {
         let mut app = chat();
         let amy = Member {
@@ -5640,6 +5690,7 @@ mod tests {
         let refused = || Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "hello".into(),
+            mentions: Vec::new(),
             why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         };
         app.tell(refused());
@@ -5654,6 +5705,7 @@ mod tests {
         app.tell(Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "hello".into(),
+            mentions: Vec::new(),
             why: "Not sent: could not send the message: the room is not joined.".into(),
         });
         assert_eq!(app.composer.text(), "hello");
@@ -5692,6 +5744,7 @@ mod tests {
         let refused = || Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "for thread one".into(),
+            mentions: Vec::new(),
             why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         };
         app.tell(refused());
@@ -5710,6 +5763,7 @@ mod tests {
         app.tell(Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "a second one".into(),
+            mentions: Vec::new(),
             why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         });
         assert_eq!(app.composer.text(), "");
@@ -5728,6 +5782,7 @@ mod tests {
         app.tell(Update::NotSent {
             into: Conversation::new("!a".into(), Some("$1".into())),
             text: "/recover EsTc".into(),
+            mentions: Vec::new(),
             why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         });
         assert_eq!(app.state.drafts.get(&RoomKey::from("!a"), None), None);

@@ -71,7 +71,8 @@ the TUI they are `crate::matrix` and so on, like its own.
 | `open_polls.rs` | the open polls an account has not voted in, for a list of them (the terminal's `/polls`, the screens' "Open polls" page): read from the local message cache as the search reads it (`open_polls`: each room's poll starts, answers and ends by their event types, all three formats), tallied by `stable_polls` (`waiting`, over raw events: in a room that is or may be encrypted only what came encrypted counts, a redacted event for nothing, an edit by its author gives the question); what this mothrix sent about a poll counts before the cache has it (`sent_vote`, `sent_end`, kept by the backend's `Session`); `Accounts` asks every account shown and puts their answers together, numbered as the searches are (a late answer to an earlier asking is dropped), and says while one is missing (`waiting`); the words every front end says with the list (`SCOPE`, `NONE`, `LOOKING`); `model::OpenPoll` is one of them, without counts or voters |
 | `verify.rs` | emoji verification, with own devices and with other people |
 | `model.rs` | the plain data the front ends show; `Conversation`, a room and the thread in it that something is written into |
-| `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, which mentions go out, which reaction counts as an emoji taken (`takes_emoji`), other people's words made fit for printing past the drawn screen (`for_terminal`), and the words said around messages for every front end: who read one (`read_by_line`, `read_by_names`, `read_by_count`), its thread (`thread_line`), who is writing (`typing_line`) |
+| `message.rs` | the rules about one message, alike in both front ends: what can be done to it (`offered`), what copy takes (`copy_text`, `copyable`), which link "open link" opens and whose preview shows (`link`, `preview_link`), who an @-word is for (`mention_query`, `mention_matches`), which answers a vote sends, what a new poll needs, a message as it goes into the box to be edited (`as_typed`), which reaction counts as an emoji taken (`takes_emoji`), other people's words made fit for printing past the drawn screen (`for_terminal`), and the words said around messages for every front end: who read one (`read_by_line`, `read_by_names`, `read_by_count`), its thread (`thread_line`), who is writing (`typing_line`) |
+| `mentions.rs` | the `@Name`s of a text that were completed from the member list, alike in every front end: which go out as mentioned (`kept`: a name inside code is none; of several people of one name the ones completed last, so a front end adds every completion to its list, also one it has), who each stands for (`each`, for the links), and a sent message's made what was typed again (`of_html`, `typed`: `Item::mentions`), so that an edit keeps them |
 | `member.rs` | the rules about one person of a room's info, alike in every front end: what may be done to them (`offered`: a chat, verifying, a role, removing, banning, letting back; nothing of it to oneself but a lower role, removing and banning only below one's own level, letting back with the ban and the kick level), why not (`refused`, a `Refusal` each front end words), what is asked first (`question`, `questions`: removing and banning) |
 | `drafts.rs` | drafts, alike in both front ends: `Drafts`, what was written and not sent by conversation (room key, and thread); what may be kept (`keepable`: no `/recover` with its key, by `composed`); keeping, taking, clearing, a left room's with its threads', a profile's (`forget_profile`); the list of them to choose one from (`ClientState::draft_rows`, `DraftRow`: room, account, "in a thread", text; by room name; the terminal's `/drafts`, the screens' "Drafts" page). `ClientState` holds them (`state.drafts`); each front end keeps its own file through it (the terminal's `state.json`, the screens' `screens-drafts.json`), keyed by room alone or `room|thread`; the screens are told the draft with the conversation (`opened`, the snapshot's `draft`) and only tell Rust the box's text |
 | `reminders.rs` | reminders, alike in every front end: `Reminders`, the messages to come back to (room key, the thread it was shown in, event id, when due, when made, and who wrote the message and its words in one line as they were then, `Said`, for the iPhone's notification) as each front end's file keeps them (the terminal's `state.json`, the screens' `screens-reminders.json`; a damaged or later shape reads as what it has of them), on this device only; the times offered and what each means (`When`, `choices`, with the time and its zone handed in: a front end's `Clock`), a time of one's own as it is typed and read (`typed`: a time of day, a day or both, said back in words as `Typed::when` before it is taken, or refused with a sentence that says what to type; no front end reads a date itself), the day it is for a screen's calendar (`Clock::today`), one reminder per message, which are due and told once per run (`ClientState::reminders_told`, `Reminders::next_due` for a front end's timer, which reads no store), when one is due in words (`due_line`), the list's rows (`reminder_rows`), why one cannot be gone to (`reminder_gone`: nothing else opens then); `ClientState` holds them (`state.reminders`, `reminders_dirty`), and `leave` and `forget_profile` take theirs |
@@ -289,7 +290,13 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   `Command::Resume` opens them, `Client::resume`). Commands that come
   meanwhile wait in the backend's loop for `Resume`, in order (`holds`:
   a tapped notification opens its room before the app is in front
-  again). Anything new that
+  again). Each pause has a number, which its answer (`Update::Paused`)
+  brings back: the late answer to a pause the app came back from does
+  not count for the next. What a lane has begun (`Lanes`) and the
+  notifications' answers under way (mothrix-ffi's `Responding`) are
+  waited for before the stores close, for some seconds (`PAUSING_LANES`,
+  `TURN`); a reset that waits for its approval in the browser may take
+  longer, and then fails. Anything new that
   touches the store by itself (a timer, a task) has to wait while
   paused too, or it fails then. A notification's answer through the
   running app opens the stores for itself while paused.
@@ -399,7 +406,7 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   to open it follows the room. A refused message's text comes back
   (`Update::NotSent`, with its `Conversation` and why), and so does a
   message's, an answer's or an edit's that the SDK's send queue did not
-  take (`matrix::give_back`). A new command of this kind does the same.
+  take (`matrix::give_back`), each with whom it mentions. A new command of this kind does the same.
 - **What the app's screens are told** (`View::take_events`): what
   differs from what they were told (accounts, room list, what is open,
   settings) comes first, then the rest. When another conversation is
@@ -428,7 +435,8 @@ next to the logic and one in `ui.rs` that renders the screen and clicks.
   What the screens ask whose answer comes as an event of its own (a
   search, a room's details, earlier versions, a file to open, push
   targets, rooms to forward to, a message box's `format`, `check` and
-  `mention`: protocol.ts's `Asking`) goes one way, `bridge.ask`: the
+  `mention`, whether a new poll is one (`create_poll`, whose page closes
+  only on the answer): protocol.ts's `Asking`) goes one way, `bridge.ask`: the
   question gets a number (`asked`), Rust brings it back in the answer
   (the View's `Asked` keeps the last of each kind with what it was
   about, and sends 0 for an answer to none of them, such as a room's
@@ -713,6 +721,13 @@ could only be tested here.
   which the sheet moves, and what was picked is read under the field
   and taken with the button. Not seen: the field with the on-screen
   keyboard open, the desktop window's popup, a phone.
+- **Fixes of the seventh review** (issue #121, 2026-12-29) that only a
+  phone can show, none of them seen there: leaving the app twice in a
+  row, two notifications answered one after the other, key backup set up
+  while switching apps, a voice message that a call ends ("interrupted"
+  in its bar, `voice_stopped`), and a share of several files that fails
+  halfway (only the rest stays on the sheet). A mention in backticks and
+  an edit that keeps its mention were seen against the test server.
 - **The terminal's accounts dialog** lists the accounts that run. One
   that did not start is named in the status bar at the start and removed
   with `mothrix logout --profile NAME`; the dialog neither shows nor

@@ -380,6 +380,20 @@ test("a voice message being recorded is thrown away when its box goes, and only 
   expect(ended().map((call) => call.name)).toEqual(["voiceCancel"]);
 });
 
+test("a voice message a call ended says so, and what there is can be sent", async () => {
+  const app = await open("App.tsx", { host: { handlers: { ready: null, act: null, voiceStart: true, voiceSend: null, voiceCancel: null } } });
+  await app.host.send("event", JSON.stringify(snapshot));
+  await app.waitFor("text:Yes!");
+  app.onDialog((dialog) => (dialog.buttons.includes("Voice message") ? "Voice message" : null));
+  await app.press("text:+");
+  await app.waitFor("text:Cancel");
+  await app.host.send("event", JSON.stringify({ type: "voice_stopped", seconds: 62.4 }));
+  await app.waitFor("text:1:02 · interrupted");
+  await app.press("text:Send");
+  await app.waitUntil(() => app.host.calls().some((call) => call.name === "voiceSend"));
+  expect(app.host.calls().some((call) => call.name === "voiceCancel")).toBe(false);
+});
+
 /** Waits in real time for what the test reads itself: while an answer
  * the app waits for is still out (a sheet's, the host's), its steps do
  * not end, so they are begun and not awaited. */
@@ -421,7 +435,11 @@ for (const [action, name] of [
   test(`what "${action}" of the + sheet picks after another room opened is for the room it was asked in`, async () => {
     // The sheet stays open until the test answers it.
     let answer: (answer: { action: string }) => void = () => {};
-    const show = () => new Promise<{ action: string }>((resolve) => (answer = resolve));
+    let asked = false;
+    const show = () => {
+      asked = true;
+      return new Promise<{ action: string }>((resolve) => (answer = resolve));
+    };
     const app = await open("App.tsx", {
       host: { handlers: { ready: null, act: null, pickFile: null, pickPhoto: null, camera: null } },
       modules: { "nsh/base": { "AlertDialog.show": show } },
@@ -429,6 +447,8 @@ for (const [action, name] of [
     await app.host.send("event", JSON.stringify(snapshot));
     await app.waitFor("text:Yes!");
     const pressed = app.press("text:+");
+    // Asked in this room; only then the other one opens.
+    await until(() => asked);
     const opened = app.host.send("event", otherRoom);
     await until(() => !app.shows("text:Yes!"));
     answer({ action });

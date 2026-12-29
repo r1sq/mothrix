@@ -36,6 +36,7 @@ import {
   formats,
   formatted,
   mentions,
+  voiceStopped,
   onDesktop,
   picked,
   pickToSend,
@@ -224,11 +225,23 @@ function PhoneField(props: { model: Composer; onSubmit: () => void; class: strin
 
 /** Recording a voice message: how long so far (the platform records).
  * The box going away meanwhile (back, another room opened) throws it
- * away: the platform would record on, unseen. */
+ * away: the platform would record on, unseen. Ended by something else (a
+ * call, the app left), it says so, and what there is can still be sent. */
 function VoiceBar(props: { onDone: () => void }) {
   const started = Date.now();
   const seconds = signal(0);
   const timer = setInterval(() => seconds.set(Math.floor((Date.now() - started) / 1000)), 250);
+  const before = untracked(voiceStopped);
+  const stopped = signal(false);
+  effect(() => {
+    const now = voiceStopped();
+    if (!now || now === before) return;
+    clearInterval(timer);
+    untracked(() => {
+      seconds.set(Math.floor(now.seconds));
+      stopped.set(true);
+    });
+  });
   let ended = false;
   const end = (send: boolean) => {
     if (ended) return;
@@ -246,9 +259,9 @@ function VoiceBar(props: { onDone: () => void }) {
   });
   return (
     <View class="flex-row items-center gap-3 px-4 py-3">
-      <View class="w-3 h-3 rounded-full bg-destructive" />
+      {() => <View class={`w-3 h-3 rounded-full ${stopped() ? "bg-muted-foreground" : "bg-destructive"}`} />}
       <Text class="flex-1 text-[16px] text-foreground">
-        {() => `${Math.floor(seconds() / 60)}:${String(seconds() % 60).padStart(2, "0")}`}
+        {() => `${Math.floor(seconds() / 60)}:${String(seconds() % 60).padStart(2, "0")}${stopped() ? " · interrupted" : ""}`}
       </Text>
       <View role="button" onPress={() => end(false)} class="px-3 py-2">
         <Text class="text-[16px] text-muted-foreground">Cancel</Text>

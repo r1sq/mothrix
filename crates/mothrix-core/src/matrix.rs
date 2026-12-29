@@ -321,6 +321,14 @@ pub enum Update<R = RoomKey> {
         event_id: String,
         versions: Vec<crate::model::Version>,
     },
+    /// A picture [`Command::RoomAvatar`] or [`Command::OwnAvatar`] asked
+    /// for did not come (no network, say): to be asked for again later.
+    RoomAvatarMissed {
+        room: R,
+    },
+    OwnAvatarMissed {
+        user_id: String,
+    },
     /// The answer to [`Command::RoomAvatar`]: the picture at `url` as a
     /// small square PNG ([`preview::make_avatar`]).
     RoomAvatar {
@@ -354,8 +362,10 @@ pub enum Update<R = RoomKey> {
     },
     Sync(SyncStatus),
     /// The sync stopped after [`Command::Pause`] and the stores are
-    /// closed: this account holds nothing of its store any more.
-    Paused,
+    /// closed: this account holds nothing of its store any more. With
+    /// the pause's number: the answer to an earlier one, resumed from
+    /// since, says nothing about the one asked last.
+    Paused(u64),
     /// Results for the search that asked for `query` in the room
     /// `room_id`, or with `None` everywhere. Which search it answers is
     /// `nth`, the command's: the same words can be looked for twice, in
@@ -394,11 +404,13 @@ pub enum Update<R = RoomKey> {
     /// A message was not sent: [`Command::Send`] refused, since the
     /// conversation it was written in is not the one followed (any more),
     /// or a message, an answer or an edit the SDK's send queue did not
-    /// take. Its text as it was typed, for the front end to give back to
-    /// the user in the box of `into`, and `why`, a sentence to say.
+    /// take. Its text as it was typed and whom it mentions, for the front
+    /// end to give back to the user in the box of `into`, and `why`, a
+    /// sentence to say.
     NotSent {
         into: Conversation<R>,
         text: String,
+        mentions: Vec<Member>,
         why: String,
     },
     /// An attachment asked for with [`Command::OpenMedia`] is on disk and
@@ -465,7 +477,7 @@ impl<R> Command<R> {
             // About the open room, an account as a whole, or the desktop.
             // (Forward: to the open room's account; its target stays a key.)
             Self::Close
-            | Self::Pause
+            | Self::Pause(_)
             | Self::Resume
             | Self::Forward { .. }
             | Self::Typing(_)
@@ -514,7 +526,7 @@ impl<R> Command<R> {
             },
             Self::Open(x) => Command::Open(f(x)),
             Self::Close => Command::Close,
-            Self::Pause => Command::Pause,
+            Self::Pause(number) => Command::Pause(number),
             Self::Resume => Command::Resume,
             Self::Typing(x) => Command::Typing(x),
             Self::OpenThread { event_id } => Command::OpenThread { event_id },
@@ -772,6 +784,8 @@ impl<R> Update<R> {
                 event_id,
                 versions,
             },
+            Self::RoomAvatarMissed { room } => Update::RoomAvatarMissed { room: f(room) },
+            Self::OwnAvatarMissed { user_id } => Update::OwnAvatarMissed { user_id },
             Self::RoomAvatar { room, url, png } => Update::RoomAvatar {
                 room: f(room),
                 url,
@@ -789,7 +803,7 @@ impl<R> Update<R> {
             },
             Self::Preview { event_id, preview } => Update::Preview { event_id, preview },
             Self::Sync(x) => Update::Sync(x),
-            Self::Paused => Update::Paused,
+            Self::Paused(number) => Update::Paused(number),
             Self::SearchResults {
                 nth,
                 query,
@@ -816,7 +830,13 @@ impl<R> Update<R> {
             },
             Self::Sections(x) => Update::Sections(x),
             Self::MediaFile { event_id, path } => Update::MediaFile { event_id, path },
-            Self::NotSent { into, text, why } => Update::NotSent {
+            Self::NotSent {
+                into,
+                text,
+                mentions,
+                why,
+            } => Update::NotSent {
+                mentions,
                 into: into.map_room(f),
                 text,
                 why,
@@ -863,8 +883,9 @@ pub enum Command<R = RoomKey> {
     /// The app went to the background (iOS): stop syncing and close the
     /// stores (`Client::pause`), so that nothing holds them when iOS
     /// suspends the app (it ends an app that holds a lock on a shared file
-    /// then, `0xdead10cc`), and say so with [`Update::Paused`].
-    Pause,
+    /// then, `0xdead10cc`), and say so with [`Update::Paused`], which
+    /// brings this pause's number back.
+    Pause(u64),
     /// Back in the front after [`Command::Pause`]: the stores open again,
     /// and the sync starts.
     Resume,
@@ -1575,11 +1596,13 @@ async fn run(
     sync.start().await;
 
     let (account, account_commands) = mpsc::unbounded_channel();
+    let lanes = Lanes::default();
     tokio::spawn(account_lane(
         client.clone(),
         account_commands,
         tx.clone(),
         paused.subscribe(),
+        Arc::clone(&lanes.account),
     ));
     let (beside, beside_events) = mpsc::unbounded_channel();
     let sent_about_polls = SentAboutPolls::default();
@@ -1588,6 +1611,7 @@ async fn run(
         tx.clone(),
         Arc::clone(&sent_about_polls),
         paused.subscribe(),
+        Arc::clone(&lanes.beside),
     ));
     let _keeping = EndsWith(tokio::spawn(keep_sections(
         client.clone(),
@@ -1679,7 +1703,16 @@ async fn run(
             }
             command = rx.recv() => {
                 // The UI is gone: shut down.
-                let Some(command) = command else { break Ok(()) };
+                let Some(mut command) = command else { break Ok(()) };
+                if let Command::Pause(number) = command {
+                    // What a lane has begun comes to its end first: its
+                    // stores closed under it, it would fail halfway.
+                    // Nothing new begins there.
+                    session.paused.send_replace(true);
+                    command = lanes
+                        .done(number, PAUSING_LANES, &mut rx, &mut held)
+                        .await;
+                }
                 if holds(*session.paused.borrow(), &command) {
                     held.push_back(command);
                     continue;
@@ -1819,11 +1852,14 @@ fn too_large_to_share(name: &str, len: u64) -> Option<String> {
 
 /// Like [`send_text`], for files: each uploaded, the caption with the
 /// first. None is sent when one is too large ([`SHARED_FILE_LIMIT`]).
+/// `sent` counts those that went, also when a later one fails or the
+/// time is up: the next try is for the rest alone.
 pub async fn send_files(
     client: &Client,
     room_id: &str,
     paths: &[String],
     mut caption: Option<String>,
+    sent: &std::sync::atomic::AtomicU32,
 ) -> Result<()> {
     let room = room_of(client, room_id)?;
     for path in paths {
@@ -1848,6 +1884,7 @@ pub async fn send_files(
         room.send_attachment(file.name.clone(), &file.mime, data, config)
             .await
             .with_context(|| format!("could not send {}", file.name))?;
+        sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
     Ok(())
 }
@@ -2264,7 +2301,7 @@ impl Session {
             }
             // In the loop: what came before is done, what comes after
             // waits for the sync to be stopped (or started) whole.
-            Command::Pause => {
+            Command::Pause(number) => {
                 paused.send_replace(true);
                 // What waits to be sent waits on: the queue writes to the
                 // store with every message. One on its way is not cut off
@@ -2279,7 +2316,7 @@ impl Session {
                 if let Err(error) = client.pause().await {
                     tracing::warn!(%error, "the stores did not close");
                 }
-                let _ = tx.send(Update::Paused);
+                let _ = tx.send(Update::Paused(number));
             }
             Command::Resume => {
                 // The stores first: what waited for the pause to end
@@ -2402,6 +2439,7 @@ impl Session {
                     let _ = tx.send(Update::NotSent {
                         into,
                         text: crate::composed::as_typed(&text, emote),
+                        mentions,
                         why: NO_LONGER_OPEN.to_owned(),
                     });
                     return Ok(());
@@ -2412,7 +2450,7 @@ impl Session {
                     .await
                     .context("could not send the message");
                 if let Err(error) = sent {
-                    give_back(tx, into, &text, emote, &error);
+                    give_back(tx, into, &text, emote, mentions, &error);
                 }
             }
             Command::SendFile {
@@ -2706,7 +2744,7 @@ impl Session {
                 }
                 .await;
                 if let Err(error) = sent {
-                    give_back(tx, into, &text, emote, &error);
+                    give_back(tx, into, &text, emote, mentions, &error);
                 }
             }
             Command::Edit {
@@ -2728,7 +2766,7 @@ impl Session {
                 // The new text comes back as a refused edit's does in the
                 // app's view: into the box, to be put right or copied.
                 if let Err(error) = edited {
-                    give_back(tx, into, &text, emote, &error);
+                    give_back(tx, into, &text, emote, mentions, &error);
                 }
             }
             Command::Delete { event_id } => {
@@ -2989,13 +3027,14 @@ impl Session {
                     if !resumed(&mut paused).await {
                         return;
                     }
-                    if let Some(png) = fetch_avatar(&client, &url).await {
-                        let _ = tx.send(Update::RoomAvatar {
+                    let _ = tx.send(match fetch_avatar(&client, &url).await {
+                        Some(png) => Update::RoomAvatar {
                             room: room_id,
                             url: url.to_string(),
                             png,
-                        });
-                    }
+                        },
+                        None => Update::RoomAvatarMissed { room: room_id },
+                    });
                 });
             }
             Command::OwnAvatar => {
@@ -3006,12 +3045,15 @@ impl Session {
                         return;
                     };
                     let png = match client.account().get_avatar_url().await {
-                        Ok(Some(url)) => fetch_avatar(&client, &url).await.unwrap_or_default(),
-                        Ok(None) => Vec::new(),
-                        // Not known now: what was shown stays.
-                        Err(_) => return,
+                        Ok(Some(url)) => fetch_avatar(&client, &url).await,
+                        Ok(None) => Some(Vec::new()),
+                        Err(_) => None,
                     };
-                    let _ = tx.send(Update::OwnAvatar { user_id, png });
+                    let _ = tx.send(match png {
+                        Some(png) => Update::OwnAvatar { user_id, png },
+                        // Not known now: what was shown stays.
+                        None => Update::OwnAvatarMissed { user_id },
+                    });
                 });
             }
             Command::MarkRead { room: room_id } => {
@@ -3085,16 +3127,79 @@ async fn account_lane(
     mut commands: mpsc::UnboundedReceiver<Command<String>>,
     tx: mpsc::UnboundedSender<Update<String>>,
     mut paused: tokio::sync::watch::Receiver<bool>,
+    turn: Arc<tokio::sync::Semaphore>,
 ) {
     while let Some(command) = commands.recv().await {
-        // Each goes into the store: none starts while paused (one begun
-        // before goes on to its end: the SDK's calls are not cut off
-        // halfway).
-        if !resumed(&mut paused).await {
+        // Each goes into the store: none starts while paused, and one
+        // begun before goes on to its end, which the pause waits for by
+        // the turn ([`Lanes`]).
+        let Some(_turn) = permit_while_running(&turn, &mut paused).await else {
             return;
-        }
+        };
         if let Err(error) = account_command(&client, command, &tx, &paused).await {
             let _ = tx.send(Update::Notice(format!("{error:#}")));
+        }
+    }
+}
+
+/// How long a pause waits for what the lanes have begun: with stopping
+/// the sync and closing the stores after it, less than iOS gives an app
+/// that goes to the background.
+const PAUSING_LANES: Duration = Duration::from_secs(12);
+
+/// The turns of [`account_lane`] and [`beside_lane`]: a lane has its own
+/// while it carries something out, so that a pause can wait for it.
+struct Lanes {
+    account: Arc<tokio::sync::Semaphore>,
+    beside: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for Lanes {
+    fn default() -> Self {
+        let turn = || Arc::new(tokio::sync::Semaphore::new(1));
+        Self {
+            account: turn(),
+            beside: turn(),
+        }
+    }
+}
+
+impl Lanes {
+    /// Wait, `limit` at most, until neither lane has anything under way
+    /// (the app was said to be paused: they begin nothing), and give the
+    /// command to go on with: the pause (the last one's number, if it was
+    /// asked for again), or the `Resume` that came meanwhile: the app is
+    /// in front again, and must not wait for a slow server. Other
+    /// commands that come go to `held`.
+    async fn done(
+        &self,
+        mut number: u64,
+        limit: Duration,
+        commands: &mut mpsc::UnboundedReceiver<Command<String>>,
+        held: &mut std::collections::VecDeque<Command<String>>,
+    ) -> Command<String> {
+        let idle = async {
+            let _ = tokio::join!(self.account.acquire(), self.beside.acquire());
+        };
+        let idle = tokio::time::timeout(limit, idle);
+        tokio::pin!(idle);
+        loop {
+            tokio::select! {
+                biased;
+                done = &mut idle => {
+                    if done.is_err() {
+                        tracing::warn!("pausing while a command is still under way");
+                    }
+                    return Command::Pause(number);
+                }
+                command = commands.recv() => match command {
+                    Some(Command::Pause(again)) => number = again,
+                    Some(Command::Resume) => return Command::Resume,
+                    Some(command) => held.push_back(command),
+                    // The UI is gone: the loop sees it next.
+                    None => return Command::Pause(number),
+                },
+            }
         }
     }
 }
@@ -3808,7 +3913,7 @@ pub struct MessageParts {
 
 impl MessageParts {
     /// `text` is Markdown as typed. Every `@Display Name` that was completed
-    /// from the member list becomes a proper mention: a link in the HTML,
+    /// from the member list ([`crate::mentions`]) becomes a proper mention: a link in the HTML,
     /// the bare name in the plain text, and an entry in `m.mentions` (which
     /// is what makes the other person's client notify them). `emote`:
     /// it says what the sender does (`m.emote`).
@@ -3817,65 +3922,42 @@ impl MessageParts {
         let mut source = String::with_capacity(text.len());
         let mut mentioned: Vec<OwnedUserId> = Vec::new();
 
-        // Longest names first, so "@Amy Winter" is not cut short by "@Amy".
-        let mut by_length: Vec<(String, &Member, OwnedUserId)> = mentions
-            .iter()
-            .filter(|member| !member.name.is_empty())
-            .filter_map(|member| {
-                let user_id = UserId::parse(&member.user_id).ok()?;
-                Some((format!("@{}", member.name), member, user_id))
-            })
-            .collect();
-        by_length.sort_by_key(|(tag, ..)| std::cmp::Reverse(tag.len()));
         // One pass over the text as typed: each name where it stands as a
-        // word. Replacing name after name in the whole text would also
-        // find a short name inside the link just made for a longer one,
-        // or inside an e-mail address.
-        let mut rest = text;
-        let mut before: Option<char> = None;
-        while let Some(c) = rest.chars().next() {
-            let found = (c == '@' && !before.is_some_and(char::is_alphanumeric))
-                .then(|| {
-                    by_length.iter().find(|(tag, ..)| {
-                        rest.strip_prefix(tag.as_str()).is_some_and(|after| {
-                            !after.chars().next().is_some_and(char::is_alphanumeric)
-                        })
-                    })
+        // word, and not in code. Replacing name after name in the whole
+        // text would also find a short name inside the link just made for
+        // a longer one, or inside an e-mail address.
+        let mut done = 0;
+        for (at, member) in crate::mentions::each(text, mentions) {
+            let Ok(user_id) = UserId::parse(&member.user_id) else {
+                continue;
+            };
+            let before = &text[done..at.start];
+            // The name is another person's text: as Markdown it must stay
+            // a name, whatever marks or HTML it holds.
+            let label: String = member
+                .name
+                .chars()
+                .flat_map(|c| {
+                    c.is_ascii_punctuation()
+                        .then_some('\\')
+                        .into_iter()
+                        .chain([c])
                 })
-                .flatten();
-            match found {
-                Some((tag, member, user_id)) => {
-                    // The name is another person's text: as Markdown it
-                    // must stay a name, whatever marks or HTML it holds.
-                    let label: String = member
-                        .name
-                        .chars()
-                        .flat_map(|c| {
-                            c.is_ascii_punctuation()
-                                .then_some('\\')
-                                .into_iter()
-                                .chain([c])
-                        })
-                        .collect();
-                    source.push_str(&format!(
-                        "[{label}](https://matrix.to/#/{})",
-                        in_address(&member.user_id)
-                    ));
-                    plain.push_str(&member.name);
-                    if !mentioned.contains(user_id) {
-                        mentioned.push(user_id.clone());
-                    }
-                    before = tag.chars().last();
-                    rest = &rest[tag.len()..];
-                }
-                None => {
-                    plain.push(c);
-                    source.push(c);
-                    before = Some(c);
-                    rest = &rest[c.len_utf8()..];
-                }
+                .collect();
+            source.push_str(before);
+            source.push_str(&format!(
+                "[{label}](https://matrix.to/#/{})",
+                in_address(&member.user_id)
+            ));
+            plain.push_str(before);
+            plain.push_str(&member.name);
+            if !mentioned.contains(&user_id) {
+                mentioned.push(user_id);
             }
+            done = at.end;
         }
+        plain.push_str(&text[done..]);
+        source.push_str(&text[done..]);
 
         // `None` when the text has no formatting at all: then plain is enough.
         let html = FormattedBody::markdown(&source).map(|formatted| formatted.body);
@@ -4066,12 +4148,13 @@ async fn beside_lane(
     tx: mpsc::UnboundedSender<Update<String>>,
     sent_about_polls: SentAboutPolls,
     mut paused: tokio::sync::watch::Receiver<bool>,
+    turn: Arc<tokio::sync::Semaphore>,
 ) {
     while let Some(event) = events.recv().await {
         // Not while paused, as the account's lane.
-        if !resumed(&mut paused).await {
+        let Some(_turn) = permit_while_running(&turn, &mut paused).await else {
             return;
-        }
+        };
         match event.room.send_raw(&event.event_type, event.content).await {
             // Only what went out takes a poll off the list.
             Ok(_) => lock(&sent_about_polls).extend(event.about),
@@ -4156,11 +4239,13 @@ fn give_back(
     into: Conversation<String>,
     text: &str,
     emote: bool,
+    mentions: Vec<Member>,
     error: &anyhow::Error,
 ) {
     let _ = tx.send(Update::NotSent {
         into,
         text: crate::composed::as_typed(text, emote),
+        mentions,
         why: format!("Not sent: {error:#}."),
     });
 }
@@ -4754,7 +4839,7 @@ async fn load_poll_events(
 /// the app is told it is in front again: opened at once, it would read a
 /// closed store ("the store is closed") and show nothing.
 fn holds(paused: bool, command: &Command<String>) -> bool {
-    paused && !matches!(command, Command::Pause | Command::Resume)
+    paused && !matches!(command, Command::Pause(_) | Command::Resume)
 }
 
 /// Wait while the app is paused ([`Command::Pause`]); false when the
@@ -4786,9 +4871,6 @@ async fn permit_while_running<'a>(
     }
 }
 
-/// Do `work`, which goes into the store, in a task of its own once the
-/// app is not paused ([`resumed`]); never, when the account is gone
-/// first.
 /// Do `work` unless the app is paused before it is done (then it is
 /// dropped, and none is the answer). The account gone, it is done.
 async fn unless_paused<T>(
@@ -4806,6 +4888,9 @@ async fn unless_paused<T>(
     }
 }
 
+/// Do `work`, which goes into the store, in a task of its own once the
+/// app is not paused ([`resumed`]); never, when the account is gone
+/// first.
 fn spawn_resumed(
     mut paused: tokio::sync::watch::Receiver<bool>,
     work: impl Future<Output = ()> + Send + 'static,
@@ -5435,7 +5520,7 @@ mod tests {
         assert!(holds(true, &open));
         assert!(holds(true, &Command::Close));
         assert!(!holds(true, &Command::Resume));
-        assert!(!holds(true, &Command::Pause));
+        assert!(!holds(true, &Command::Pause(1)));
         assert!(!holds(false, &open));
     }
 
@@ -5753,6 +5838,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_pause_waits_for_what_a_lane_has_begun_but_not_for_ever() {
+        use super::{Command, Lanes};
+        use std::time::Duration;
+        use tokio::sync::mpsc;
+        let long = Duration::from_secs(60);
+        let lanes = Lanes::default();
+        let (commands, mut rx) = mpsc::unbounded_channel::<Command<String>>();
+        let mut held = std::collections::VecDeque::new();
+        // Nothing under way: at once.
+        let next = lanes.done(1, long, &mut rx, &mut held).await;
+        assert!(matches!(next, Command::Pause(1)));
+
+        // A command under way: only once it is done; what comes
+        // meanwhile waits, and a pause asked for again is the one answered.
+        let turn = lanes.account.clone().acquire_owned().await.unwrap();
+        commands.send(Command::Close).unwrap();
+        commands.send(Command::Pause(3)).unwrap();
+        let done = async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            drop(turn);
+        };
+        let begun = std::time::Instant::now();
+        let (next, ()) = tokio::join!(lanes.done(2, long, &mut rx, &mut held), done);
+        assert!(matches!(next, Command::Pause(3)));
+        assert!(begun.elapsed() >= Duration::from_millis(30));
+        assert!(matches!(held.pop_front(), Some(Command::Close)));
+
+        // It takes too long: the pause goes on.
+        let _turn = lanes.beside.clone().acquire_owned().await.unwrap();
+        let short = Duration::from_millis(10);
+        let next = lanes.done(4, short, &mut rx, &mut held).await;
+        assert!(matches!(next, Command::Pause(4)));
+        // The app in front again: no pause, and no waiting.
+        commands.send(Command::Resume).unwrap();
+        let next = lanes.done(5, long, &mut rx, &mut held).await;
+        assert!(matches!(next, Command::Resume));
+    }
+
+    #[tokio::test]
     async fn a_download_that_waited_for_its_turn_does_not_start_while_paused() {
         use super::permit_while_running;
         use std::sync::Arc;
@@ -5893,16 +6017,19 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let error = anyhow::anyhow!("the room is not joined").context("could not edit the message");
         let into = Conversation::new("!a".to_owned(), Some("$root".to_owned()));
-        give_back(&tx, into.clone(), "waves", true, &error);
+        let named = vec![member("@amy:x", "Amy")];
+        give_back(&tx, into.clone(), "waves", true, named.clone(), &error);
         let Ok(Update::NotSent {
             into: back,
             text,
+            mentions,
             why,
         }) = rx.try_recv()
         else {
             panic!("nothing came back");
         };
         assert_eq!(back, into);
+        assert_eq!(mentions, named);
         assert_eq!(text, "/me waves");
         assert_eq!(
             why,

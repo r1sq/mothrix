@@ -242,8 +242,8 @@ export class Composer {
       // Who the draft mentions is not who the edit does.
       if (!this.wasEditing) {
         this.draftMentioned = this.mentioned;
-        this.mentioned = [];
       }
+      this.mentioned = [...mode.edit.mentions];
       this.wasEditing = true;
       // As Rust says it is typed (an emote with its "/me"), so that it
       // goes out as what it was.
@@ -438,7 +438,9 @@ export class Composer {
     const inserted = `@${member.name} `;
     const after = told.start + inserted.length;
     this.give(told.text.slice(0, told.start) + inserted + told.text.slice(told.cursor), [after, after]);
-    if (!this.mentioned.some((other) => other.user_id === member.user_id)) this.mentioned.push(member);
+    // Also one picked before: of several people of one name Rust takes
+    // the one picked last.
+    this.mentioned.push(member);
   }
 
   /** The emoji page, for an emoji to put in at the selection. */
@@ -468,6 +470,7 @@ export class Composer {
     const mine = (back: Unsent) => back.room === this.room && back.thread === this.thread;
     if (!all.some(mine)) return all;
     const texts = all.filter(mine).map((back) => back.text);
+    this.mentioned.push(...all.filter(mine).flatMap((back) => back.mentions));
     this.withWidget((widget) => {
       const typed = this.now();
       widget.select(typed.length, typed.length);

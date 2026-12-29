@@ -7,7 +7,7 @@
 
 import { Clipboard, computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { AlertDialog, Input, Switch } from "nsh/base";
-import { accounts, act, apply, ask, editHistory, emojiGroups, favourites, forwardTargets, foundEmoji, place, rooms, type Room } from "./bridge";
+import { accounts, act, apply, ask, editHistory, emojiGroups, favourites, forwardTargets, foundEmoji, place, pollMade, rooms, type Room } from "./bridge";
 import { clock, day } from "./format";
 import { Page } from "./Page";
 import { Group, Row } from "./Settings";
@@ -213,11 +213,22 @@ export function PollPage(props: { onDone: () => void }) {
   // Where the poll was begun: it goes there, or nowhere (another chat, or
   // the room instead of its thread, may be shown by the time it is sent).
   const begunIn = untracked(place);
+  // Rust says whether it is one: until then the page stays, with all
+  // that was typed (and Create pressed twice makes one poll).
+  let asking = false;
+  const problem = signal("");
   const create = () => {
-    const filled = texts.map((answer) => answer.trim()).filter(Boolean);
-    act("create_poll", { question: question().trim(), answers: filled, multiple: multiple(), hidden: hidden() }, begunIn);
-    props.onDone();
+    if (asking) return;
+    asking = true;
+    problem.set("");
+    ask("create_poll", { question: question(), answers: texts, multiple: multiple(), hidden: hidden() }, "", begunIn);
   };
+  effect(() => {
+    const made = pollMade();
+    if (!made || !asking) return;
+    asking = false;
+    untracked(() => (made.problem === null ? props.onDone() : problem.set(made.problem)));
+  });
   const toggle = (label: string, value: () => boolean, set: (v: boolean) => void, last: boolean) => (
     <Row label={label} last={last}>
       <Switch
@@ -243,6 +254,7 @@ export function PollPage(props: { onDone: () => void }) {
     >
       <Scroll class="flex-1 bg-background" contentClass="pb-12" keyboardDismissMode="interactive">
         <View class="gap-2 px-4 pt-4">
+          {() => (problem() ? <Text class="px-1 text-[15px] text-destructive">{problem()}</Text> : null)}
           <Text class="px-1 text-[13px] text-muted-foreground">QUESTION</Text>
           <Input class={field} placeholder="What do you ask?" onChange={({ value }: { value: string }) => question.set(value)} />
           <Text class="px-1 pt-3 text-[13px] text-muted-foreground">ANSWERS</Text>

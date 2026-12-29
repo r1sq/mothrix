@@ -121,12 +121,12 @@ async fn paused_once_every_account_stopped_syncing_and_resumed_only_after() {
     assert!(home.sent().is_empty());
 
     accounts.pause();
-    assert_eq!(home.sent(), ["Pause"]);
-    assert_eq!(work.sent(), ["Pause"]);
-    home.updates.send(Update::Paused).unwrap();
+    assert_eq!(home.sent(), ["Pause(1)"]);
+    assert_eq!(work.sent(), ["Pause(1)"]);
+    home.updates.send(Update::Paused(1)).unwrap();
     pump(&mut accounts, &mut app).await;
     assert!(!accounts.paused(), "work still syncs");
-    work.updates.send(Update::Paused).unwrap();
+    work.updates.send(Update::Paused(1)).unwrap();
     pump(&mut accounts, &mut app).await;
     assert!(accounts.paused());
 
@@ -135,13 +135,13 @@ async fn paused_once_every_account_stopped_syncing_and_resumed_only_after() {
     assert_eq!(home.sent(), ["Resume"]);
     assert_eq!(work.sent(), ["Resume"]);
     // A late word of an earlier pause makes no new one.
-    home.updates.send(Update::Paused).unwrap();
+    home.updates.send(Update::Paused(1)).unwrap();
     pump(&mut accounts, &mut app).await;
     assert!(!accounts.paused());
 
     // An account signed out while pausing is not waited for.
     accounts.pause();
-    home.updates.send(Update::Paused).unwrap();
+    home.updates.send(Update::Paused(2)).unwrap();
     pump(&mut accounts, &mut app).await;
     accounts.sign_out(&mut app, 1);
     assert!(accounts.paused());
@@ -151,8 +151,8 @@ async fn paused_once_every_account_stopped_syncing_and_resumed_only_after() {
 async fn a_pause_while_paused_waits_for_the_stores_to_close_again() {
     let (mut accounts, mut app, mut home, mut work) = two_accounts();
     accounts.pause();
-    home.updates.send(Update::Paused).unwrap();
-    work.updates.send(Update::Paused).unwrap();
+    home.updates.send(Update::Paused(1)).unwrap();
+    work.updates.send(Update::Paused(1)).unwrap();
     pump(&mut accounts, &mut app).await;
     assert!(accounts.paused());
     assert!(accounts.pausing());
@@ -162,15 +162,32 @@ async fn a_pause_while_paused_waits_for_the_stores_to_close_again() {
     // A notification's answer opened a store meanwhile: the app pauses
     // again, and that pause waits for every account's word anew.
     accounts.pause();
-    assert_eq!(home.sent(), ["Pause"]);
+    assert_eq!(home.sent(), ["Pause(2)"]);
     assert!(!accounts.paused());
-    home.updates.send(Update::Paused).unwrap();
-    work.updates.send(Update::Paused).unwrap();
+    home.updates.send(Update::Paused(2)).unwrap();
+    work.updates.send(Update::Paused(2)).unwrap();
     pump(&mut accounts, &mut app).await;
     assert!(accounts.paused());
 
     accounts.resume();
     assert!(!accounts.pausing());
+}
+
+#[tokio::test]
+async fn the_late_answer_to_an_earlier_pause_does_not_count_for_the_next() {
+    let (mut accounts, mut app, home, work) = two_accounts();
+    // Away, back and away again before the first pause was done.
+    accounts.pause();
+    accounts.resume();
+    accounts.pause();
+    home.updates.send(Update::Paused(1)).unwrap();
+    work.updates.send(Update::Paused(1)).unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert!(!accounts.paused(), "the stores open again before pause 2");
+    home.updates.send(Update::Paused(2)).unwrap();
+    work.updates.send(Update::Paused(2)).unwrap();
+    pump(&mut accounts, &mut app).await;
+    assert!(accounts.paused());
 }
 
 #[tokio::test]
@@ -941,6 +958,7 @@ async fn sections_that_cannot_be_read_are_said_once_and_what_is_written_names_it
         .send(Update::NotSent {
             into: Conversation::new("!b".to_owned(), None),
             text: "hello".into(),
+            mentions: Vec::new(),
             why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         })
         .unwrap();

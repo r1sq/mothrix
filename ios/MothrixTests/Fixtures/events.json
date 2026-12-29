@@ -248,6 +248,7 @@
         "key": "k1",
         "kind": "Text",
         "link": "https://example.org",
+        "mentions": [],
         "pending": false,
         "pinned": false,
         "preview_link": null,
@@ -323,6 +324,7 @@
         "key": "k2",
         "kind": "Text",
         "link": null,
+        "mentions": [],
         "pending": false,
         "pinned": false,
         "preview_link": null,
@@ -394,6 +396,7 @@
         "key": "k3",
         "kind": "Media",
         "link": null,
+        "mentions": [],
         "pending": false,
         "pinned": false,
         "preview_link": null,
@@ -476,6 +479,7 @@
           }
         },
         "link": null,
+        "mentions": [],
         "pending": false,
         "pinned": false,
         "preview_link": null,
@@ -533,6 +537,7 @@
         "key": "k5",
         "kind": "DateDivider",
         "link": null,
+        "mentions": [],
         "pending": false,
         "pinned": false,
         "preview_link": null,
@@ -590,6 +595,7 @@
         "key": "k6",
         "kind": "Redacted",
         "link": null,
+        "mentions": [],
         "pending": false,
         "pinned": false,
         "preview_link": null,
@@ -1566,16 +1572,28 @@
     "type": "media_kept"
   },
   {
+    "mentions": [
+      {
+        "name": "Amy",
+        "user_id": "@amy:x"
+      }
+    ],
     "room": "!a",
-    "text": "written in a thread",
+    "text": "written in a thread, @Amy",
     "thread": "$1",
     "type": "not_sent"
   },
   {
+    "mentions": [],
     "room": "work/!b",
     "text": "written in a room",
     "thread": null,
     "type": "not_sent"
+  },
+  {
+    "asked": 14,
+    "problem": "A poll needs a question and at least two answers.",
+    "type": "poll_made"
   },
   {
     "emoji": [

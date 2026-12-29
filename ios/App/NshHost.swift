@@ -66,6 +66,10 @@ final class NshBridge {
         view.handle("voiceStart") { [weak self, weak store] _, reply in
             guard let self, let store else { return reply.resolve(false) }
             self.voiceStartedIn = store.conversation
+            // A call, say: the bar says so, and stops counting.
+            self.recorder.whenStopped = { [weak self] seconds in
+                self?.forward("{\"type\":\"voice_stopped\",\"seconds\":\(Int(seconds))}")
+            }
             self.recorder.start()
             self.whenRecording(tries: 600) { started in
                 if !started {
@@ -81,8 +85,12 @@ final class NshBridge {
             }
         }
         view.handle("voiceSend") { [weak self, weak store] _, reply in
-            if let self, let store, let voice = self.recorder.finish() {
-                store.sendVoice(voice.url, durationMs: voice.durationMs, waveform: voice.waveform, in: self.voiceStartedIn)
+            if let self, let store {
+                if let voice = self.recorder.finish() {
+                    store.sendVoice(voice.url, durationMs: voice.durationMs, waveform: voice.waveform, in: self.voiceStartedIn)
+                } else {
+                    store.tell("Not sent: the voice message is too short.")
+                }
             }
             reply.resolve()
         }

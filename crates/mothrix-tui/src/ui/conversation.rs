@@ -523,19 +523,20 @@ fn rows(items: &[Item], options: &Options, collapsible: &mut HashSet<String>) ->
                         last.line.spans.push(Span::styled("  ⋯", dim));
                     }
                 }
-                // On a row of its own: at the end of a long line it
-                // would be cut off, and it is what must be read.
-                if !item.warning.is_empty() {
-                    body.push(Row::of(
-                        item,
-                        Line::from(Span::styled(
-                            format!("  ⚠ {}", item.warning),
-                            Style::new().fg(theme.error),
-                        )),
-                    ));
-                }
                 lines.extend(body);
             }
+        }
+        // On a row of its own: at the end of a long line it would be cut
+        // off, and it is what must be read. Of a poll as of any message.
+        let stands_in = matches!(item.kind, ItemKind::Redacted | ItemKind::Undecryptable);
+        if !item.warning.is_empty() && !stands_in {
+            lines.push(Row::of(
+                item,
+                Line::from(Span::styled(
+                    format!("  ⚠ {}", item.warning),
+                    Style::new().fg(theme.error),
+                )),
+            ));
         }
 
         if item.image {
@@ -1229,8 +1230,9 @@ mod tests {
                 .collect(),
             ..Poll::default()
         });
-        let (text, layout) = laid_out(&[item], 40, |_| {});
+        let (text, layout) = laid_out(&[item.clone()], 40, |_| {});
         assert!(text.iter().any(|line| line.contains("Lunch?")), "{text:?}");
+        assert!(!text.iter().any(|line| line.contains('⚠')), "{text:?}");
         let votes: Vec<&str> = layout
             .rows
             .iter()
@@ -1240,6 +1242,10 @@ mod tests {
             })
             .collect();
         assert_eq!(votes, ["pizza", "soup"]);
+        // One that came unencrypted says so, as a message does.
+        item.warning = "not encrypted".into();
+        let (text, _) = laid_out(&[item], 40, |_| {});
+        assert!(text.contains(&"  ⚠ not encrypted".to_owned()), "{text:?}");
     }
 
     #[test]

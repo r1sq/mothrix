@@ -3631,9 +3631,13 @@ fn room_info_content(frame: &mut Frame, app: &mut App, inner: Rect, info: &RoomI
     match &info.mode {
         InfoMode::Input(what, input) => {
             let label = match what {
-                InfoInput::Invite => " Invite (@name:server): ",
-                InfoInput::Name => " Room name: ",
-                InfoInput::Topic => " Topic: ",
+                InfoInput::Invite => " Invite (@name:server): ".to_owned(),
+                InfoInput::Name => " Room name: ".to_owned(),
+                // Its other lines are not in the field: they stay.
+                InfoInput::Topic => match details.topic.lines().count() {
+                    0 | 1 => " Topic: ".to_owned(),
+                    count => format!(" Topic (line 1 of {count}, empty: no topic): "),
+                },
             };
             let (shown, column) = input.view(width.saturating_sub(label.width() + 1));
             frame.set_cursor_position((note.x + label.width() as u16 + column, note.y));

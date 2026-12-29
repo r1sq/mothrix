@@ -360,10 +360,8 @@ impl App {
                                 room: key,
                                 name: typed,
                             }),
-                            InfoInput::Topic => Some(Command::SetTopic {
-                                room: key,
-                                topic: typed,
-                            }),
+                            InfoInput::Topic => topic_changed(&details.topic, typed)
+                                .map(|topic| Command::SetTopic { room: key, topic }),
                         };
                         commands.extend(command);
                         info.mode = InfoMode::List;
@@ -489,6 +487,22 @@ impl App {
             },
         }
     }
+}
+
+/// The room's topic once its first line, all the dialog's field holds,
+/// was made `typed`: the other lines stay. Emptied, there is no topic at
+/// all. None where nothing changed: nobody is to be told of that.
+fn topic_changed(topic: &str, typed: String) -> Option<String> {
+    let (first, rest) = topic
+        .split_once('\n')
+        .map_or((topic, None), |(first, rest)| (first, Some(rest)));
+    if typed == first.trim() {
+        return None;
+    }
+    Some(match rest {
+        Some(rest) if !typed.is_empty() => format!("{typed}\n{rest}"),
+        _ => typed,
+    })
 }
 
 #[cfg(test)]
@@ -758,5 +772,30 @@ mod tests {
             ),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn a_topic_keeps_the_lines_its_field_does_not_show() {
+        let topic = "Lunch, dayly\nBe kind\nhttps://x.org";
+        let mut app = open(true);
+        app.tell(Update::RoomDetails(RoomDetails {
+            topic: topic.into(),
+            ..details(true)
+        }));
+        // Only looked at: nothing is sent.
+        app.on_event(key(KeyCode::Char('t')));
+        assert!(app.on_event(key(KeyCode::Enter)).is_empty());
+        app.on_event(key(KeyCode::Char('t')));
+        type_text(&mut app, "!");
+        let commands = app.on_event(key(KeyCode::Enter));
+        assert!(
+            matches!(&commands[..], [Command::SetTopic { topic, .. }]
+                if topic == "Lunch, dayly!\nBe kind\nhttps://x.org"),
+            "{commands:?}"
+        );
+        assert_eq!(topic_changed("One", String::new()), Some(String::new()));
+        assert_eq!(topic_changed(topic, String::new()), Some(String::new()));
+        assert_eq!(topic_changed("", "New".into()), Some("New".into()));
+        assert_eq!(topic_changed("", String::new()), None);
     }
 }

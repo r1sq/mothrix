@@ -3264,6 +3264,7 @@ dependencies = [
  "matrix-sdk-ui",
  "mime",
  "mime_guess",
+ "pulldown-cmark",
  "rpassword",
  "serde",
  "serde_json",

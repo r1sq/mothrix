@@ -56,7 +56,8 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   reveal: ["event_id"],
   media: ["asked", "event_id", "path"],
   media_kept: ["asked", "event_id", "path", "name"],
-  not_sent: ["room", "thread", "text"],
+  not_sent: ["room", "thread", "text", "mentions"],
+  poll_made: ["asked", "problem"],
   checked: ["asked", "text", "marks"],
   edit_history: ["asked", "event_id", "versions"],
   formatted: ["asked", "text", "start", "end"],
@@ -76,12 +77,13 @@ const FIELDS: { [K in Event["type"]]: Exclude<keyof Extract<Event, { type: K }>,
   reminder_alarms: ["alarms"],
   release: ["version", "page", "installable", "step", "error", "installed", "say"],
   raise: [],
+  voice_stopped: ["seconds"],
   about: ["version", "source"],
 };
 
-/** The desktop engine's own events: not among mothrix-ffi's samples
- * (crates/mothrix-gui tests their lines). */
-const ENGINE_ONLY = ["release", "raise", "about"];
+/** The desktop engine's own events, and the iPhone host's (the last): not
+ * among mothrix-ffi's samples (crates/mothrix-gui tests the engine's lines). */
+const ENGINE_ONLY = ["release", "raise", "about", "voice_stopped"];
 
 /** What the screens read of the snapshot and of what is inside events:
  * each must be there (Rust may send more). */
@@ -90,7 +92,7 @@ const SNAPSHOT: (keyof Snapshot)[] = [
   "link_previews", "settings", "verify", "sign_in", "problems", "favourites", "emoji", "formats", "draft", "reminders_due",
 ];
 const MESSAGE: (keyof Message)[] = [
-  "key", "event_id", "sender_id", "sender_name", "sender_color", "ts_ms", "kind", "body", "copy", "as_typed", "code",
+  "key", "event_id", "sender_id", "sender_name", "sender_color", "ts_ms", "kind", "body", "copy", "as_typed", "mentions", "code",
   "link", "preview_link", "continues", "voice", "blocks", "caption", "image", "is_own", "edited", "warning",
   "pending", "failed", "pinned", "reactions", "reply", "reply_to", "read_by", "read_by_line", "thread",
   "thread_line", "stand_in", "can",
@@ -130,6 +132,7 @@ const QUESTION_OF: Partial<Record<Event["type"], Asking>> = {
   remind_choices: "remind_choices",
   remind_at: "remind_at",
   reminders: "list_reminders",
+  poll_made: "create_poll",
   formatted: "format",
   checked: "check",
   mentions: "mention",
@@ -376,6 +379,12 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
     changed: ["notice"],
     check: (after) => expect(after.notice).toBe(`Not sent: ${event.text}`),
   }),
+  poll_made: {
+    from: asking("create_poll", 14),
+    changed: ["pollMade"],
+    check: (after) =>
+      expect(after.pollMade).toEqual({ problem: "A poll needs a question and at least two answers." }),
+  },
   checked: {
     from: asking("check", 2, BOX),
     changed: ["checked"],
@@ -527,6 +536,7 @@ const DOES: Record<Event["type"], Does | ((event: any) => Does) | null> = {
   notify: { changed: [], effects: [{ type: "notify", room: "work/!b", title: "Standup", body: "Amy: Lunch?" }] },
   // The engine's: below.
   release: null,
+  voice_stopped: null,
   raise: null,
   about: null,
 };
@@ -548,9 +558,9 @@ test("each sample event does to the state what it says, and nothing else", () =>
 test("a message given back goes into the box of its conversation where that is shown", () => {
   const before = afterSnapshot();
   const thread = step({ ...before, openThread: "$1" }, sample("not_sent", 0));
-  expect(thread.state.unsent).toEqual([{ room: "!a", thread: "$1", text: "written in a thread" }]);
+  expect(thread.state.unsent).toEqual([{ room: "!a", thread: "$1", text: "written in a thread, @Amy", mentions: [{ user_id: "@amy:x", name: "Amy" }] }]);
   const room = step({ ...before, openRoom: "work/!b" }, sample("not_sent", 1));
-  expect(room.state.unsent).toEqual([{ room: "work/!b", thread: null, text: "written in a room" }]);
+  expect(room.state.unsent).toEqual([{ room: "work/!b", thread: null, text: "written in a room", mentions: [] }]);
   // The room's box stays under a thread opened over it.
   const under = step({ ...before, openRoom: "work/!b", openThread: "$t" }, sample("not_sent", 1));
   expect(under.changed).toEqual(["unsent"]);
@@ -647,8 +657,8 @@ test("what the screens are done with goes through the reducer too", () => {
   expect(step(before, { type: "revealed", event_id: "$0" }).changed).toEqual([]);
   // Taken back by the box of its conversation: the others' stay.
   const unsent = [
-    { room: "!a", thread: null, text: "room" },
-    { room: "!a", thread: "$1", text: "thread" },
+    { room: "!a", thread: null, text: "room", mentions: [] },
+    { room: "!a", thread: "$1", text: "thread", mentions: [] },
   ];
   const taken = step({ ...before, unsent }, { type: "taken_back", room: "!a", thread: null });
   expect(taken.state.unsent.map((back) => back.text)).toEqual(["thread"]);

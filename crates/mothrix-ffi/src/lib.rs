@@ -87,8 +87,9 @@ static ONE_CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const TURN: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// How long [`Mothrix::pause`] waits for the accounts: iOS gives an app
-/// going to the background some seconds, not more.
-const PAUSING: std::time::Duration = std::time::Duration::from_secs(10);
+/// going to the background about half a minute, and a command that was
+/// begun may take some seconds of it (core's `PAUSING_LANES`).
+const PAUSING: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The share extension's turn: a file takes its time to go up, but not
 /// for ever either. Its process is its own, so no app waits for it.
@@ -506,36 +507,46 @@ pub fn store_passphrase(passphrase: String) {
     mothrix_core::store_key::give(passphrase);
 }
 
+/// What came of [`share`].
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Shared {
+    /// How many of the files went, the first ones, with the text (their
+    /// caption) if there is one: not to be sent again.
+    pub sent: u32,
+    /// Why not all went; none when all is done.
+    pub problem: Option<String>,
+}
+
 /// For the share extension: send `text` (if any) and the files at `files`
 /// (the text as their caption when there are files) into the room with the
 /// key `room`.
 #[uniffi::export]
-pub fn share(
-    folder: String,
-    room: String,
-    text: Option<String>,
-    files: Vec<String>,
-) -> Result<(), MothrixError> {
+pub fn share(folder: String, room: String, text: Option<String>, files: Vec<String>) -> Shared {
     let _alone = one_client();
+    let sent = std::sync::atomic::AtomicU32::new(0);
     let room = RoomKey::from(room.as_str());
-    let runtime = start(Path::new(&folder), "share")?;
-    let done: anyhow::Result<()> = runtime.block_on(within(SHARING, async {
-        let (profile, room_id) =
-            accounts::split_by_profile(&matrix::account::signed_in_profiles(), &room);
-        let client = signed_in(&profile).await?;
-        let text = text.filter(|text| !text.trim().is_empty());
-        if files.is_empty() {
-            if let Some(text) = text {
-                // Shared from another app: as it is, a slash in front
-                // too.
-                matrix::send_text(&client, room_id, &text, false, None).await?;
+    let done = start(Path::new(&folder), "share").and_then(|runtime| {
+        runtime.block_on(within(SHARING, async {
+            let (profile, room_id) =
+                accounts::split_by_profile(&matrix::account::signed_in_profiles(), &room);
+            let client = signed_in(&profile).await?;
+            let text = text.filter(|text| !text.trim().is_empty());
+            if files.is_empty() {
+                if let Some(text) = text {
+                    // Shared from another app: as it is, a slash in front
+                    // too.
+                    matrix::send_text(&client, room_id, &text, false, None).await?;
+                }
+            } else {
+                matrix::send_files(&client, room_id, &files, text, &sent).await?;
             }
-        } else {
-            matrix::send_files(&client, room_id, &files, text).await?;
-        }
-        Ok(())
-    }));
-    Ok(done?)
+            Ok(())
+        }))
+    });
+    Shared {
+        sent: sent.into_inner(),
+        problem: done.err().map(|error| format!("{error:#}")),
+    }
 }
 
 async fn signed_in(profile: &str) -> anyhow::Result<matrix_sdk::Client> {
@@ -643,6 +654,116 @@ enum Request {
         until: std::time::Instant,
         done: std::sync::mpsc::Sender<anyhow::Result<()>>,
     },
+    /// An answer begun with [`Request::Respond`] is over, however it went.
+    Responded,
+}
+
+/// A notification's action that waits to be carried out.
+struct Respond {
+    room: RoomKey,
+    text: Option<String>,
+    thread: Option<String>,
+    until: std::time::Instant,
+    done: std::sync::mpsc::Sender<anyhow::Result<()>>,
+}
+
+/// Notifications' actions through the running app, and the pause: they
+/// use the stores a pause closes. So a pause waits for those under way
+/// (each has its limit, [`TURN`]), and one that comes while the accounts
+/// are still pausing waits for that to be done, then opens the stores.
+#[derive(Default)]
+struct Responding {
+    waiting: Vec<Respond>,
+    under_way: usize,
+    /// A pause asked for while answers were under way.
+    pause: bool,
+    /// Whether the accounts are paused, for the answers' tasks: told
+    /// before the accounts are.
+    paused: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Responding {
+    /// The app goes to the background.
+    fn pause(&mut self) {
+        self.pause = true;
+    }
+
+    /// The app is in front.
+    fn resume(&mut self) {
+        self.pause = false;
+        self.paused
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the accounts are to pause now; said once for each pause.
+    fn pauses(&mut self) -> bool {
+        let now = self.pause && self.under_way == 0;
+        if now {
+            self.pause = false;
+            self.paused.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        now
+    }
+
+    /// The answers that can begin, counted as under way from now on.
+    /// None while the accounts are closing their stores.
+    fn begin(&mut self, accounts_pausing: bool) -> Vec<Respond> {
+        if accounts_pausing {
+            return Vec::new();
+        }
+        self.under_way += self.waiting.len();
+        std::mem::take(&mut self.waiting)
+    }
+
+    fn ended(&mut self) {
+        self.under_way = self.under_way.saturating_sub(1);
+    }
+}
+
+/// Says that an answer is over when it goes, also by a panic: a pause
+/// waits for it.
+struct Responded(Requests);
+
+impl Drop for Responded {
+    fn drop(&mut self) {
+        self.0.ask(Request::Responded);
+    }
+}
+
+/// Carry out a notification's action with a running account's client.
+async fn respond_with(
+    client: matrix_sdk::Client,
+    room_id: String,
+    respond: Respond,
+    paused: Arc<std::sync::atomic::AtomicBool>,
+    _responded: Responded,
+) {
+    let is_paused = || paused.load(std::sync::atomic::Ordering::SeqCst);
+    // Paused, the stores are closed: they open for the answer, and the
+    // app pauses again after it.
+    if is_paused() {
+        if let Err(error) = client.resume().await {
+            tracing::warn!(%error, "the stores did not open for the answer");
+        }
+        // What waits in the send queue waits on.
+        client.send_queue().set_enabled(false).await;
+        // The app came to the front meanwhile: its `Resume` may have
+        // turned the queue on before this turned it off. (One that comes
+        // after this look turns it on after it.)
+        if !is_paused() {
+            client.send_queue().set_enabled(true).await;
+        }
+    }
+    // Within the time `respond` has left: who asked waits for this, with
+    // iOS counting.
+    let left = respond
+        .until
+        .saturating_duration_since(std::time::Instant::now());
+    let answered = within(
+        left,
+        answer_in(&client, &room_id, respond.text, respond.thread),
+    );
+    let _ = respond.done.send(answered.await);
 }
 
 /// Who waits for the accounts to stop syncing ([`Mothrix::pause`], each
@@ -818,11 +939,37 @@ async fn run(
         load_spelling(config.prefs.dictionaries(), &requests);
     }
     let mut pausing = Pausing::default();
+    let mut responding = Responding::default();
     // Sign-ins and removals under way: they work on the stores too.
     let mut busy = 0usize;
     let mut grammar = GrammarClient::default();
     loop {
-        if !pausing.is_empty() && accounts.paused() && busy == 0 {
+        if responding.pauses() {
+            accounts.pause();
+        }
+        for respond in responding.begin(accounts.pausing() && !accounts.paused()) {
+            // Dropped at the end of the task, or here where there is none.
+            let responded = Responded(requests.clone());
+            match accounts.client_of(&respond.room) {
+                // In a task: the server may take its time.
+                Some((client, room_id)) => {
+                    let paused = Arc::clone(&responding.paused);
+                    tokio::spawn(respond_with(
+                        client.clone(),
+                        room_id.to_owned(),
+                        respond,
+                        paused,
+                        responded,
+                    ));
+                }
+                None => {
+                    let _ = respond
+                        .done
+                        .send(Err(anyhow::anyhow!("the room's account is not signed in")));
+                }
+            }
+        }
+        if !pausing.is_empty() && !responding.pause && accounts.paused() && busy == 0 {
             tracing::info!("paused: no account syncs");
             pausing.answer();
         }
@@ -848,6 +995,7 @@ async fn run(
         }
         // Sections changed here go to the accounts that keep them.
         accounts.sync_sections(&mut view);
+        view.retry_avatars();
         let later = view.take_commands();
         send_all(&mut accounts, &view, later);
         // Reminders that came due are said, once each. This and the
@@ -860,10 +1008,15 @@ async fn run(
         // A chat read a moment ago leaves the unread ones when its time
         // is up: the list is told again then.
         let lingering = view.lingering_until();
-        let reminder_wait = view.reminder_wait();
+        // A reminder due, or a picture to ask for again: the round after
+        // the wait does it.
+        let wake = view
+            .reminder_wait()
+            .into_iter()
+            .chain(view.avatars_wait())
+            .min();
         tokio::select! {
-            () = tokio::time::sleep(reminder_wait.unwrap_or_default()),
-                if reminder_wait.is_some() => {}
+            () = tokio::time::sleep(wake.unwrap_or_default()), if wake.is_some() => {}
             Some((id, update)) = accounts.updates.recv() => accounts.deliver(&mut view, id, update),
             () = tokio::time::sleep_until(
                 lingering.map_or_else(tokio::time::Instant::now, Into::into)
@@ -881,6 +1034,7 @@ async fn run(
                     Request::Focus(focused) => {
                         tracing::info!(focused, "the app is in the front, or not");
                         if focused {
+                            responding.resume();
                             accounts.resume();
                             // Whoever still waits for the pause waits
                             // for nothing now: the accounts sync again,
@@ -892,7 +1046,7 @@ async fn run(
                     }
                     Request::Pause(done) => {
                         tracing::info!("the app goes to the background: pausing");
-                        accounts.pause();
+                        responding.pause();
                         pausing.wait(done);
                         Vec::new()
                     }
@@ -922,34 +1076,11 @@ async fn run(
                         Vec::new()
                     }
                     Request::Respond { room, text, thread, until, done } => {
-                        let paused = accounts.pausing();
-                        match accounts.client_of(&room) {
-                            // In a task: the server may take its time.
-                            Some((client, room_id)) => {
-                                tokio::spawn(async move {
-                                    // Paused, the stores are closed: they
-                                    // open for the answer (what waits in
-                                    // the send queue waits on), and the
-                                    // app pauses again after it.
-                                    if paused {
-                                        if let Err(error) = client.resume().await {
-                                            tracing::warn!(%error, "the stores did not open for the answer");
-                                        }
-                                        client.send_queue().set_enabled(false).await;
-                                    }
-                                    // Within the time `respond` has left: who
-                                    // asked waits for this, with iOS counting.
-                                    let left = until.saturating_duration_since(std::time::Instant::now());
-                                    let answered = within(left, answer_in(&client, &room_id, text, thread));
-                                    let _ = done.send(answered.await);
-                                });
-                            }
-                            None => {
-                                let _ = done.send(Err(anyhow::anyhow!(
-                                    "the room's account is not signed in"
-                                )));
-                            }
-                        }
+                        responding.waiting.push(Respond { room, text, thread, until, done });
+                        Vec::new()
+                    }
+                    Request::Responded => {
+                        responding.ended();
                         Vec::new()
                     }
                 };
@@ -1272,6 +1403,47 @@ mod tests {
         pausing.answer();
         assert_eq!(paused.recv_timeout(Duration::from_millis(10)), Ok(()));
         assert!(pausing.is_empty());
+    }
+
+    #[test]
+    fn a_pause_waits_for_the_answers_under_way_and_an_answer_for_the_pause() {
+        let answer = || {
+            let (done, _) = std::sync::mpsc::channel();
+            Respond {
+                room: RoomKey::from("!a:x"),
+                text: None,
+                thread: None,
+                until: std::time::Instant::now(),
+                done,
+            }
+        };
+        let paused =
+            |responding: &Responding| responding.paused.load(std::sync::atomic::Ordering::SeqCst);
+        let mut responding = Responding::default();
+        responding.pause();
+        assert!(responding.pauses());
+        assert!(!responding.pauses(), "once for each pause");
+        assert!(paused(&responding));
+        // The accounts are still closing their stores: not yet.
+        responding.waiting.push(answer());
+        assert!(responding.begin(true).is_empty());
+        // Closed: two answers begin, and the pause after the first waits
+        // for the second.
+        responding.waiting.push(answer());
+        assert_eq!(responding.begin(false).len(), 2);
+        responding.ended();
+        responding.pause();
+        assert!(!responding.pauses());
+        responding.ended();
+        assert!(responding.pauses());
+        // The app in front before the answer is over: no pause comes late.
+        responding.waiting.push(answer());
+        assert_eq!(responding.begin(false).len(), 1);
+        responding.pause();
+        responding.resume();
+        assert!(!paused(&responding));
+        responding.ended();
+        assert!(!responding.pauses());
     }
 
     #[test]

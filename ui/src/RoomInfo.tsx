@@ -260,8 +260,10 @@ export function RoomInfo(props: { room: string; onPinned: () => void; onSearch: 
               <Row
                 label="Topic"
                 onPress={async () => {
-                  const topic = await ask("Topic", "What the room is about", shown()?.topic ?? "");
-                  if (topic !== null) act("set_topic", { room: props.room, topic });
+                  const now = shown()?.topic ?? "";
+                  const topic = await ask("Topic", "What the room is about", now);
+                  // (Only looked at: nobody is told of a change.)
+                  if (topic !== null && topic !== now.trim()) act("set_topic", { room: props.room, topic });
                 }}
               />
             ) : null

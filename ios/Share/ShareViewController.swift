@@ -127,19 +127,31 @@ final class ShareModel: ObservableObject {
         let paths = files.map(\.path)
         Task.detached {
             StoreKey.handOver()
-            do {
-                try share(folder: folder, room: room.id, text: text, files: paths)
-                await MainActor.run {
+            let done = share(folder: folder, room: room.id, text: text, files: paths)
+            await MainActor.run {
+                guard let problem = done.problem else {
                     self.tidy()
                     self.context?.completeRequest(returningItems: nil)
+                    return
                 }
-            } catch {
-                await MainActor.run {
-                    self.sending = nil
-                    self.problem = "Not sent: \(error)"
-                }
+                self.sending = nil
+                self.problem = self.notSent(problem, sent: Int(done.sent), of: paths.count, with: text)
             }
         }
+    }
+
+    /// Some of what was to go did not: the files that went, the first
+    /// `sent`, and the message that went with them are taken off the
+    /// sheet, so that the next try sends only the rest. Returns what to say.
+    private func notSent(_ why: String, sent: Int, of count: Int, with message: String) -> String {
+        guard sent > 0 else { return "Not sent: \(why)" }
+        for file in files.prefix(sent) {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
+        files.removeFirst(min(sent, files.count))
+        // (Not what was typed since.)
+        if text == message { text = "" }
+        return "\(sent) of \(count) files were sent, the ones above not: \(why)"
     }
 
     func cancel() {

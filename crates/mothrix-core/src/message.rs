@@ -266,24 +266,12 @@ pub fn new_poll(question: &str, answers: &[String]) -> Result<(String, Vec<Strin
     Ok((question.to_owned(), answers))
 }
 
-/// The people completed with @ who go out with `text` as mentioned: those
-/// whose name survived the editing, each once.
-pub fn mentions_kept(text: &str, mentions: Vec<Member>) -> Vec<Member> {
-    let mut kept: Vec<Member> = Vec::new();
-    for member in mentions {
-        // The name as a word: "@Ann" is not in "@Anna".
-        let tag = format!("@{}", member.name);
-        let stands = text.match_indices(&tag).any(|(at, _)| {
-            !text[at + tag.len()..]
-                .chars()
-                .next()
-                .is_some_and(char::is_alphanumeric)
-        });
-        if stands && !kept.iter().any(|known| known.user_id == member.user_id) {
-            kept.push(member);
-        }
-    }
-    kept
+/// A message's text as it goes into the message box to be edited: as it
+/// would be typed ([`crate::composed::as_typed`]), with whom it mentions.
+pub fn as_typed(item: &Item) -> (String, Vec<Member>) {
+    let (text, mentions) = crate::mentions::typed(&item.body, &item.mentions);
+    let emote = item.kind == ItemKind::Emote;
+    (crate::composed::as_typed(&text, emote), mentions)
 }
 
 /// The `@word` written right before the cursor (`before`: the text up to
@@ -1028,7 +1016,7 @@ mod tests {
             user_id: format!("@{}:x", name.to_lowercase()),
             name: name.into(),
         };
-        let kept = mentions_kept(
+        let kept = crate::mentions::kept(
             "hello @Amy and @Amy",
             vec![member("Amy"), member("Ben"), member("Amy")],
         );

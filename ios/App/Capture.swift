@@ -17,6 +17,12 @@ final class VoiceRecorder: ObservableObject {
     @Published private(set) var levels: [Float] = []
     @Published var problem: String?
 
+    /// Told, with the seconds recorded, when something else than the
+    /// screens ended the recording: a call, or the app left (it records
+    /// nothing in the background). What was recorded is kept for them.
+    var whenStopped: ((TimeInterval) -> Void)?
+    private var watching: [NSObjectProtocol] = []
+
     private var recorder: AVAudioRecorder?
     private var timer: Timer?
     /// Counts what was asked of the recorder: a start that waited for the
@@ -87,6 +93,7 @@ final class VoiceRecorder: ObservableObject {
                 levels = []
                 seconds = 0
                 recording = true
+                watch()
                 timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
                     Task { @MainActor in self?.sample() }
                 }
@@ -96,8 +103,49 @@ final class VoiceRecorder: ObservableObject {
         }
     }
 
+    /// Hear of what ends a recording from outside.
+    private func watch() {
+        let center = NotificationCenter.default
+        watching = [
+            center.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+            ) { [weak self] note in
+                let kind = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                    .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+                guard kind == .began else { return }
+                MainActor.assumeIsolated { self?.stoppedFromOutside() }
+            },
+            center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.stoppedFromOutside() }
+            },
+        ]
+    }
+
+    private func unwatch() {
+        watching.forEach(NotificationCenter.default.removeObserver)
+        watching = []
+    }
+
+    /// The recording ended without the screens' doing: its file is closed
+    /// and waits to be sent or thrown away (`finish`, `cancel`). It does
+    /// not go on by itself: nobody would know what is missing.
+    private func stoppedFromOutside() {
+        guard let recorder, recording else { return }
+        // (0 once the recorder has stopped: then the last one sampled.)
+        seconds = max(seconds, recorder.currentTime)
+        timer?.invalidate()
+        timer = nil
+        unwatch()
+        recorder.stop()
+        recording = false
+        whenStopped?(seconds)
+    }
+
     private func sample() {
-        guard let recorder, recorder.isRecording else { return }
+        guard let recorder else { return }
+        guard recorder.isRecording else { return stoppedFromOutside() }
         recorder.updateMeters()
         // -50 dB and quieter is silence; 0 dB is as loud as it gets.
         let power = recorder.averagePower(forChannel: 0)
@@ -110,7 +158,8 @@ final class VoiceRecorder: ObservableObject {
     func finish() -> (url: URL, durationMs: UInt64, waveform: [Float])? {
         asked += 1
         guard let recorder else { return nil }
-        let length = recorder.currentTime
+        // `currentTime` is only right while it records.
+        let length = max(seconds, recorder.currentTime)
         stop()
         guard length >= 0.5 else {
             try? FileManager.default.removeItem(at: recorder.url.deletingLastPathComponent())
@@ -131,6 +180,7 @@ final class VoiceRecorder: ObservableObject {
     private func stop() {
         timer?.invalidate()
         timer = nil
+        unwatch()
         recorder?.stop()
         recorder = nil
         recording = false

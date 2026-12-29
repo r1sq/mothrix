@@ -197,11 +197,19 @@ pub enum Event {
         name: Cleaned<String>,
     },
     /// A message was not sent, since its conversation (`room`, `thread`)
-    /// was not the open one any more: its text, to give back.
+    /// was not the open one any more: its text and whom it mentions, to
+    /// give back.
     NotSent {
         room: RoomKey,
         thread: Option<String>,
         text: String,
+        mentions: Cleaned<Vec<Member>>,
+    },
+    /// What came of `create_poll`, with its `asked`: made, or the
+    /// `problem` with it. The page it is written on closes only then.
+    PollMade {
+        asked: u64,
+        problem: Option<String>,
     },
     /// What is marked in the message box's `text`: misspelled words and
     /// what LanguageTool found, in order. `asked`: the `check` it answers
@@ -470,11 +478,14 @@ pub struct Message {
     pub can: Offered,
     pub copy: Cleaned<String>,
     /// Its text as it goes into the message box to be edited
-    /// ([`composed::as_typed`]): `/me` in front of an emote, a second
+    /// ([`message::as_typed`]): `/me` in front of an emote, a second
     /// slash in front of a text that begins with one, so that
     /// [`Composed::edited`] reads back what it was. The screens put
     /// this into the box, never the body.
     pub as_typed: Cleaned<String>,
+    /// Whom that text mentions: sent back with the edit, they stay
+    /// mentioned.
+    pub mentions: Cleaned<Vec<Member>>,
     /// What "open link" opens ([`message::link`]).
     pub link: Option<String>,
     /// The link whose preview is shown under it, and asked for
@@ -538,7 +549,8 @@ impl Message {
             .map(|(item, continues)| {
                 let can = message::offered(item, shown_in, features);
                 let copy = shown(message::copy_text(item));
-                let as_typed = shown(composed::as_typed(&item.body, item.kind == ItemKind::Emote));
+                let (as_typed, mentions) = message::as_typed(item);
+                let (as_typed, mentions) = (shown(as_typed), shown(mentions));
                 let link = message::link(item);
                 let preview_link = message::preview_link(item).filter(|_| prefs.link_previews);
                 let read_by_line = shown(message::read_by_line(&item.read_by, prefs));
@@ -559,6 +571,7 @@ impl Message {
                     can,
                     copy,
                     as_typed,
+                    mentions,
                     code,
                     stand_in,
                     link,
@@ -1244,7 +1257,10 @@ pub enum Action {
     Reveal {
         event_id: String,
     },
+    /// Answered with `poll_made`.
     CreatePoll {
+        #[serde(default)]
+        asked: u64,
         question: String,
         answers: Vec<String>,
         multiple: bool,
@@ -1621,6 +1637,9 @@ pub struct View {
     avatars_asked: HashMap<RoomKey, String>,
     /// The accounts (user ids) whose own picture was asked for.
     own_asked: HashSet<String>,
+    /// Pictures asked for that did not come, by room key or user id: how
+    /// often, and when to ask again (none: asked, or given up on).
+    avatars_missed: HashMap<String, (u32, Option<std::time::Instant>)>,
     verify: Option<VerifyState>,
     sign_in: SignIn,
     problems: Vec<Problem>,
@@ -1726,6 +1745,7 @@ impl View {
             avatars: HashMap::new(),
             avatars_asked: HashMap::new(),
             own_asked: HashSet::new(),
+            avatars_missed: HashMap::new(),
             verify: None,
             sign_in: SignIn::default(),
             problems,
@@ -2126,12 +2146,20 @@ impl View {
     fn give_back(&mut self, action: Action, place: &Place) {
         match (action, place.room.clone()) {
             (
-                Action::Send { text, .. } | Action::Reply { text, .. } | Action::Edit { text, .. },
+                Action::Send { text, mentions }
+                | Action::Reply { text, mentions, .. }
+                | Action::Edit { text, mentions, .. },
                 Some(room),
             ) => self.events.push(Event::NotSent {
                 room,
                 thread: place.thread.clone(),
                 text,
+                mentions: shown(mentions),
+            }),
+            // (Said already, by who refused it.)
+            (Action::CreatePoll { asked, .. }, _) => self.events.push(Event::PollMade {
+                asked,
+                problem: Some("The conversation it was written for is not shown.".to_owned()),
             }),
             (Action::SendVoice { path, .. } | Action::UploadPath { path, .. }, _) => {
                 not_taken(&path);
@@ -2699,7 +2727,7 @@ impl View {
                     return vec![
                         Command::Send {
                             into,
-                            mentions: message::mentions_kept(&text, mentions),
+                            mentions: mothrix_core::mentions::kept(&text, mentions),
                             text,
                             emote,
                         },
@@ -2726,7 +2754,7 @@ impl View {
                     self.keep_draft(room.as_ref(), thread.as_deref(), "");
                     return vec![Command::Reply {
                         event_id,
-                        mentions: message::mentions_kept(&text, mentions),
+                        mentions: mothrix_core::mentions::kept(&text, mentions),
                         text,
                         emote,
                     }];
@@ -2740,7 +2768,7 @@ impl View {
                 if let Composed::Message { text, emote } = Composed::edited(&text) {
                     return vec![Command::Edit {
                         event_id,
-                        mentions: message::mentions_kept(&text, mentions),
+                        mentions: mothrix_core::mentions::kept(&text, mentions),
                         text,
                         emote,
                     }];
@@ -2840,15 +2868,22 @@ impl View {
                 return commands;
             }
             Action::CreatePoll {
+                asked,
                 question,
                 answers,
                 multiple,
                 hidden,
-            } => match (
-                message::new_poll(&question, &answers),
-                self.state.conversation(),
-            ) {
-                (Ok((question, answers)), Some(into)) => {
+            } => {
+                let made = message::new_poll(&question, &answers).and_then(|poll| {
+                    let into = self.state.conversation();
+                    into.map(|into| (into, poll))
+                        .ok_or_else(|| "Open a room first.".to_owned())
+                });
+                self.events.push(Event::PollMade {
+                    asked,
+                    problem: made.as_ref().err().cloned(),
+                });
+                if let Ok((into, (question, answers))) = made {
                     return vec![Command::CreatePoll {
                         into,
                         question,
@@ -2857,9 +2892,7 @@ impl View {
                         hidden,
                     }];
                 }
-                (Ok(_), None) => self.notice("Open a room first."),
-                (Err(problem), _) => self.notice(problem),
-            },
+            }
             Action::Vote { event_id, answer } => {
                 if let Some(poll) = message::poll_of(&self.state.items, &event_id)
                     && let Some(answers) = message::vote(poll, &answer)
@@ -3284,6 +3317,41 @@ impl View {
         Vec::new()
     }
 
+    /// A picture (of a room by its key, of an account by its user id) did
+    /// not come, for want of a network perhaps: asked for again in half a
+    /// minute, then after twice as long each time, an hour at most.
+    fn avatar_missed(&mut self, whose: String) {
+        let (tries, again) = self.avatars_missed.entry(whose).or_default();
+        let wait = std::time::Duration::from_secs((30 << (*tries).min(7)).min(3600));
+        *tries += 1;
+        *again = Some(std::time::Instant::now() + wait);
+    }
+
+    /// How long until a picture that did not come is asked for again;
+    /// none without one. The loop that runs the view wakes then.
+    pub fn avatars_wait(&self) -> Option<std::time::Duration> {
+        let next = self.avatars_missed.values().filter_map(|(_, at)| *at).min();
+        next.map(|at| at.saturating_duration_since(std::time::Instant::now()))
+    }
+
+    /// Ask again for the pictures whose time has come ([`View::avatars_wait`]).
+    pub fn retry_avatars(&mut self) {
+        let now = std::time::Instant::now();
+        let mut any = false;
+        for (whose, (_, again)) in &mut self.avatars_missed {
+            if again.is_some_and(|at| at <= now) {
+                *again = None;
+                any = true;
+                self.avatars_asked.remove(&RoomKey::from(whose.as_str()));
+                self.own_asked.remove(whose);
+            }
+        }
+        if any {
+            let asked = self.ask_avatars();
+            self.later.extend(asked);
+        }
+    }
+
     /// Ask for the rooms' pictures not asked for yet, or changed since,
     /// while the room list shows them.
     fn ask_avatars(&mut self) -> Vec<Command> {
@@ -3603,7 +3671,10 @@ impl accounts::FrontEnd for View {
                     self.events.push(Event::Picture { event_id, url });
                 }
             }
+            ForFrontEnd::RoomAvatarMissed { room } => self.avatar_missed(room.to_string()),
+            ForFrontEnd::OwnAvatarMissed { user_id } => self.avatar_missed(user_id),
             ForFrontEnd::RoomAvatar { room, url, png } => {
+                self.avatars_missed.remove(room.as_str());
                 // Unless it changed again, or pictures were switched off.
                 let current = self
                     .state
@@ -3625,6 +3696,7 @@ impl accounts::FrontEnd for View {
             }
             // Kept with the rooms' pictures, under the user id.
             ForFrontEnd::OwnAvatar { user_id, png } => {
+                self.avatars_missed.remove(&user_id);
                 if self.state.prefs.avatars == "pictures" {
                     let url = if png.is_empty() {
                         self.avatars.remove(&user_id);
@@ -3751,12 +3823,18 @@ impl accounts::FrontEnd for View {
                     name: shown(name),
                 });
             }
-            ForFrontEnd::NotSent { into, text, why } => {
+            ForFrontEnd::NotSent {
+                into,
+                text,
+                mentions,
+                why,
+            } => {
                 self.notice(why);
                 self.events.push(Event::NotSent {
                     room: into.room,
                     thread: into.thread,
                     text,
+                    mentions: shown(mentions),
                 });
             }
             // Not for the app: what the terminal pastes.
@@ -6132,6 +6210,7 @@ mod tests {
                     room: "!a".into(),
                     thread: None,
                     text: typed.into(),
+                    mentions: shown(Vec::new()),
                 }),
                 "{events:?}"
             );
@@ -6146,6 +6225,7 @@ mod tests {
             room: "work/!b".into(),
             thread: Some("$t".into()),
             text: "/foo".into(),
+            mentions: shown(Vec::new()),
         }));
     }
 
@@ -6340,6 +6420,7 @@ mod tests {
                 waveform: Vec::new(),
             },
             Action::CreatePoll {
+                asked: 3,
                 question: "Lunch?".into(),
                 answers: vec!["Yes".into(), "No".into()],
                 multiple: false,
@@ -7147,12 +7228,21 @@ mod tests {
             Event::NotSent {
                 room: "!a".into(),
                 thread: Some("$1".into()),
-                text: "written in a thread".into(),
+                text: "written in a thread, @Amy".into(),
+                mentions: shown(vec![Member {
+                    user_id: "@amy:x".into(),
+                    name: "Amy".into(),
+                }]),
             },
             Event::NotSent {
                 room: "work/!b".into(),
                 thread: None,
                 text: "written in a room".into(),
+                mentions: shown(Vec::new()),
+            },
+            Event::PollMade {
+                asked: 14,
+                problem: Some("A poll needs a question and at least two answers.".into()),
             },
             Event::Favourites {
                 emoji: view.favourites(),
@@ -7366,7 +7456,7 @@ mod tests {
         // not compile here until it has a number: give it the next one,
         // raise `KINDS`, and add a sample above (and its case in
         // `ui/src/protocol.ts`).
-        const KINDS: usize = 42;
+        const KINDS: usize = 43;
         let kind = |event: &Event| match event {
             Event::Accounts { .. } => 0,
             Event::Rooms { .. } => 1,
@@ -7410,6 +7500,7 @@ mod tests {
             Event::RemindersDue { .. } => 39,
             Event::RemindAt { .. } => 40,
             Event::ReminderAlarms { .. } => 41,
+            Event::PollMade { .. } => 42,
         };
         let sampled: std::collections::BTreeSet<usize> = events.iter().map(kind).collect();
         assert_eq!(
@@ -8154,6 +8245,55 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_that_did_not_come_is_asked_for_again_later() {
+        let mut view = view();
+        let me = view.state.accounts[0].user_id.clone();
+        let asked = |view: &mut View| -> (usize, usize) {
+            let commands = view.take_commands();
+            let count = |of: fn(&Command) -> bool| commands.iter().filter(|c| of(c)).count();
+            (
+                count(|c| matches!(c, Command::RoomAvatar { .. })),
+                count(|c| matches!(c, Command::OwnAvatar)),
+            )
+        };
+        let rooms = || {
+            Update::Rooms(vec![RoomEntry {
+                avatar: Some("mxc://x/1".into()),
+                ..room("!a", 0)
+            }])
+        };
+        view.tell(rooms());
+        assert_eq!(asked(&mut view), (1, 1));
+        assert_eq!(view.avatars_wait(), None);
+        view.tell(Update::RoomAvatarMissed { room: "!a".into() });
+        view.tell(Update::OwnAvatarMissed {
+            user_id: me.clone(),
+        });
+        // Not at once, also when the list is told again.
+        view.tell(rooms());
+        view.retry_avatars();
+        assert_eq!(asked(&mut view), (0, 0));
+        let wait = view.avatars_wait().expect("a time to ask again");
+        assert!(wait.as_secs() >= 25 && wait.as_secs() <= 30, "{wait:?}");
+        // The time has come: once each, and then nothing to wait for.
+        for (_, at) in view.avatars_missed.values_mut() {
+            *at = Some(std::time::Instant::now());
+        }
+        view.retry_avatars();
+        assert_eq!(asked(&mut view), (1, 1));
+        assert_eq!(view.avatars_wait(), None);
+        // Missed again: a longer wait. It came: none.
+        view.tell(Update::RoomAvatarMissed { room: "!a".into() });
+        assert!(view.avatars_wait().is_some_and(|wait| wait.as_secs() > 30));
+        view.tell(Update::RoomAvatar {
+            room: "!a".into(),
+            url: "mxc://x/1".into(),
+            png: vec![1],
+        });
+        assert_eq!(view.avatars_wait(), None);
+    }
+
+    #[test]
     fn own_pictures_are_asked_once_per_account_and_set_for_the_account_or_room() {
         let mut view = view();
         let own_asked = |view: &mut View| {
@@ -8891,6 +9031,7 @@ mod tests {
         view.act(Action::Open { room: "!a".into() });
         view.take_events();
         let poll = || Action::CreatePoll {
+            asked: 3,
             question: "Lunch?".into(),
             answers: vec!["Pizza".into(), "Soup".into()],
             multiple: false,
@@ -8928,7 +9069,8 @@ mod tests {
             [&Event::NotSent {
                 room: "!a".into(),
                 thread: None,
-                text: "hi".into()
+                text: "hi".into(),
+                mentions: shown(Vec::new()),
             }]
         );
         assert!(view.take_effects().is_empty());
@@ -8937,17 +9079,20 @@ mod tests {
         view.tell(Update::NotSent {
             into: Conversation::new(RoomKey::from("work/!b"), Some("$root".into())),
             text: "in the thread".into(),
+            mentions: Vec::new(),
             why: mothrix_core::matrix::NO_LONGER_OPEN.into(),
         });
         assert!(view.take_events().contains(&Event::NotSent {
             room: "work/!b".into(),
             thread: Some("$root".into()),
-            text: "in the thread".into()
+            text: "in the thread".into(),
+            mentions: shown(Vec::new()),
         }));
         // Or its send queue did not take it: why is said as it says it.
         view.tell(Update::NotSent {
             into: Conversation::new(RoomKey::from("work/!b"), Some("$root".into())),
             text: "in the thread".into(),
+            mentions: Vec::new(),
             why: "Not sent: could not send the reply: the room is not joined.".into(),
         });
         let events = view.take_events();
@@ -9064,16 +9209,39 @@ mod tests {
         let mut view = view();
         view.act(Action::Open { room: "!a".into() });
         let poll = |answers: &[&str]| Action::CreatePoll {
+            asked: 3,
             question: "Lunch?".into(),
             answers: answers.iter().map(|answer| (*answer).to_owned()).collect(),
             multiple: true,
             hidden: false,
         };
+        view.take_events();
         assert!(view.act(poll(&["Pizza", "  "])).is_empty());
+        // Its page stays open, and says what is missing.
+        let told = |view: &mut View| {
+            view.take_events()
+                .into_iter()
+                .find_map(|event| match event {
+                    Event::PollMade { asked: 3, problem } => Some(problem),
+                    _ => None,
+                })
+        };
+        assert!(
+            told(&mut view)
+                .flatten()
+                .is_some_and(|p| p.contains("two answers"))
+        );
         assert!(matches!(
             &view.act(poll(&[" Pizza ", "", "Noodles"]))[..],
             [Command::CreatePoll { answers, multiple: true, .. }] if answers == &["Pizza", "Noodles"]
         ));
+        assert_eq!(told(&mut view), Some(None));
+        // Another chat was opened meanwhile: nothing typed is lost either.
+        assert!(
+            view.act_in(poll(&["Pizza", "Noodles"]), &place("work/!b", None))
+                .is_empty()
+        );
+        assert!(told(&mut view).flatten().is_some());
     }
 
     #[test]

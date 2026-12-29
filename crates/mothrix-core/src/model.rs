@@ -398,6 +398,11 @@ pub struct Item {
     /// The thread this message started: how many replies, and (sender
     /// name, first line) of the newest one.
     pub thread: Option<(u32, Option<(String, String)>)>,
+    /// Whom a message we may edit mentions, each with how many times
+    /// their name stands in the body before it is meant for them
+    /// ([`crate::mentions::of_html`]).
+    #[serde(skip)]
+    pub mentions: Vec<(Member, usize)>,
 }
 
 /// A room member, for @-mention completion.

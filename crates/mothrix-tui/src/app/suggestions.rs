@@ -207,9 +207,9 @@ impl App {
                     let end = self.composer.cursor();
                     self.composer
                         .replace_range(start, end, &format!("@{} ", member.name));
-                    if !self.composer_mentions.contains(member) {
-                        self.composer_mentions.push(member.clone());
-                    }
+                    // Also one completed before: of several people of one
+                    // name the last completed is meant (`mentions::kept`).
+                    self.composer_mentions.push(member.clone());
                     self.mention_selected = 0;
                 }
             }

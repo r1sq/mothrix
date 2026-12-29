@@ -454,6 +454,9 @@ pub struct Accounts {
     /// Since [`Accounts::pause`] (until [`Accounts::resume`]): the
     /// accounts (their ids) whose sync has stopped.
     paused: Option<std::collections::HashSet<u64>>,
+    /// The number of the last pause: an account's word counts for the
+    /// pause it answers alone.
+    pause: u64,
 }
 
 /// Start a backend per account. Returns what the UI needs to know about
@@ -472,6 +475,7 @@ pub fn spawn(clients: Vec<(String, Client)>) -> (Accounts, Vec<Account>) {
         verify: 0,
         verifying: false,
         paused: None,
+        pause: 0,
     };
     let list = clients
         .into_iter()
@@ -613,7 +617,7 @@ impl Accounts {
         // An account that comes while the app is paused (a sign-in that
         // was under way) is paused too: nobody else would tell it.
         if self.paused.is_some() {
-            let _ = backend.commands.send(Command::Pause);
+            let _ = backend.commands.send(Command::Pause(self.pause));
         }
         self.slots.push(Slot {
             id,
@@ -865,8 +869,12 @@ impl Accounts {
                 }
             }
             Update::Sync(status) => app.state_mut().accounts[account].sync = status,
-            Update::Paused => {
-                if let Some(paused) = &mut self.paused {
+            Update::Paused(number) => {
+                // The late answer to a pause the app came back from does
+                // not say that the stores are closed for this one.
+                if let Some(paused) = &mut self.paused
+                    && number == self.pause
+                {
                     paused.insert(self.slots[account].id);
                 }
             }
@@ -943,8 +951,9 @@ impl Accounts {
     /// syncing ([`Command::Pause`]), so that none holds its store when
     /// the app is suspended. [`Accounts::paused`] says when all have.
     pub fn pause(&mut self) {
+        self.pause += 1;
         for slot in &self.slots {
-            let _ = slot.commands.send(Command::Pause);
+            let _ = slot.commands.send(Command::Pause(self.pause));
         }
         // Each pause waits for its own answers: one after a
         // notification's action, which opened the stores again while

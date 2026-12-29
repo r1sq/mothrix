@@ -200,6 +200,8 @@ export interface Message {
   /** Its text as it goes into the message box to be edited: "/me " in
    * front of an emote, a slash doubled (Rust's `as_typed`). */
   as_typed: string;
+  /** Whom that text mentions: sent back with the edit, they stay mentioned. */
+  mentions: Member[];
   /** What Copy code takes: its code blocks; empty where it has none. */
   code: string;
   /** What Open link opens (Rust's `message::link`; a mail address too). */
@@ -708,7 +710,9 @@ export type Event =
   | { type: "reveal"; event_id: string }
   | { type: "media"; asked: number; event_id: string; path: string }
   | { type: "media_kept"; asked: number; event_id: string; path: string; name: string }
-  | { type: "not_sent"; room: string; thread: string | null; text: string }
+  | { type: "not_sent"; room: string; thread: string | null; text: string; mentions: Member[] }
+  // What came of `create_poll`: made, or the problem with it.
+  | { type: "poll_made"; asked: number; problem: string | null }
   | ({ type: "checked" } & Checked)
   | { type: "edit_history"; asked: number; event_id: string; versions: Version[] }
   | ({ type: "formatted" } & Formatted)
@@ -744,6 +748,9 @@ export type Event =
   // The desktop engine's own (crates/mothrix-gui).
   | ({ type: "release"; say: string | null } & Release)
   | { type: "raise" }
+  // The iPhone's host: something ended the voice message being recorded
+  // (a call, the app left) after `seconds`; what was recorded is there.
+  | { type: "voice_stopped"; seconds: number }
   // Which mothrix runs, for the settings' About.
   | ({ type: "about" } & About);
 
@@ -769,6 +776,7 @@ export type Asking =
   | "remind_choices"
   | "remind_at"
   | "list_reminders"
+  | "create_poll"
   | "format"
   | "check"
   | "mention"
@@ -791,6 +799,7 @@ const ANSWERS: Record<Asking, (keyof State)[]> = {
   remind_choices: ["remindChoices", "remindToday"],
   remind_at: ["remindAt"],
   list_reminders: ["reminderList"],
+  create_poll: ["pollMade"],
   format: ["formatted"],
   check: ["checked"],
   mention: ["mentions"],
@@ -848,6 +857,8 @@ export interface Unsent {
   room: string;
   thread: string | null;
   text: string;
+  /** Whom it mentions, sent again. */
+  mentions: Member[];
 }
 
 /** Who the @-word at the message box's cursor may be for, as Rust
@@ -932,6 +943,11 @@ export interface State {
   foundEmoji: { query: string; emoji: string[] } | null;
   /** The rooms found by name for `query` (their keys, in the room list's order). */
   foundRooms: { query: string; rooms: string[] } | null;
+  /** What came of the last poll to be made: `problem` null when it was. */
+  pollMade: { problem: string | null } | null;
+  /** The last voice message that something else than its bar ended (a
+   * new object each time). */
+  voiceStopped: { seconds: number } | null;
   /** What each release brought, as answered last. */
   changelog: ChangelogRelease[] | null;
   /** Where something is written and not sent, as answered last (`draft`
@@ -1008,6 +1024,8 @@ export function initialState(): State {
     forwardTargets: null,
     foundEmoji: null,
     foundRooms: null,
+    pollMade: null,
+    voiceStopped: null,
     changelog: null,
     draftList: null,
     openPolls: null,
@@ -1232,7 +1250,7 @@ export function reduce(state: State, event: Input): Step {
       // else it is said, so that the words are not lost unseen.
       const thread = event.thread ?? null;
       if (event.room === state.openRoom && (thread === null || thread === state.openThread)) {
-        return next({ unsent: [...state.unsent, { room: event.room, thread, text: event.text }] });
+        return next({ unsent: [...state.unsent, { room: event.room, thread, text: event.text, mentions: event.mentions }] });
       }
       return next({ notice: `Not sent: ${event.text}` });
     }
@@ -1273,6 +1291,11 @@ export function reduce(state: State, event: Input): Step {
     case "found_emoji":
       if (!answers(state, "find_emoji", event.asked)) return next({});
       return next({ foundEmoji: { query: event.query, emoji: event.emoji } });
+    case "poll_made":
+      if (!answers(state, "create_poll", event.asked)) return next({});
+      return next({ pollMade: { problem: event.problem } });
+    case "voice_stopped":
+      return next({ voiceStopped: { seconds: event.seconds } });
     case "found_rooms":
       if (!answers(state, "find_room", event.asked)) return next({});
       return next({ foundRooms: { query: event.query, rooms: event.rooms } });

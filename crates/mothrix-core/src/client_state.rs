@@ -146,7 +146,9 @@ pub enum ForFrontEnd {
     /// The thread `root` shown could not be opened: the room's
     /// conversation is shown again (the account went back to it by
     /// itself).
-    LeftThread { root: String },
+    LeftThread {
+        root: String,
+    },
     /// A picture from the clipboard, saved to this file, ready to send.
     PastedImage(String),
     /// Text from the clipboard.
@@ -176,7 +178,17 @@ pub enum ForFrontEnd {
     },
     /// An account's own picture as a small square PNG; empty when it has
     /// none.
-    OwnAvatar { user_id: String, png: Vec<u8> },
+    OwnAvatar {
+        user_id: String,
+        png: Vec<u8>,
+    },
+    /// A picture asked for did not come: to be asked for again later.
+    RoomAvatarMissed {
+        room: RoomKey,
+    },
+    OwnAvatarMissed {
+        user_id: String,
+    },
     /// A downloaded picture, ready to show under its message.
     Preview {
         event_id: String,
@@ -202,12 +214,16 @@ pub enum ForFrontEnd {
     Reveal(String),
     /// An attachment asked for with [`Command::OpenMedia`] is on disk, for
     /// the app to show.
-    MediaFile { event_id: String, path: String },
+    MediaFile {
+        event_id: String,
+        path: String,
+    },
     /// A message was not sent ([`Update::NotSent`]): its text, to give
     /// back, and why, to say.
     NotSent {
         into: Conversation,
         text: String,
+        mentions: Vec<Member>,
         why: String,
     },
     /// An attachment asked for with [`Command::OpenMedia`] is on disk and
@@ -996,6 +1012,8 @@ impl ClientState {
             },
             Update::RoomAvatar { room, url, png } => ForFrontEnd::RoomAvatar { room, url, png },
             Update::OwnAvatar { user_id, png } => ForFrontEnd::OwnAvatar { user_id, png },
+            Update::RoomAvatarMissed { room } => ForFrontEnd::RoomAvatarMissed { room },
+            Update::OwnAvatarMissed { user_id } => ForFrontEnd::OwnAvatarMissed { user_id },
             Update::Preview { event_id, preview } => ForFrontEnd::Preview { event_id, preview },
             Update::SearchResults {
                 query, room, hits, ..
@@ -1028,7 +1046,17 @@ impl ClientState {
                 ForFrontEnd::Notice("That message could not be loaded here.".to_owned())
             }
             Update::MediaFile { event_id, path } => ForFrontEnd::MediaFile { event_id, path },
-            Update::NotSent { into, text, why } => ForFrontEnd::NotSent { into, text, why },
+            Update::NotSent {
+                into,
+                text,
+                mentions,
+                why,
+            } => ForFrontEnd::NotSent {
+                into,
+                text,
+                mentions,
+                why,
+            },
             Update::MediaKept {
                 event_id,
                 path,
@@ -1045,7 +1073,7 @@ impl ClientState {
             Update::Sections(_)
             | Update::ToForward { .. }
             | Update::Sync(_)
-            | Update::Paused
+            | Update::Paused(_)
             | Update::OwnName(_)
             | Update::Verified(_) => return None,
         })

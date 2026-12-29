@@ -426,6 +426,16 @@ pub fn convert(
                     // where the quoted message is there to be seen.
                     // A file's own words, apart from its name (Matrix sends
                     // a caption as the body next to `filename`).
+                    if out.can_edit {
+                        let html = match message.msgtype() {
+                            MessageType::Text(text) => text.formatted.as_ref(),
+                            MessageType::Emote(text) => text.formatted.as_ref(),
+                            _ => None,
+                        };
+                        out.mentions = html
+                            .map(|html| crate::mentions::of_html(&html.body))
+                            .unwrap_or_default();
+                    }
                     out.caption = match message.msgtype() {
                         MessageType::Image(content) => content.caption(),
                         MessageType::Video(content) => content.caption(),
@@ -675,11 +685,44 @@ pub fn own_tally_for(sender: &str, poll: &PollState) -> StablePoll {
     }
 }
 
-/// A number that changes whenever the SDK's view of a poll changes.
-pub fn poll_mark(poll: &PollState) -> usize {
+/// A number that changes whenever the SDK's view of a poll changes: what
+/// is asked, who voted for what (a vote moved from one answer to another
+/// leaves their number the same), and whether it ended.
+pub fn poll_mark(poll: &PollState) -> u64 {
     let results = poll.results();
-    let votes: usize = results.votes.values().map(|voters| voters.len()).sum();
-    votes * 2 + usize::from(results.end_time.is_some())
+    let votes: Vec<(&str, Vec<&str>)> = results
+        .votes
+        .iter()
+        .map(|(id, voters)| (id.as_str(), voters.iter().map(|v| v.as_str()).collect()))
+        .collect();
+    mark_of(
+        votes,
+        &(
+            &results.question,
+            results
+                .answers
+                .iter()
+                .map(|answer| (&answer.id, &answer.text))
+                .collect::<Vec<_>>(),
+            results.max_selections,
+            matches!(results.kind, PollKind::Disclosed),
+            results.end_time.is_some(),
+        ),
+    )
+}
+
+/// `votes` (who voted for which answer, in any order) and the `rest` as
+/// one number.
+fn mark_of(mut votes: Vec<(&str, Vec<&str>)>, rest: &impl std::hash::Hash) -> u64 {
+    use std::hash::{Hash, Hasher};
+    for (_, voters) in &mut votes {
+        voters.sort_unstable();
+    }
+    votes.sort_unstable();
+    let mut mark = std::hash::DefaultHasher::new();
+    votes.hash(&mut mark);
+    rest.hash(&mut mark);
+    mark.finish()
 }
 
 /// Combine the SDK's votes with our own tally: whoever our tally has an
@@ -1124,5 +1167,17 @@ mod tests {
             .map(|item| item.key)
             .collect();
         assert_eq!(kept, ["a", "b", "d", "e"]);
+    }
+
+    #[test]
+    fn a_vote_moved_to_another_answer_changes_a_polls_mark() {
+        let mark = |votes: Vec<(&str, Vec<&str>)>| mark_of(votes, &("Where?", false));
+        let before = mark(vec![("a", vec!["@amy:x", "@ben:x"]), ("b", vec![])]);
+        // The same in another order is the same.
+        let same = mark(vec![("b", vec![]), ("a", vec!["@ben:x", "@amy:x"])]);
+        assert_eq!(before, same);
+        let moved = mark(vec![("a", vec!["@ben:x"]), ("b", vec!["@amy:x"])]);
+        assert_ne!(before, moved);
+        assert_ne!(before, mark_of(vec![], &("Where?", true)));
     }
 }

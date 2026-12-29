@@ -47,7 +47,7 @@ pub struct Seen {
     pub now: u64,
     /// Polls the SDK tallies itself: (event id, how the SDK shows it now
     /// (`convert::poll_mark`), our own tally to start from).
-    pub sdk_polls: Vec<(String, usize, StablePoll)>,
+    pub sdk_polls: Vec<(String, u64, StablePoll)>,
     /// Polls in the standard formats not tracked yet (see
     /// [`RoomWatch::tracks`]), parsed from their start event.
     pub new_standard_polls: Vec<(String, StablePoll)>,
@@ -92,7 +92,7 @@ pub struct RoomWatch {
     /// changed since that reading began, and is read again after it.
     reading: HashMap<String, bool>,
     /// How the SDK last showed each poll it tallies itself.
-    sdk_marks: HashMap<String, usize>,
+    sdk_marks: HashMap<String, u64>,
     pictures_asked: HashSet<String>,
     /// Replies whose quoted message was asked for: once each (one that
     /// is gone stays without).

@@ -7,7 +7,7 @@
 
 import { expect, test } from "nsh/test";
 import { boxAt, Composer, type Place, type Widget } from "./src/composer";
-import type { Message } from "./src/protocol";
+import type { Member, Message } from "./src/protocol";
 
 /** A text field as the box sees one: it keeps its text and selection,
  * and tells the box what changed. */
@@ -86,8 +86,8 @@ const askers: string[] = [];
 const pick = (box: Composer, asked: number, emoji: string) => box.takeEmoji({ asked, emoji });
 
 /** A message; `as_typed` is Rust's: the body as it goes into the box. */
-const message = (event_id: string, body: string, as_typed = body) =>
-  ({ event_id, body, as_typed, sender_name: "Amy" }) as unknown as Message;
+const message = (event_id: string, body: string, as_typed = body, mentions: Member[] = []) =>
+  ({ event_id, body, as_typed, mentions, sender_name: "Amy" }) as unknown as Message;
 
 test("an emoji goes to the box that asked for it, not to one that asked before and went back", () => {
   const room = made("!a");
@@ -267,9 +267,9 @@ test("a message given back goes into the box it was written in, after what was t
   const room = made("!a", null, false);
   const thread = made("!a", "$t");
   const back = [
-    { room: "!a", thread: null, text: "first" },
-    { room: "!a", thread: "$t", text: "in the thread" },
-    { room: "!b", thread: null, text: "elsewhere" },
+    { room: "!a", thread: null, text: "first", mentions: [] },
+    { room: "!a", thread: "$t", text: "in the thread", mentions: [] },
+    { room: "!b", thread: null, text: "elsewhere", mentions: [] },
   ];
   thread.field.type("typed");
   const rest = thread.box.takeBack(back);
@@ -366,5 +366,19 @@ test("what a box sends and the typing it tells go with its own conversation, not
   field.type("an answer");
   box.send();
   expect(last("reply").where).toEqual({ room: "!a", thread: "$t" });
+  box.dispose();
+});
+
+test("an edited message, and one that came back, mention whom they did", () => {
+  const amy = { user_id: "@amy:x", name: "Amy" };
+  const { box, field, last } = made();
+  box.setMode({ edit: message("$1", "Amy, come", "@Amy, come", [amy]) });
+  expect(field.text).toBe("@Amy, come");
+  box.send();
+  expect([last("edit").text, last("edit").mentions]).toEqual(["@Amy, come", [amy]]);
+  // The queue did not take it.
+  box.takeBack([{ room: "!a", thread: null, text: "@Amy, come", mentions: [amy] }]);
+  box.send();
+  expect([last("send").text, last("send").mentions]).toEqual(["@Amy, come", [amy]]);
   box.dispose();
 });
